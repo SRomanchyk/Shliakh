@@ -13,7 +13,7 @@ const statusStyle: Record<TripStatus, string> = {
 
 type Filter = "Усі" | TripStatus;
 
-export default function TripsTable({ trips }: { trips: Trip[] }) {
+export default function TripsTable({ trips, highlightId }: { trips: Trip[]; highlightId?: string | null }) {
   const [filter, setFilter] = useState<Filter>("Усі");
   const filters: Filter[] = ["Усі", ...TRIP_STATUSES];
   const shown = filter === "Усі" ? trips : trips.filter((t) => t.status === filter);
@@ -55,8 +55,16 @@ export default function TripsTable({ trips }: { trips: Trip[] }) {
           </thead>
           <tbody>
             {shown.map((t) => (
-              <tr key={t.id} className="border-b border-neutral-100 last:border-0 hover:bg-neutral-50">
-                <th scope="row" className="px-5 py-4 font-semibold text-neutral-900">{t.id}</th>
+              <tr
+                key={t.id}
+                className={`border-b border-neutral-100 last:border-0 ${t.id === highlightId ? "bg-teal-50" : "hover:bg-neutral-50"}`}
+              >
+                <th scope="row" className="px-5 py-4 font-semibold text-neutral-900">
+                  {t.id}
+                  {t.id === highlightId && (
+                    <div className="mt-1 whitespace-nowrap text-[11px] font-semibold text-teal-800">створено щойно</div>
+                  )}
+                </th>
                 <td className="px-5 py-4">
                   <div className="font-semibold text-neutral-900">{t.from} → {t.to}</div>
                   <div className="text-xs text-neutral-500">{t.distanceKm} км</div>
