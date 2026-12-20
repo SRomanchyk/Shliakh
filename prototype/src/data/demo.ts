@@ -30,7 +30,24 @@ export type Trip = {
   /** Пояснення до часу прибуття: «план», «ETA», «прибув» */
   arrivalNote: string;
   freightUah: number;
+  // ── Дані із застосунку водія (з’являються під час показу) ──
+  /** Де водій зараз: їде на завантаження, на завантаженні, в дорозі, на вивантаженні, завершив */
+  driverStage?: DriverStage;
+  ticketLoading?: boolean;
+  ticketUnloading?: boolean;
+  /** Звідки починати рух авто на карті: частка маршруту (0 — від початку) */
+  simStart?: number;
+  delayMin?: number;
+  events?: TripEvent[];
 };
+
+export type DriverStage = "to-loading" | "at-loading" | "to-unloading" | "at-unloading" | "done";
+
+export type TripEvent = { time: string; text: string; kind: "info" | "warn" };
+
+export const driver = { name: "Олег Мартинюк", plate: "AA 4512 KP" };
+
+export const delayReasons = ["Черга на складі", "Поломка", "ДТП або ремонт дороги", "Блекаут / немає зв’язку", "Інше"];
 
 export const customer = {
   name: "ТОВ «Агро-Схід»",

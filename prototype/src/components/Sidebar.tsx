@@ -73,6 +73,14 @@ export default function Sidebar({ active }: { active: string }) {
       </nav>
 
       <div className="mt-auto flex flex-col gap-1 px-2 text-xs text-neutral-400">
+        <Link
+          href="/driver"
+          target="_blank"
+          rel="noopener"
+          className="mb-3 inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-white/20 px-3 text-sm font-semibold text-white hover:bg-white/10"
+        >
+          Застосунок водія ↗
+        </Link>
         <span>Прототип · дані демонстраційні</span>
         <ResetDemoButton />
       </div>

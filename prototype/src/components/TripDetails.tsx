@@ -43,19 +43,24 @@ function TripView({ id }: { id: string }) {
   const last = route.length - 1;
   const rank = statusRank(trip.status);
 
-  const startIndex = trip.status === "В дорозі" ? Math.round(last * 0.45) : trip.status === "Доставлено" ? last : 0;
-  const [index, setIndex] = useState(startIndex);
+  const startIndex =
+    trip.status === "В дорозі" ? Math.round(last * (trip.simStart ?? 0.45)) : trip.status === "Доставлено" ? last : 0;
+  const [simIndex, setSimIndex] = useState(startIndex);
+  const atUnloading = trip.driverStage === "at-unloading";
+  // Коли водій натиснув «Я на місці» біля отримувача, авто стоїть у кінцевій точці
+  const index = atUnloading ? last : simIndex;
 
   // Демо-рух: авто просувається на одну точку маршруту кожні 2,5 секунди
   useEffect(() => {
-    if (trip.status !== "В дорозі") return;
-    const timer = setInterval(() => setIndex((i) => Math.min(i + 1, last - 1)), TICK_MS);
+    if (trip.status !== "В дорозі" || atUnloading) return;
+    const timer = setInterval(() => setSimIndex((i) => Math.min(i + 1, last - 1)), TICK_MS);
     return () => clearInterval(timer);
-  }, [trip.status, last]);
+  }, [trip.status, atUnloading, last]);
 
   const open = trackingOpen(trip.status);
+  const delay = trip.status !== "Доставлено" ? trip.delayMin ?? 0 : 0;
   const remainingKm = Math.round(trip.distanceKm * (1 - index / last));
-  const remainingMin = Math.round((remainingKm / 60) * 60);
+  const remainingMin = Math.round((remainingKm / 60) * 60) + delay;
   const steps = tripSteps(trip);
   const docs = tripDocuments(trip.status);
   const carrier = carriers.find((c) => c.name === trip.carrier);
@@ -98,14 +103,24 @@ function TripView({ id }: { id: string }) {
         <section aria-labelledby="map-title" className="min-w-0 flex-[999_1_520px] rounded-2xl border border-neutral-200 bg-white p-5">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h2 id="map-title" className="text-xl font-bold">Авто на карті</h2>
-            {open && trip.status === "В дорозі" && (
+            {open && trip.status === "В дорозі" && !atUnloading && (
               <p className="font-semibold" aria-live="polite">
                 Залишилось {remainingKm} км · ≈ {Math.floor(remainingMin / 60)} год {remainingMin % 60} хв
               </p>
             )}
-            {trip.status === "Завантаження" && <p className="font-semibold">Авто на завантаженні</p>}
+            {atUnloading && <p className="font-semibold text-teal-800">Авто прибуло до отримувача</p>}
+            {trip.status === "Завантаження" && (
+              <p className="font-semibold">
+                {trip.driverStage === "at-loading" ? "Авто на завантаженні" : "Авто їде на завантаження"}
+              </p>
+            )}
             {trip.status === "Доставлено" && <p className="font-semibold text-teal-800">Доставлено</p>}
           </div>
+          {delay > 0 && (
+            <p className="mt-3 rounded-lg bg-amber-100 px-4 py-2 text-sm font-semibold text-amber-900">
+              Водій повідомив про затримку: +{delay} хв. Час прибуття перераховано.
+            </p>
+          )}
           <div className="relative mt-4">
             <TripMap route={route} fromName={trip.from} toName={trip.to} truckIndex={open ? index : null} />
             {!open && (
@@ -162,6 +177,19 @@ function TripView({ id }: { id: string }) {
               </li>
             ))}
           </ol>
+          {trip.events && trip.events.length > 0 && (
+            <div className="mt-5 border-t border-neutral-200 pt-4">
+              <h3 className="text-sm font-bold">Повідомлення від водія</h3>
+              <ul aria-live="polite" className="mt-2 flex flex-col gap-2 text-sm">
+                {trip.events.map((e, i) => (
+                  <li key={i} className="flex gap-3">
+                    <span className="w-11 shrink-0 font-semibold text-neutral-500">{e.time}</span>
+                    <span className={e.kind === "warn" ? "font-semibold text-amber-900" : "text-neutral-800"}>{e.text}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </section>
       </div>
 
