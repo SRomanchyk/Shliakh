@@ -11,7 +11,7 @@ export default function TripPage({ params }: PageProps<"/trips/[id]">) {
     <div className="flex min-h-screen flex-col bg-neutral-50 text-neutral-900 md:flex-row">
       <Sidebar active="Мої рейси" />
       <main className="min-w-0 flex-1 px-5 py-8 md:px-10">
-        <Link href="/" className="text-sm font-semibold text-teal-800 hover:underline">
+        <Link href="/customer" className="text-sm font-semibold text-teal-800 hover:underline">
           ← Мої рейси
         </Link>
         <Suspense fallback={<p className="mt-8 text-neutral-600">Завантаження…</p>}>

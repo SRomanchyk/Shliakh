@@ -10,7 +10,7 @@ export default function NewRequestPage() {
     <div className="flex min-h-screen flex-col bg-neutral-50 text-neutral-900 md:flex-row">
       <Sidebar active="Нова заявка" />
       <main className="min-w-0 flex-1 px-5 py-8 md:px-10">
-        <Link href="/" className="text-sm font-semibold text-teal-800 hover:underline">
+        <Link href="/customer" className="text-sm font-semibold text-teal-800 hover:underline">
           ← Мої рейси
         </Link>
         <h1 className="mt-2 text-3xl font-extrabold tracking-tight md:text-4xl">Нова заявка на перевезення</h1>

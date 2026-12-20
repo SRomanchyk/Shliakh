@@ -110,7 +110,7 @@ export default function NewRequestForm() {
       freightUah: offer.priceUah,
     };
     addTrip(trip);
-    router.push("/");
+    router.push("/customer");
   }
 
   if (phase !== "form") {

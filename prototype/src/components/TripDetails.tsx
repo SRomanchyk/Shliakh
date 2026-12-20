@@ -26,7 +26,7 @@ export default function TripDetails({ id }: { id: string }) {
       <div className="mt-8 rounded-2xl border border-neutral-200 bg-white p-8">
         <h1 className="text-2xl font-bold">Рейс №{id} не знайдено</h1>
         <p className="mt-2 text-neutral-600">Можливо, демо-дані скинули кнопкою «Скинути демо».</p>
-        <Link href="/" className="mt-4 inline-block font-semibold text-teal-800 hover:underline">← До моїх рейсів</Link>
+        <Link href="/customer" className="mt-4 inline-block font-semibold text-teal-800 hover:underline">← До моїх рейсів</Link>
       </div>
     ) : (
       <p className="mt-8 text-neutral-600">Завантаження…</p>
