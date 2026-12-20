@@ -6,9 +6,14 @@ import { trips as demoTrips, type Trip } from "@/data/demo";
 
 const KEY = "shliakh-demo-v1";
 
-type DemoState = { created: Trip[]; lastCreatedId: string | null };
+type DemoState = {
+  created: Trip[];
+  lastCreatedId: string | null;
+  /** Зміни, зроблені під час показу (статус, час прибуття), за номером рейсу */
+  patches: Record<string, Partial<Trip>>;
+};
 
-const EMPTY: DemoState = { created: [], lastCreatedId: null };
+const EMPTY: DemoState = { created: [], lastCreatedId: null, patches: {} };
 
 let cachedRaw: string | null = null;
 let cachedState: DemoState = EMPTY;
@@ -51,8 +56,20 @@ export function useDemoState(): DemoState {
 
 /** Усі рейси: щойно створені зверху, далі демонстраційні */
 export function useAllTrips(): Trip[] {
-  const { created } = useDemoState();
-  return useMemo(() => [...created, ...demoTrips], [created]);
+  const { created, patches } = useDemoState();
+  return useMemo(
+    () => [...created, ...demoTrips].map((t) => (patches[t.id] ? { ...t, ...patches[t.id] } : t)),
+    [created, patches]
+  );
+}
+
+export function useTrip(id: string): Trip | undefined {
+  return useAllTrips().find((t) => t.id === id);
+}
+
+export function updateTrip(id: string, patch: Partial<Trip>) {
+  const s = read();
+  write({ ...s, patches: { ...s.patches, [id]: { ...s.patches[id], ...patch } } });
 }
 
 export function nextTripId(): string {
@@ -62,7 +79,7 @@ export function nextTripId(): string {
 
 export function addTrip(trip: Trip) {
   const s = read();
-  write({ created: [trip, ...s.created], lastCreatedId: trip.id });
+  write({ ...s, created: [trip, ...s.created], lastCreatedId: trip.id });
 }
 
 export function clearLastCreated() {

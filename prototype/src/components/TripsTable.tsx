@@ -1,19 +1,15 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { TRIP_STATUSES, formatUah, type Trip, type TripStatus } from "@/data/demo";
-
-const statusStyle: Record<TripStatus, string> = {
-  "Очікує пропозицій": "bg-sky-100 text-sky-900",
-  "Підпис договору": "bg-amber-100 text-amber-900",
-  "Завантаження": "bg-orange-100 text-orange-900",
-  "В дорозі": "bg-teal-100 text-teal-900",
-  "Доставлено": "bg-neutral-200 text-neutral-800",
-};
+import { statusChipClass as statusStyle } from "@/lib/tripView";
 
 type Filter = "Усі" | TripStatus;
 
 export default function TripsTable({ trips, highlightId }: { trips: Trip[]; highlightId?: string | null }) {
+  const router = useRouter();
   const [filter, setFilter] = useState<Filter>("Усі");
   const filters: Filter[] = ["Усі", ...TRIP_STATUSES];
   const shown = filter === "Усі" ? trips : trips.filter((t) => t.status === filter);
@@ -57,7 +53,8 @@ export default function TripsTable({ trips, highlightId }: { trips: Trip[]; high
             {shown.map((t) => (
               <tr
                 key={t.id}
-                className={`border-b border-neutral-100 last:border-0 ${t.id === highlightId ? "bg-teal-50" : "hover:bg-neutral-50"}`}
+                onClick={() => router.push(`/trips/${t.id}`)}
+                className={`cursor-pointer border-b border-neutral-100 last:border-0 ${t.id === highlightId ? "bg-teal-50" : "hover:bg-neutral-50"}`}
               >
                 <th scope="row" className="px-5 py-4 font-semibold text-neutral-900">
                   {t.id}
@@ -66,7 +63,9 @@ export default function TripsTable({ trips, highlightId }: { trips: Trip[]; high
                   )}
                 </th>
                 <td className="px-5 py-4">
-                  <div className="font-semibold text-neutral-900">{t.from} → {t.to}</div>
+                  <Link href={`/trips/${t.id}`} className="font-semibold text-neutral-900 underline-offset-2 hover:underline">
+                    {t.from} → {t.to}
+                  </Link>
                   <div className="text-xs text-neutral-500">{t.distanceKm} км</div>
                 </td>
                 <td className="px-5 py-4">
