@@ -13,7 +13,7 @@ const icon = (d: string) => (
 const items: NavItem[] = [
   { label: "Мої рейси", href: "/", icon: icon("M3 7h11v9H3zM14 10h4l3 3v3h-7M7 20a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM17 20a2 2 0 1 0 0-4 2 2 0 0 0 0 4z") },
   { label: "Нова заявка", href: "/new", icon: icon("M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 8v8M8 12h8") },
-  { label: "Перевізники", href: null, icon: icon("M16 21v-2a4 4 0 0 0-8 0v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z") },
+  { label: "Перевізники", href: "/carriers", icon: icon("M16 21v-2a4 4 0 0 0-8 0v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z") },
   { label: "Документи", href: null, icon: icon("M14 3H6v18h12V7zM14 3v4h4M9 13h6M9 17h6") },
   { label: "Електронна черга", href: null, icon: icon("M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2") },
 ];

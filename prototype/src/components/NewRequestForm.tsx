@@ -159,7 +159,17 @@ export default function NewRequestForm() {
                         Рівень {o.carrier.level} · {o.carrier.levelLabel}
                       </span>
                     </div>
-                    <div className="mt-1 text-sm text-neutral-600">{o.carrier.truck} · подача {o.pickup}</div>
+                    <div className="mt-1 text-sm text-neutral-600">
+                      {o.carrier.truck} · подача {o.pickup} ·{" "}
+                      <a
+                        href={`/carriers/${o.carrier.slug}`}
+                        target="_blank"
+                        rel="noopener"
+                        className="font-semibold text-teal-800 underline underline-offset-2"
+                      >
+                        профіль перевізника ↗
+                      </a>
+                    </div>
                   </div>
                   <dl className="flex flex-wrap gap-6 text-sm">
                     <div>

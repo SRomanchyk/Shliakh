@@ -136,7 +136,15 @@ function TripView({ id }: { id: string }) {
             </div>
             <div>
               <dt className="text-neutral-500">Перевізник</dt>
-              <dd className="font-semibold">{trip.carrier ?? "Ще не обрано"}</dd>
+              <dd className="font-semibold">
+                {carrier ? (
+                  <Link href={`/carriers/${carrier.slug}`} className="text-teal-800 underline underline-offset-2 hover:text-teal-900">
+                    {carrier.name}
+                  </Link>
+                ) : (
+                  trip.carrier ?? "Ще не обрано"
+                )}
+              </dd>
             </div>
             <div>
               <dt className="text-neutral-500">Водій і авто</dt>

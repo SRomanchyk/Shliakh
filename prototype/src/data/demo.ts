@@ -227,7 +227,20 @@ export const temperatureModes = ["+2…+6 °C", "0…+4 °C", "−18 °C"];
 
 // ── Перевізники (знадобляться й для профілю на екрані 5) ──
 
+export type CarrierDoc = {
+  name: string;
+  detail: string;
+  /** Термін дії; null — безстроковий */
+  validTo: string | null;
+  status: "ok" | "soon";
+};
+
+export type Truck = { model: string; plate: string; body: Trip["body"]; capacityT: number };
+
+export type Review = { author: string; date: string; stars: number; text: string };
+
 export type Carrier = {
+  slug: string;
   name: string;
   level: 2 | 3;
   levelLabel: string;
@@ -236,15 +249,179 @@ export type Carrier = {
   onTimePct: number;
   bodies: Trip["body"][];
   truck: string;
+  // ── Для профілю перевізника ──
+  /** Код ЄДРПОУ для ТОВ; для ФОП номер не показуємо (персональні дані) */
+  code: string;
+  region: string;
+  onPlatformSince: string;
+  claims: number;
+  ratings: { onTime: number; cargo: number; comms: number };
+  fleet: Truck[];
+  driversCount: number;
+  docs: CarrierDoc[];
+  reviews: Review[];
 };
 
+/** Документи, які є в кожного акредитованого перевізника; терміни різні */
+function baseDocs(license: string, oscpv: string, liability: string, oscpvSoon = false): CarrierDoc[] {
+  return [
+    { name: "Ліцензія на перевезення вантажів", detail: "Внутрішні перевезення, реєстр Укртрансбезпеки", validTo: license, status: "ok" },
+    { name: "Поліс ОСЦПВ на кожне авто", detail: "Перевірено в базі МТСБУ", validTo: oscpv, status: oscpvSoon ? "soon" : "ok" },
+    { name: "Страхування відповідальності перевізника", detail: "Покриття до 1 млн грн на рейс", validTo: liability, status: "ok" },
+  ];
+}
+
 export const carriers: Carrier[] = [
-  { name: "ТОВ «Південьтранс-Агро»", level: 3, levelLabel: "Перевірений партнер", rating: 4.9, tripsDone: 214, onTimePct: 98, bodies: ["Зерновоз", "Тент"], truck: "MAN TGX" },
-  { name: "ТОВ «Холод-Транс»", level: 3, levelLabel: "Перевірений партнер", rating: 4.8, tripsDone: 91, onTimePct: 97, bodies: ["Рефрижератор"], truck: "Volvo FH, реф." },
-  { name: "ФОП Коваленко О. В.", level: 2, levelLabel: "Акредитований", rating: 4.7, tripsDone: 38, onTimePct: 96, bodies: ["Зерновоз", "Тент", "Рефрижератор"], truck: "DAF XF" },
-  { name: "ТОВ «Зерно-Логістик»", level: 2, levelLabel: "Акредитований", rating: 4.6, tripsDone: 120, onTimePct: 95, bodies: ["Зерновоз", "Тент", "Цистерна"], truck: "Scania R450" },
-  { name: "ТОВ «Дніпро-Карго»", level: 2, levelLabel: "Акредитований", rating: 4.5, tripsDone: 57, onTimePct: 94, bodies: ["Зерновоз", "Тент"], truck: "Renault T" },
+  {
+    slug: "pivdentrans-agro",
+    name: "ТОВ «Південьтранс-Агро»",
+    level: 3,
+    levelLabel: "Перевірений партнер",
+    rating: 4.9,
+    tripsDone: 214,
+    onTimePct: 98,
+    bodies: ["Зерновоз", "Тент"],
+    truck: "MAN TGX",
+    code: "ЄДРПОУ 41••••27",
+    region: "Одеська обл.",
+    onPlatformSince: "березня 2026",
+    claims: 0,
+    ratings: { onTime: 4.9, cargo: 5.0, comms: 4.8 },
+    fleet: [
+      { model: "MAN TGX 18.480", plate: "BH 2731 EK", body: "Зерновоз", capacityT: 26 },
+      { model: "MAN TGX 18.440", plate: "BH 6604 EM", body: "Зерновоз", capacityT: 25 },
+      { model: "DAF XF 480", plate: "BH 1187 EP", body: "Тент", capacityT: 22 },
+    ],
+    driversCount: 9,
+    docs: [
+      ...baseDocs("безстрокова", "14.08.2027", "30.06.2027"),
+      { name: "Гарантійний депозит на платформі", detail: "Умова рівня 3", validTo: null, status: "ok" },
+      { name: "Відеоверифікація керівника", detail: "Пройдено 12.05.2026", validTo: null, status: "ok" },
+    ],
+    reviews: [
+      { author: "ТОВ «Агро-Схід»", date: "16.12.2026", stars: 5, text: "Подали авто вчасно, недостача в межах норми, документи підписали того ж дня." },
+      { author: "ПП «Ниви Полтавщини»", date: "02.12.2026", stars: 5, text: "Третій сезон возять нам зерно до порту. Жодної претензії." },
+    ],
+  },
+  {
+    slug: "kholod-trans",
+    name: "ТОВ «Холод-Транс»",
+    level: 3,
+    levelLabel: "Перевірений партнер",
+    rating: 4.8,
+    tripsDone: 91,
+    onTimePct: 97,
+    bodies: ["Рефрижератор"],
+    truck: "Volvo FH, реф.",
+    code: "ЄДРПОУ 43••••09",
+    region: "Київська обл.",
+    onPlatformSince: "квітня 2026",
+    claims: 0,
+    ratings: { onTime: 4.8, cargo: 4.9, comms: 4.7 },
+    fleet: [
+      { model: "Volvo FH 460 + Schmitz реф.", plate: "AI 4410 MB", body: "Рефрижератор", capacityT: 20 },
+      { model: "Renault T 480 + Krone реф.", plate: "AI 9023 MC", body: "Рефрижератор", capacityT: 20 },
+    ],
+    driversCount: 5,
+    docs: [
+      ...baseDocs("безстрокова", "20.10.2027", "31.05.2027"),
+      { name: "Санітарні паспорти на авто", detail: "Для харчових продуктів", validTo: "01.09.2027", status: "ok" },
+      { name: "Медичні книжки водіїв", detail: "5 з 5 чинні", validTo: "15.03.2027", status: "ok" },
+    ],
+    reviews: [
+      { author: "ТОВ «Агро-Схід»", date: "18.12.2026", stars: 5, text: "Температура трималась +3 °C увесь рейс, графік із реф-установки надіслали разом з актом." },
+      { author: "ТОВ «Молочний край»", date: "28.11.2026", stars: 4, text: "Запізнились на 40 хв через чергу на РЦ, але попередили заздалегідь." },
+    ],
+  },
+  {
+    slug: "kovalenko",
+    name: "ФОП Коваленко О. В.",
+    level: 2,
+    levelLabel: "Акредитований",
+    rating: 4.7,
+    tripsDone: 38,
+    onTimePct: 96,
+    bodies: ["Зерновоз", "Тент", "Рефрижератор"],
+    truck: "DAF XF",
+    code: "ФОП, РНОКПП приховано",
+    region: "Полтавська обл.",
+    onPlatformSince: "липня 2026",
+    claims: 1,
+    ratings: { onTime: 4.6, cargo: 4.8, comms: 4.8 },
+    fleet: [
+      { model: "DAF XF 460", plate: "BI 3318 HA", body: "Зерновоз", capacityT: 25 },
+      { model: "Mercedes Actros + реф.", plate: "BI 5072 HB", body: "Рефрижератор", capacityT: 18 },
+    ],
+    driversCount: 2,
+    docs: [
+      ...baseDocs("безстрокова", "01.01.2027", "15.04.2027", true),
+      { name: "Санітарний паспорт на реф.", detail: "BI 5072 HB", validTo: "10.06.2027", status: "ok" },
+    ],
+    reviews: [
+      { author: "ТОВ «Агро-Схід»", date: "12.12.2026", stars: 5, text: "Невеликий перевізник, але дуже відповідальний. Завжди на зв’язку." },
+      { author: "ТОВ «Лубни-Зерно»", date: "21.10.2026", stars: 4, text: "Одна претензія щодо недостачі 0,4%, врегулювали за фото талонів." },
+    ],
+  },
+  {
+    slug: "zerno-logistyk",
+    name: "ТОВ «Зерно-Логістик»",
+    level: 2,
+    levelLabel: "Акредитований",
+    rating: 4.6,
+    tripsDone: 120,
+    onTimePct: 95,
+    bodies: ["Зерновоз", "Тент", "Цистерна"],
+    truck: "Scania R450",
+    code: "ЄДРПОУ 39••••54",
+    region: "Дніпропетровська обл.",
+    onPlatformSince: "травня 2026",
+    claims: 2,
+    ratings: { onTime: 4.5, cargo: 4.7, comms: 4.6 },
+    fleet: [
+      { model: "Scania R450", plate: "AE 7120 KT", body: "Зерновоз", capacityT: 26 },
+      { model: "Scania R450", plate: "AE 7121 KT", body: "Зерновоз", capacityT: 26 },
+      { model: "Volvo FH + цистерна", plate: "AE 3309 KM", body: "Цистерна", capacityT: 22 },
+    ],
+    driversCount: 11,
+    docs: [
+      ...baseDocs("безстрокова", "05.07.2027", "31.03.2027"),
+      { name: "Свідоцтво ДОПНВГ для цистерни", detail: "AE 3309 KM", validTo: "20.11.2027", status: "ok" },
+    ],
+    reviews: [
+      { author: "ТОВ «Агро-Схід»", date: "05.12.2026", stars: 5, text: "Привезли кукурудзу до Одеси за графіком." },
+      { author: "ФГ «Степове»", date: "14.11.2026", stars: 4, text: "Водій не поставив статус вчасно, але диспетчер одразу відповів." },
+    ],
+  },
+  {
+    slug: "dnipro-kargo",
+    name: "ТОВ «Дніпро-Карго»",
+    level: 2,
+    levelLabel: "Акредитований",
+    rating: 4.5,
+    tripsDone: 57,
+    onTimePct: 94,
+    bodies: ["Зерновоз", "Тент"],
+    truck: "Renault T",
+    code: "ЄДРПОУ 44••••81",
+    region: "Дніпропетровська обл.",
+    onPlatformSince: "серпня 2026",
+    claims: 1,
+    ratings: { onTime: 4.4, cargo: 4.6, comms: 4.5 },
+    fleet: [
+      { model: "Renault T 480", plate: "AE 5561 OP", body: "Зерновоз", capacityT: 25 },
+      { model: "Iveco S-Way", plate: "AE 8812 OK", body: "Тент", capacityT: 22 },
+    ],
+    driversCount: 4,
+    docs: baseDocs("безстрокова", "11.09.2027", "28.02.2027"),
+    reviews: [
+      { author: "ТОВ «Агро-Схід»", date: "19.12.2026", stars: 4, text: "Рейс іде за планом, трекінг працює стабільно." },
+    ],
+  },
 ];
+
+export function carrierByName(name: string | null): Carrier | undefined {
+  return carriers.find((c) => c.name === name);
+}
 
 export type Offer = { carrier: Carrier; priceUah: number; pickup: string };
 
