@@ -1,0 +1,8 @@
+﻿# Секрети й локальні налаштування
+.env
+.env.*
+.claude/settings.local.json
+
+# Службові файли
+.DS_Store
+Thumbs.db
