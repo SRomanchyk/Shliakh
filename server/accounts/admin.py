@@ -1,11 +1,23 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 
+from companies.models import Membership
+
 from .models import User
+
+
+class MembershipInline(admin.TabularInline):
+    model = Membership
+    extra = 0
+    autocomplete_fields = ["company"]
+    fields = ["company", "position", "is_admin", "is_active"]
+    verbose_name = "місце роботи"
+    verbose_name_plural = "компанії користувача"
 
 
 @admin.register(User)
 class UserAdmin(BaseUserAdmin):
+    inlines = [MembershipInline]
     ordering = ("email",)
     list_display = ("email", "last_name", "first_name", "phone", "is_staff", "is_active")
     search_fields = ("email", "last_name", "first_name", "phone")
