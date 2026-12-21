@@ -39,6 +39,7 @@ INSTALLED_APPS = [
     'django.contrib.staticfiles',
     'accounts',
     'companies',
+    'fleet',
 ]
 
 AUTH_USER_MODEL = 'accounts.User'
@@ -123,6 +124,10 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/6.1/howto/static-files/
 
 STATIC_URL = 'static/'
+
+# Завантажені файли (скани документів). Папка media/ не потрапляє в Git.
+MEDIA_URL = 'media/'
+MEDIA_ROOT = BASE_DIR / 'media'
 
 
 # Email
