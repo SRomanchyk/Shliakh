@@ -3,6 +3,13 @@
 .env.*
 .claude/settings.local.json
 
+# Python (сервер)
+.venv/
+__pycache__/
+*.pyc
+db.sqlite3
+media/
+
 # Службові файли
 .DS_Store
 Thumbs.db
