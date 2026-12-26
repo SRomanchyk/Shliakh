@@ -1,0 +1,55 @@
+{% load static %}<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>ТТН № {{ data.ttn }} — Шлях</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="{% static 'tracking/public.css' %}">
+</head>
+<body>
+  <header class="bar">
+    <span class="brand">Шлях</span>
+    <span class="muted">трекінг рейсу</span>
+  </header>
+
+  <main class="wrap">
+    <section class="card head">
+      <div>
+        <div class="muted small">ТТН № {{ data.ttn }}</div>
+        <h1>{{ data.cargo }}</h1>
+        <div class="muted">{{ data.from.name }} → {{ data.to.name }}</div>
+      </div>
+      <div class="status s-{{ data.status }}" id="status">{{ data.status_label }}</div>
+    </section>
+
+    <section class="grid">
+      <div class="card stat"><div class="muted small">Очікуване прибуття</div><div class="big" id="eta">{{ data.eta|default:"—" }}</div></div>
+      <div class="card stat"><div class="muted small">Залишилось</div><div class="big" id="km">{% if data.remaining_km is not None %}{{ data.remaining_km }} км{% else %}—{% endif %}</div></div>
+      <div class="card stat"><div class="muted small">Тягач / причіп</div><div class="big">{{ data.tractor }} / {{ data.trailer }}</div></div>
+      <div class="card stat"><div class="muted small">Перевізник</div><div class="big">{{ data.carrier }}</div></div>
+    </section>
+
+    <section class="card">
+      <div id="map"></div>
+      <p class="muted small" id="hidden-note" {% if data.visible %}hidden{% endif %}>
+        Машину видно на карті лише під час рейсу: від прибуття на завантаження до вивантаження.
+      </p>
+    </section>
+
+    <section class="card">
+      <h2>Етапи</h2>
+      <ul class="events" id="events">
+        {% for e in data.events %}<li><span class="muted">{{ e.at }}</span> {{ e.text }}</li>{% empty %}<li class="muted">Рейс ще не розпочато</li>{% endfor %}
+      </ul>
+      <p class="muted small">Пункт розвантаження: {{ data.to.address }}</p>
+    </section>
+  </main>
+
+  {{ data|json_script:"trip-data" }}
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>window.TRIP_DATA_URL = "{% url 'tracking:public_data' token %}";</script>
+  <script src="{% static 'tracking/public.js' %}"></script>
+</body>
+</html>

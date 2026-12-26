@@ -10,6 +10,7 @@
 import datetime
 from decimal import Decimal
 
+from django.apps import apps
 from django.core.management import call_command
 from django.core.management.base import BaseCommand
 from django.db import transaction
@@ -53,7 +54,11 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         call_command("load_demo_fleet", stdout=self.stdout)
         call_command("load_demo_points", stdout=self.stdout)
-        Order.objects.filter(number__in=[d[0] for d in DEMO]).delete()
+        numbers = [d[0] for d in DEMO]
+        if apps.is_installed("trips"):
+            # Рейси захищені від видалення разом із замовленням — прибираємо демо-рейси явно
+            apps.get_model("trips", "Trip").objects.filter(allocation__order__number__in=numbers).delete()
+        Order.objects.filter(number__in=numbers).delete()
         customer = Company.objects.get(code=CUSTOMER)
 
         for (number, cargo, name, price, total, src, dst, start, end, km, signed, offers) in DEMO:

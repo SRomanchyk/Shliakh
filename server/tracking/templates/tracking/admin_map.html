@@ -1,0 +1,46 @@
+{% extends "admin/base_site.html" %}
+
+{% block extrastyle %}
+{{ block.super }}
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+{% endblock %}
+
+{% block breadcrumbs %}
+<div class="breadcrumbs"><a href="{% url 'admin:index' %}">Домівка</a> › Машини в дорозі</div>
+{% endblock %}
+
+{% block content %}
+<div id="content-main">
+  <div id="fleet-map" style="height: 520px; border-radius: 4px; border: 1px solid var(--hairline-color);"></div>
+  <table style="width:100%; margin-top: 10px; background:#fff">
+    <thead><tr><th>ТТН</th><th>Статус</th><th>Перевізник</th><th>Тягач</th><th>ETA</th></tr></thead>
+    <tbody>
+    {% for r in rows %}
+      <tr><td><a href="{{ r.url }}">{{ r.ttn }}</a></td><td>{{ r.status }}</td><td>{{ r.carrier }}</td><td>{{ r.plate }}</td><td>{{ r.eta }}</td></tr>
+    {% empty %}
+      <tr><td colspan="5">Зараз немає машин у дорозі з GPS-точками.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{{ rows|json_script:"rows-data" }}
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+  (function () {
+    const rows = JSON.parse(document.getElementById("rows-data").textContent);
+    const map = L.map("fleet-map").setView([48.6, 31.2], 6);
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+      { maxZoom: 18, attribution: "&copy; учасники OpenStreetMap" }).addTo(map);
+    const pts = rows.map((r) => {
+      const box = document.createElement("div");
+      const a = document.createElement("a");
+      a.href = r.url; a.textContent = "ТТН " + r.ttn;
+      box.append(a, document.createElement("br"), `${r.plate} · ${r.status} · ETA ${r.eta}`);
+      L.circleMarker([r.lat, r.lng], { radius: 8, color: "#00777d", fillColor: "#00777d", fillOpacity: .85 })
+        .addTo(map).bindPopup(box);
+      return [r.lat, r.lng];
+    });
+    if (pts.length) map.fitBounds(pts, { padding: [40, 40], maxZoom: 10 });
+  })();
+</script>
+{% endblock %}

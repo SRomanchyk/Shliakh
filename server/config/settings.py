@@ -43,6 +43,7 @@ INSTALLED_APPS = [
     'points',
     'orders',
     'trips',
+    'tracking',
 ]
 
 AUTH_USER_MODEL = 'accounts.User'

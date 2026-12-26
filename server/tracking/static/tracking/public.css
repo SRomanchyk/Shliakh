@@ -1,0 +1,24 @@
+/* Публічна сторінка трекінгу: компактно, як адмінка, і зручно з телефона */
+* { box-sizing: border-box; }
+body { margin: 0; font: 13px/1.45 "Segoe UI", Roboto, Arial, sans-serif; color: #212529; background: #f1f1f4; }
+.bar { background: #5f3f58; color: #fff; padding: 9px 16px; display: flex; gap: 10px; align-items: baseline; }
+.brand { font-weight: 600; font-size: 15px; }
+.bar .muted { color: #e3d3df; }
+.wrap { max-width: 980px; margin: 0 auto; padding: 12px; display: grid; gap: 10px; }
+.card { background: #fff; border: 1px solid #e6e6ea; border-radius: 4px; padding: 12px 14px; }
+.head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+h1 { font-size: 17px; margin: 2px 0; font-weight: 600; }
+h2 { font-size: 12px; text-transform: uppercase; color: #5f3f58; margin: 0 0 6px; letter-spacing: .02em; }
+.muted { color: #6c757d; }
+.small { font-size: 12px; }
+.grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.stat .big { font-size: 15px; font-weight: 600; margin-top: 2px; }
+#map { height: 380px; border-radius: 3px; }
+.events { list-style: none; padding: 0; margin: 0; }
+.events li { padding: 4px 0; border-bottom: 1px solid #f0f0f3; }
+.status { padding: 4px 10px; border-radius: 3px; font-weight: 600; font-size: 12px; white-space: nowrap; background: #e9ecef; }
+.s-in_transit { background: #e0f2f1; color: #00695c; }
+.s-loading, .s-unloading { background: #fff3e0; color: #b45309; }
+.s-delivered { background: #e8f5e9; color: #2e7d32; }
+.s-cancelled, .s-dispute { background: #fdecea; color: #b42318; }
+@media (max-width: 700px) { .grid { grid-template-columns: 1fr 1fr; } .head { flex-direction: column; } }

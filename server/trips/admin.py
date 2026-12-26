@@ -1,6 +1,8 @@
 from django.contrib import admin, messages
 from django.core.exceptions import ValidationError
 from django.utils.html import format_html, format_html_join
+from django.utils.safestring import mark_safe
+from django.utils.timezone import localtime
 
 from orders.models import num
 
@@ -57,16 +59,17 @@ class TripAdmin(admin.ModelAdmin):
     search_fields = ["ttn_number", "tractor__plate", "trailer__plate", "driver__last_name"]
     date_hierarchy = "date"
     autocomplete_fields = ["allocation", "tractor", "trailer", "driver"]
-    readonly_fields = ["ttn_number", "status", "ttn_view", "arrived_loading_at", "departed_loading_at",
+    readonly_fields = ["ttn_number", "status", "ttn_view", "tracking_view", "arrived_loading_at", "departed_loading_at",
                        "arrived_unloading_at", "delivered_at"]
     inlines = [TripEventInline]
-    actions = ["act_arrive_loading", "act_load", "act_arrive_unloading", "act_deliver"]
+    actions = ["act_arrive_loading", "act_load", "act_arrive_unloading", "act_deliver", "act_share"]
     fieldsets = [
         (None, {"fields": [("ttn_number", "status"), "allocation", "date"]}),
         ("Зчіпка й водій", {"fields": ["tractor", "trailer", "driver"]}),
         ("Вага", {"fields": [("planned_t", "loaded_t", "loading_ticket"), ("unloaded_t", "unloading_ticket")]}),
         ("Час", {"fields": [("arrived_loading_at", "departed_loading_at"), "eta_unloading_at",
                             ("arrived_unloading_at", "delivered_at")]}),
+        ("Трекінг", {"fields": ["tracking_view"]}),
         ("ТТН", {"fields": ["ttn_view"]}),
     ]
 
@@ -116,6 +119,34 @@ class TripAdmin(admin.ModelAdmin):
     @admin.action(description="Прибув на вивантаження")
     def act_arrive_unloading(self, request, qs):
         run_action(self, request, qs, lambda t, u: services.arrive_unloading(t, u), "Прибули")
+
+    @admin.action(description="Створити посилання на трекінг для складу (П-6)")
+    def act_share(self, request, qs):
+        from tracking.services import share_link  # трекінг — окремий модуль поверх рейсів
+
+        for trip in qs:
+            link = request.build_absolute_uri(share_link(trip).path)
+            self.message_user(request, format_html('{}: <a href="{}" target="_blank">{}</a>', trip, link, link))
+
+    @admin.display(description="трекінг")
+    def tracking_view(self, obj):
+        from tracking.services import estimate_eta, last_position, remaining_km
+
+        if not obj.pk:
+            return "—"
+        p = last_position(obj)
+        link = getattr(obj, "share_link", None)
+        parts = []
+        if p:
+            eta = estimate_eta(obj, p)
+            parts.append(format_html("Остання точка {} · до розвантаження ≈{} км · ETA {}",
+                                     localtime(p.at).strftime("%d.%m %H:%M"), remaining_km(obj),
+                                     localtime(eta).strftime("%d.%m %H:%M") if eta else "—"))
+        else:
+            parts.append("GPS-точок ще немає")
+        if link:
+            parts.append(format_html('Посилання для складу: <a href="{}" target="_blank">{}</a>', link.path, link.path))
+        return format_html_join(mark_safe("<br>"), "{}", ((x,) for x in parts))
 
     @admin.action(description="Вивантажено (вага з поля «вивантажено»)")
     def act_deliver(self, request, qs):

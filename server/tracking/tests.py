@@ -1,0 +1,87 @@
+import datetime
+from decimal import Decimal
+from io import StringIO
+
+from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
+from django.core.management import call_command
+from django.test import TestCase
+
+from trips.models import Trip
+
+from .models import Position, ShareLink
+from .services import distance_km, estimate_eta, public_snapshot, record_position
+
+
+class TrackingTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        call_command("load_demo_tracking", stdout=StringIO())
+
+    def test_distance(self):
+        # Київ — Полтава по прямій ≈ 300 км
+        self.assertAlmostEqual(distance_km(50.45, 30.52, 49.59, 34.55), 300, delta=10)
+
+    def test_demo_positions_and_eta(self):
+        trip = Trip.objects.get(tractor__plate="BH2731EK", status="in_transit")
+        self.assertGreater(trip.positions.count(), 5)
+        last = trip.positions.order_by("-at").first()
+        eta = estimate_eta(trip, last)
+        self.assertGreater(eta, last.at)
+        trip.refresh_from_db()
+        self.assertEqual(trip.eta_unloading_at, eta)
+
+    def test_no_positions_outside_trip(self):
+        planned = Trip.objects.filter(status="planned").first()
+        with self.assertRaises(ValidationError):
+            record_position(planned, Decimal("49.6"), Decimal("34.5"))
+        delivered = Trip.objects.filter(status="delivered").first()
+        with self.assertRaises(ValidationError):
+            record_position(delivered, Decimal("49.6"), Decimal("34.5"))
+
+    def test_public_page_shows_truck_only_during_trip(self):
+        link = ShareLink.objects.get(trip__tractor__plate="BH2731EK", trip__status="in_transit")
+        page = self.client.get(link.path)
+        self.assertEqual(page.status_code, 200)
+        html = page.content.decode()
+        self.assertIn(link.trip.ttn_number, html)
+        self.assertNotIn("+38067", html)  # телефону водія на публічній сторінці немає
+        data = self.client.get(f"{link.path}data/").json()
+        self.assertTrue(data["visible"])
+        self.assertTrue(data["track"])
+        self.assertIsNotNone(data["eta"])
+
+        # Після вивантаження карта ховається
+        trip = link.trip
+        Trip.objects.filter(pk=trip.pk).update(status="delivered")
+        trip.refresh_from_db()
+        snap = public_snapshot(trip)
+        self.assertFalse(snap["visible"])
+        self.assertEqual(snap["track"], [])
+
+    def test_demo_reload_twice(self):
+        call_command("load_demo_tracking", stdout=StringIO())  # друге завантаження поверх перших даних
+        self.assertEqual(Trip.objects.filter(allocation__order__number=1042).count(), 12)
+        self.assertEqual(ShareLink.objects.count(), 4)
+
+    def test_unknown_token_404(self):
+        self.assertEqual(self.client.get("/t/nonexistent/").status_code, 404)
+
+    def test_admin_map_and_pages(self):
+        admin = get_user_model().objects.create_superuser("admin@test.example", "s3cret-pass")
+        self.client.force_login(admin)
+        page = self.client.get("/admin/tracking/sharelink/map/")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("BH2731EK", page.content.decode())
+        trip = Trip.objects.get(tractor__plate="BH2731EK", status="in_transit")
+        page = self.client.get(f"/admin/trips/trip/{trip.pk}/change/").content.decode()
+        self.assertIn("ETA", page)
+        for url in ["/admin/tracking/position/", "/admin/tracking/sharelink/", "/admin/trips/trip/"]:
+            self.assertEqual(self.client.get(url).status_code, 200, url)
+
+    def test_positions_ordered_in_time(self):
+        trip = Trip.objects.get(tractor__plate="BH6604EM", status="in_transit")
+        times = list(trip.positions.values_list("at", flat=True))
+        self.assertEqual(times, sorted(times))
+        self.assertTrue(all(isinstance(t, datetime.datetime) for t in times))
+        self.assertEqual(Position.objects.filter(source="demo").count(), Position.objects.count())
