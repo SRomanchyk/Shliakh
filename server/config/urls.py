@@ -9,6 +9,7 @@ admin.site.index_title = "Керування платформою"
 
 urlpatterns = [
     path('admin/', admin.site.urls),
+    path('api/', include('api.urls')),  # дані для кабінетів
     path('t/', include('tracking.urls')),  # П-6: трекінг рейсу за посиланням
 ]
 

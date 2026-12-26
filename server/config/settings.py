@@ -45,6 +45,7 @@ INSTALLED_APPS = [
     'orders',
     'trips',
     'tracking',
+    'api',
 ]
 
 AUTH_USER_MODEL = 'accounts.User'
@@ -143,4 +144,14 @@ MAILERS = {
     'default': {
         'BACKEND': 'django.core.mail.backends.console.EmailBackend',
     },
+}
+
+
+# API для кабінетів (Next.js). Кабінети працюють через той самий домен (проксі Next.js),
+# тому вхід — звичайна сесія Django з захистом CSRF.
+REST_FRAMEWORK = {
+    'DEFAULT_AUTHENTICATION_CLASSES': ['rest_framework.authentication.SessionAuthentication'],
+    'DEFAULT_PERMISSION_CLASSES': ['rest_framework.permissions.IsAuthenticated'],
+    'DEFAULT_RENDERER_CLASSES': ['rest_framework.renderers.JSONRenderer'],
+    'COERCE_DECIMAL_TO_STRING': False,
 }

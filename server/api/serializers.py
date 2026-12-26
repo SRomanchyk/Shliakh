@@ -1,0 +1,343 @@
+"""Які поля бачить кожен учасник. Приховування цін і персональних даних — тут,
+за правилами з `access.py`."""
+
+from django.utils import timezone
+from rest_framework import serializers
+
+from companies.models import Company, Membership
+from fleet.models import Driver, DriverAssignment, Tractor, Trailer, TrailerCoupling
+from orders.models import Allocation, Offer, Order
+from points.models import Point
+from tracking.services import VISIBLE, estimate_eta, last_position, remaining_km
+from trips.models import Trip, TripEvent, order_progress
+
+from . import access
+
+
+def _user(ctx):
+    return ctx["request"].user
+
+
+# --- Компанії ------------------------------------------------------------------------------
+
+class CompanyBriefSerializer(serializers.ModelSerializer):
+    title = serializers.CharField(source="__str__")
+
+    class Meta:
+        model = Company
+        fields = ["id", "title", "code"]
+
+
+class CompanySerializer(serializers.ModelSerializer):
+    title = serializers.CharField(source="__str__")
+    roles = serializers.ListField(read_only=True)
+    accreditation_display = serializers.CharField(source="get_accreditation_display")
+
+    class Meta:
+        model = Company
+        fields = [
+            "id", "title", "legal_form", "name", "code", "is_vat_payer", "vat_number",
+            "legal_address", "phone", "email", "iban", "bank_name",
+            "is_customer", "is_carrier", "is_shipper", "is_consignee", "roles",
+            "accreditation", "accreditation_display",
+        ]
+
+
+class MyMembershipSerializer(serializers.ModelSerializer):
+    company = CompanySerializer()
+    position_display = serializers.CharField(source="get_position_display")
+
+    class Meta:
+        model = Membership
+        fields = ["company", "position", "position_display", "is_admin"]
+
+
+# --- Автопарк ------------------------------------------------------------------------------
+
+class VehicleFields(serializers.ModelSerializer):
+    ownership_display = serializers.CharField(source="get_ownership_display")
+    has_reg_cert_scan = serializers.SerializerMethodField()
+    has_ownership_scan = serializers.SerializerMethodField()
+
+    # Скани не віддаємо посиланням: файли поки не захищені перевіркою прав.
+    def get_has_reg_cert_scan(self, obj):
+        return bool(obj.reg_cert_scan)
+
+    def get_has_ownership_scan(self, obj):
+        return bool(obj.ownership_scan)
+
+    common = [
+        "id", "carrier", "make_model", "plate", "year", "reg_cert_number", "has_reg_cert_scan",
+        "ownership", "ownership_display", "ownership_doc", "ownership_valid_to", "has_ownership_scan",
+        "is_active",
+    ]
+
+
+class TractorSerializer(VehicleFields):
+    driver_today = serializers.SerializerMethodField()
+    trailer_today = serializers.SerializerMethodField()
+
+    def get_driver_today(self, obj):
+        d = obj.driver_on(timezone.localdate())
+        return {"id": d.id, "name": d.full_name} if d else None
+
+    def get_trailer_today(self, obj):
+        t = obj.trailer_on(timezone.localdate())
+        return {"id": t.id, "plate": t.plate, "body": t.get_body_display()} if t else None
+
+    class Meta:
+        model = Tractor
+        fields = VehicleFields.common + ["vin", "driver_today", "trailer_today"]
+
+
+class TrailerSerializer(VehicleFields):
+    kind_display = serializers.CharField(source="get_kind_display")
+    body_display = serializers.CharField(source="get_body_display")
+
+    class Meta:
+        model = Trailer
+        fields = VehicleFields.common + [
+            "kind", "kind_display", "body", "body_display", "capacity_t", "volume_m3", "vin",
+        ]
+
+
+class DriverSerializer(serializers.ModelSerializer):
+    full_name = serializers.CharField(read_only=True)
+    categories = serializers.ListField(read_only=True)
+    has_license_scan = serializers.SerializerMethodField()
+
+    def get_has_license_scan(self, obj):
+        return bool(obj.license_scan)
+
+    class Meta:
+        model = Driver
+        fields = [
+            "id", "carrier", "last_name", "first_name", "middle_name", "full_name", "phone",
+            "license_number", "license_categories", "categories", "license_valid_to",
+            "has_license_scan", "medical_valid_to", "is_active",
+        ]
+
+
+class DriverAssignmentSerializer(serializers.ModelSerializer):
+    tractor_plate = serializers.CharField(source="tractor.plate")
+    driver_name = serializers.CharField(source="driver.full_name")
+
+    class Meta:
+        model = DriverAssignment
+        fields = ["id", "tractor", "tractor_plate", "driver", "driver_name", "date_from", "date_to", "note"]
+
+
+class TrailerCouplingSerializer(serializers.ModelSerializer):
+    tractor_plate = serializers.CharField(source="tractor.plate")
+    trailer_plate = serializers.CharField(source="trailer.plate")
+
+    class Meta:
+        model = TrailerCoupling
+        fields = ["id", "tractor", "tractor_plate", "trailer", "trailer_plate", "date_from", "date_to", "note"]
+
+
+# --- Точки ---------------------------------------------------------------------------------
+
+class PointBriefSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Point
+        fields = ["id", "name", "address", "lat", "lng", "hours"]
+
+
+class PointSerializer(serializers.ModelSerializer):
+    kind_display = serializers.CharField(source="get_kind_display")
+    use_display = serializers.CharField(source="get_use_display")
+
+    class Meta:
+        model = Point
+        fields = [
+            "id", "company", "name", "kind", "kind_display", "use", "use_display", "address",
+            "lat", "lng", "entrance_note", "hours", "ramps", "has_scales", "scales_max_t",
+            "contact_name", "contact_phone", "queue_required", "is_active",
+        ]
+
+
+# --- Замовлення ----------------------------------------------------------------------------
+
+class OfferSerializer(serializers.ModelSerializer):
+    carrier = CompanyBriefSerializer()
+    status_display = serializers.CharField(source="get_status_display")
+
+    class Meta:
+        model = Offer
+        fields = ["id", "carrier", "rate", "trips", "comment", "status", "status_display", "created_at"]
+
+
+class AllocationSerializer(serializers.ModelSerializer):
+    carrier = CompanyBriefSerializer()
+    contract_status_display = serializers.CharField(source="get_contract_status_display")
+    volume_t = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True)
+    rate = serializers.SerializerMethodField()
+    amount = serializers.SerializerMethodField()
+
+    def _price_ok(self, obj):
+        return access.sees_freight_price(_user(self.context), obj.order, obj)
+
+    def get_rate(self, obj):
+        return obj.rate if self._price_ok(obj) else None
+
+    def get_amount(self, obj):
+        return obj.amount if self._price_ok(obj) else None
+
+    class Meta:
+        model = Allocation
+        fields = [
+            "id", "carrier", "trips", "volume_t", "rate", "amount",
+            "contract_number", "contract_status", "contract_status_display", "signed_at",
+        ]
+
+
+class OrderListSerializer(serializers.ModelSerializer):
+    status_display = serializers.CharField(source="get_status_display")
+    customer = CompanyBriefSerializer()
+    shipper = CompanyBriefSerializer()
+    consignee = CompanyBriefSerializer()
+    loading_point = PointBriefSerializer()
+    unloading_point = PointBriefSerializer()
+    cargo_type = serializers.CharField(source="cargo_type.name")
+    body_display = serializers.CharField(source="get_body_display")
+    rate_unit_display = serializers.CharField(source="get_rate_unit_display")
+    planned_trips = serializers.IntegerField(read_only=True)
+    allocated_trips = serializers.IntegerField(read_only=True)
+    progress = serializers.SerializerMethodField()
+    my_roles = serializers.SerializerMethodField()
+    budget_rate = serializers.SerializerMethodField()
+
+    def get_progress(self, obj):
+        return order_progress(obj)
+
+    def get_my_roles(self, obj):
+        return sorted(access.roles_in_order(_user(self.context), obj))
+
+    def get_budget_rate(self, obj):
+        return obj.budget_rate if access.CUSTOMER in access.roles_in_order(_user(self.context), obj) else None
+
+    class Meta:
+        model = Order
+        fields = [
+            "id", "number", "status", "status_display", "customer", "shipper", "consignee",
+            "loading_point", "unloading_point", "cargo_type", "cargo_name", "cargo_price_per_t",
+            "packaging", "accompanying_docs", "total_t", "trip_t", "body", "body_display",
+            "temperature", "date_from", "date_to", "rate_unit", "rate_unit_display", "budget_rate",
+            "distance_km", "planned_trips", "allocated_trips", "progress", "my_roles",
+        ]
+
+
+class OrderDetailSerializer(OrderListSerializer):
+    allocations = serializers.SerializerMethodField()
+    offers = serializers.SerializerMethodField()
+    notes = serializers.SerializerMethodField()
+
+    def get_allocations(self, obj):
+        return AllocationSerializer(
+            access.visible_allocations(_user(self.context), obj), many=True, context=self.context
+        ).data
+
+    def get_offers(self, obj):
+        return OfferSerializer(access.visible_offers(_user(self.context), obj), many=True).data
+
+    def get_notes(self, obj):
+        return obj.notes if access.CUSTOMER in access.roles_in_order(_user(self.context), obj) else ""
+
+    class Meta(OrderListSerializer.Meta):
+        fields = OrderListSerializer.Meta.fields + ["allocations", "offers", "notes"]
+
+
+# --- Рейси (ТТН) ---------------------------------------------------------------------------
+
+class TripEventSerializer(serializers.ModelSerializer):
+    kind_display = serializers.CharField(source="get_kind_display")
+
+    class Meta:
+        model = TripEvent
+        fields = ["id", "kind", "kind_display", "status", "at", "note", "delay_min"]
+
+
+class TripListSerializer(serializers.ModelSerializer):
+    status_display = serializers.CharField(source="get_status_display")
+    order = serializers.SerializerMethodField()
+    carrier = serializers.SerializerMethodField()
+    tractor = serializers.SerializerMethodField()
+    trailer = serializers.SerializerMethodField()
+    driver = serializers.SerializerMethodField()
+    position = serializers.SerializerMethodField()
+    eta = serializers.SerializerMethodField()
+
+    def get_order(self, obj):
+        o = obj.order
+        return {"id": o.id, "number": o.number, "cargo_name": o.cargo_name,
+                "from": o.loading_point.name, "to": o.unloading_point.name}
+
+    def get_carrier(self, obj):
+        return CompanyBriefSerializer(obj.carrier).data
+
+    def get_tractor(self, obj):
+        return {"plate": obj.tractor.plate, "make_model": obj.tractor.make_model}
+
+    def get_trailer(self, obj):
+        t = obj.trailer
+        return {"plate": t.plate, "make_model": t.make_model, "body": t.get_body_display()} if t else None
+
+    def get_driver(self, obj):
+        d = obj.driver
+        if not d:
+            return None
+        data = {"name": d.full_name}
+        if access.sees_driver_contacts(_user(self.context), obj):
+            data["phone"] = d.phone
+        return data
+
+    def get_position(self, obj):
+        # Геолокацію видно лише під час рейсу: від завантаження до вивантаження.
+        if obj.status not in VISIBLE:
+            return None
+        p = last_position(obj)
+        return {"lat": p.lat, "lng": p.lng, "at": p.at} if p else None
+
+    def get_eta(self, obj):
+        if obj.status == Trip.Status.IN_TRANSIT:
+            return estimate_eta(obj)
+        return obj.eta_unloading_at
+
+    class Meta:
+        model = Trip
+        fields = [
+            "id", "ttn_number", "seq", "date", "status", "status_display", "order", "carrier",
+            "tractor", "trailer", "driver", "planned_t", "loaded_t", "unloaded_t",
+            "arrived_loading_at", "departed_loading_at", "arrived_unloading_at", "delivered_at",
+            "position", "eta",
+        ]
+
+
+class TripDetailSerializer(TripListSerializer):
+    ttn = serializers.SerializerMethodField()
+    ttn_fixed = serializers.SerializerMethodField()
+    events = TripEventSerializer(many=True)
+    track = serializers.SerializerMethodField()
+    remaining_km = serializers.SerializerMethodField()
+    shortage_t = serializers.DecimalField(max_digits=10, decimal_places=3, read_only=True)
+
+    def get_ttn(self, obj):
+        return obj.ttn
+
+    def get_ttn_fixed(self, obj):
+        return obj.ttn_data is not None
+
+    def get_track(self, obj):
+        if obj.status not in VISIBLE:
+            return []
+        return [[p.lat, p.lng] for p in obj.positions.order_by("at")]
+
+    def get_remaining_km(self, obj):
+        return remaining_km(obj) if obj.status in VISIBLE else None
+
+    class Meta(TripListSerializer.Meta):
+        fields = TripListSerializer.Meta.fields + [
+            "loading_ticket", "unloading_ticket", "shortage_t", "ttn", "ttn_fixed", "events",
+            "track", "remaining_km",
+        ]
