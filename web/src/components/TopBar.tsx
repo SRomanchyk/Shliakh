@@ -17,8 +17,8 @@ const site = (c: Company) => c.is_shipper || c.is_consignee;
 export const NAV: Item[] = [
   { label: "Огляд", href: "/cabinet", ready: true, show: any },
   { label: "Замовлення", href: "/cabinet/orders", ready: true, show: (c) => customer(c) || carrier(c) || site(c) },
-  { label: "Рейси", href: "/cabinet/trips", ready: false, show: any },
-  { label: "Карта", href: "/cabinet/map", ready: false, show: any },
+  { label: "Рейси", href: "/cabinet/trips", ready: true, show: any },
+  { label: "Карта", href: "/cabinet/map", ready: true, show: any },
   { label: "Автопарк", href: "/cabinet/fleet", ready: false, show: carrier },
   { label: "Точки", href: "/cabinet/points", ready: false, show: site },
 ];

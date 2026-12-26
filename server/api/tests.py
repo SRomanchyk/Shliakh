@@ -213,6 +213,8 @@ class AccessTests(TestCase):
         self.assertTrue(data["ttn_fixed"])
         self.assertEqual(data["ttn"]["consignee"]["code"], "99000105")
         self.assertTrue(data["events"])
+        self.assertEqual(set(data["route"]), {"from", "to", "distance_km"})
+        self.assertIsNotNone(data["route"]["to"]["lat"])
 
 
 class AuthTests(TestCase):

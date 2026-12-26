@@ -137,3 +137,49 @@ export type Trip = {
   position: { lat: number; lng: number; at: string } | null;
   eta: string | null;
 };
+
+export type TripEvent = {
+  id: number;
+  kind: string;
+  kind_display: string;
+  status: string;
+  at: string;
+  note: string;
+  delay_min: number | null;
+};
+
+type TtnCompany = { name: string; code: string; address: string };
+
+export type Ttn = {
+  number: string;
+  date: string;
+  vehicle: { tractor: string; trailer: string; transport_kind: string };
+  carrier: TtnCompany;
+  driver: { name: string; license: string };
+  customer: TtnCompany;
+  shipper: TtnCompany;
+  consignee: TtnCompany;
+  loading_point: string;
+  unloading_point: string;
+  cargo: {
+    name: string;
+    unit: string;
+    quantity: string;
+    price_per_t: string;
+    sum: string;
+    packaging: string;
+    accompanying_docs: string;
+  };
+};
+
+export type TripDetail = Trip & {
+  loading_ticket: string;
+  unloading_ticket: string;
+  shortage_t: number | null;
+  ttn: Ttn;
+  ttn_fixed: boolean;
+  events: TripEvent[];
+  track: [number, number][];
+  remaining_km: number | null;
+  route: { from: PointBrief; to: PointBrief; distance_km: number | null };
+};

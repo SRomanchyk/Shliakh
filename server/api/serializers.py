@@ -325,6 +325,15 @@ class TripDetailSerializer(TripListSerializer):
     track = serializers.SerializerMethodField()
     remaining_km = serializers.SerializerMethodField()
     shortage_t = serializers.DecimalField(max_digits=10, decimal_places=3, read_only=True)
+    route = serializers.SerializerMethodField()
+
+    def get_route(self, obj):
+        o = obj.order
+        return {
+            "from": PointBriefSerializer(o.loading_point).data,
+            "to": PointBriefSerializer(o.unloading_point).data,
+            "distance_km": o.distance_km,
+        }
 
     def get_ttn(self, obj):
         return obj.ttn
@@ -343,5 +352,5 @@ class TripDetailSerializer(TripListSerializer):
     class Meta(TripListSerializer.Meta):
         fields = TripListSerializer.Meta.fields + [
             "loading_ticket", "unloading_ticket", "shortage_t", "ttn", "ttn_fixed", "events",
-            "track", "remaining_km",
+            "track", "remaining_km", "route",
         ]
