@@ -30,10 +30,12 @@ urlpatterns = [
     path("offers/<int:pk>/accept/", actions.accept_offer, name="offer-accept"),
     path("offers/<int:pk>/withdraw/", actions.withdraw_offer, name="offer-withdraw"),
     path("allocations/<int:pk>/sign/", actions.sign_contract, name="allocation-sign"),
+    path("allocations/<int:pk>/contract/", actions.contract, name="allocation-contract"),
     path("market/", actions.market, name="market"),
     path("market/<int:pk>/offer/", actions.make_offer, name="market-offer"),
     path("trips/new/", actions.create_trip, name="trip-create"),
     path("trips/<int:pk>/cancel/", actions.cancel_trip, name="trip-cancel"),
+    path("trips/<int:pk>/step/<slug:step>/", actions.trip_step, name="trip-step"),
     # Водій: запрошення з кабінету перевізника і мобільна сторінка за посиланням
     path("drivers/<int:pk>/invite/", driver_views.invite_driver, name="driver-invite"),
     path("drivers/<int:pk>/revoke/", driver_views.revoke_driver, name="driver-revoke"),

@@ -69,6 +69,12 @@ class Trip(models.Model):
     arrived_unloading_at = models.DateTimeField("прибув на вивантаження", null=True, blank=True)
     delivered_at = models.DateTimeField("вивантажено", null=True, blank=True)
 
+    # Приймання (О-3) і підписи е-ТТН. Підпис — імітація; справжній — Вчасно ЕДО / Дія.Підпис.
+    damage_note = models.TextField("акт: пошкодження, зауваження", blank=True)
+    signed_shipper_at = models.DateTimeField("е-ТТН: підписав відправник", null=True, blank=True)
+    signed_driver_at = models.DateTimeField("е-ТТН: підписав водій", null=True, blank=True)
+    signed_consignee_at = models.DateTimeField("е-ТТН і акт: підписав одержувач", null=True, blank=True)
+
     ttn_data = models.JSONField("дані ТТН (зафіксовані)", null=True, blank=True, editable=False)
     created_at = models.DateTimeField("створено", auto_now_add=True)
 

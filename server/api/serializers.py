@@ -338,6 +338,11 @@ class TripDetailSerializer(TripListSerializer):
     remaining_km = serializers.SerializerMethodField()
     shortage_t = serializers.DecimalField(max_digits=10, decimal_places=3, read_only=True)
     route = serializers.SerializerMethodField()
+    my_roles = serializers.SerializerMethodField()
+
+    def get_my_roles(self, obj):
+        from .actions import trip_roles  # тут, щоб не було циклічного імпорту
+        return sorted(trip_roles(_user(self.context), obj))
 
     def get_route(self, obj):
         o = obj.order
@@ -364,7 +369,8 @@ class TripDetailSerializer(TripListSerializer):
     class Meta(TripListSerializer.Meta):
         fields = TripListSerializer.Meta.fields + [
             "loading_ticket", "unloading_ticket", "shortage_t", "ttn", "ttn_fixed", "events",
-            "track", "remaining_km", "route",
+            "track", "remaining_km", "route", "my_roles", "damage_note",
+            "signed_shipper_at", "signed_driver_at", "signed_consignee_at",
         ]
 
 

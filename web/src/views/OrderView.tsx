@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { Fragment, useState } from "react";
 import { useParams } from "next/navigation";
 import AssignTrip from "@/components/AssignTrip";
@@ -149,7 +150,11 @@ export default function OrderView() {
                       <td className="num">{fmtNum(a.volume_t, 3)}</td>
                       <td className="num whitespace-nowrap">{a.rate == null ? <span className="text-quiet">прихована</span> : `${fmtNum(a.rate)} ${suffix}`}</td>
                       <td className="num whitespace-nowrap">{a.amount == null ? "—" : fmtUah(a.amount)}</td>
-                      <td>{a.contract_number || "—"}</td>
+                      <td>
+                        {a.contract_number && (isCustomer || mine) ? (
+                          <Link href={`/cabinet/orders/${o.id}/contract/${a.id}`} title="Відкрити для друку або PDF">{a.contract_number}</Link>
+                        ) : (a.contract_number || "—")}
+                      </td>
                       <td>
                         <Badge code={a.contract_status}>{a.contract_status_display}</Badge>
                         {a.signed_at && <span className="ml-2 text-[12px] text-quiet">{fmtDateTime(a.signed_at)}</span>}

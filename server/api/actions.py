@@ -5,6 +5,7 @@
 """
 
 import functools
+from decimal import Decimal, InvalidOperation
 
 from django.core.exceptions import ValidationError
 from django.db.models import Q
@@ -19,6 +20,7 @@ from fleet.models import Trailer
 from orders import services as order_services
 from orders.models import Allocation, CargoType, Offer, Order
 from points.models import Point
+from trips import services as trip_services
 from trips.models import Trip
 
 from . import access, serializers as s
@@ -232,3 +234,109 @@ def cancel_trip(request, pk):
     trip.status = Trip.Status.CANCELLED
     trip.save(update_fields=["status"])
     return Response({"ok": True})
+
+
+# --- Перебіг рейсу з кабінетів: відправник (В-3), одержувач (О-3), диспетчер перевізника ------
+
+def parse_weight(value) -> Decimal:
+    """Вага за талоном: «24,78» або «24.78», від 0 до 100 т."""
+    try:
+        v = Decimal(str(value).strip().replace(",", "."))
+    except (InvalidOperation, TypeError):
+        raise ValidationError("Вкажіть вагу числом, напр. 24,78.")
+    if not v.is_finite() or v <= 0 or v > 100:
+        raise ValidationError("Вага має бути від 0 до 100 т.")
+    return v
+
+
+def trip_roles(user, trip: Trip) -> set[str]:
+    ids = access.company_ids(user)
+    o = trip.order
+    roles = set()
+    if trip.allocation.carrier_id in ids:
+        roles.add(access.CARRIER)
+    if o.shipper_id in ids:
+        roles.add(access.SHIPPER)
+    if o.consignee_id in ids:
+        roles.add(access.CONSIGNEE)
+    if o.customer_id in ids:
+        roles.add(access.CUSTOMER)
+    return roles
+
+
+# крок: хто може його зробити
+TRIP_STEPS = {
+    "arrive_loading": {access.SHIPPER, access.CARRIER},
+    "load": {access.SHIPPER, access.CARRIER},
+    "arrive_unloading": {access.CONSIGNEE, access.CARRIER},
+    "deliver": {access.CONSIGNEE, access.CARRIER},
+    "sign": {access.SHIPPER, access.CONSIGNEE},
+}
+
+
+@api_view(["POST"])
+@validation_errors
+def trip_step(request, pk, step):
+    trip = get_object_or_404(access.trips(request.user).select_related("allocation__order"), pk=pk)
+    if step not in TRIP_STEPS:
+        return Response({"detail": "Невідома дія."}, status=status.HTTP_404_NOT_FOUND)
+    roles = trip_roles(request.user, trip)
+    if not roles & TRIP_STEPS[step]:
+        raise PermissionDenied("Цей крок робить інша сторона рейсу.")
+    data, user = request.data, request.user
+    ticket = (data.get("ticket") or "").strip()[:30]
+
+    if step == "arrive_loading":
+        trip_services.arrive_loading(trip, user)
+    elif step == "load":
+        trip_services.load(trip, parse_weight(data.get("weight")), ticket, user)
+    elif step == "arrive_unloading":
+        trip_services.arrive_unloading(trip, user)
+    elif step == "deliver":
+        trip_services.deliver(trip, parse_weight(data.get("weight")), ticket, user,
+                              damage_note=(data.get("damage_note") or "").strip()[:2000])
+    elif step == "sign":
+        # Одержувач підписує е-ТТН і акт після приймання; відправник — е-ТТН після завантаження
+        if access.CONSIGNEE in roles and trip.status == Trip.Status.DELIVERED and not trip.signed_consignee_at:
+            side = "consignee"
+        elif access.SHIPPER in roles and not trip.signed_shipper_at:
+            side = "shipper"
+        else:
+            raise ValidationError("Немає що підписувати: ваш підпис уже стоїть або ще не час.")
+        trip_services.sign_ttn(trip, side, user)
+    trip.refresh_from_db()
+    return Response(s.TripDetailSerializer(trip, context={"request": request}).data)
+
+
+# --- Документи: договір-заявка (лише сторонам договору) ------------------------------------
+
+@api_view(["GET"])
+def contract(request, pk):
+    allocation = get_object_or_404(
+        Allocation.objects.select_related("order__customer", "carrier", "order__loading_point",
+                                          "order__unloading_point", "order__shipper", "order__consignee"),
+        pk=pk,
+    )
+    ids = access.company_ids(request.user)
+    if allocation.order.customer_id not in ids and allocation.carrier_id not in ids:
+        return Response({"detail": "Договір-заявку бачать лише замовник і перевізник."}, status=status.HTTP_404_NOT_FOUND)
+    o = allocation.order
+    party = lambda c: {  # noqa: E731
+        "title": str(c), "code": c.code, "address": c.legal_address, "iban": c.iban, "bank": c.bank_name,
+        "vat": c.vat_number if c.is_vat_payer else "", "phone": c.phone, "email": c.email,
+    }
+    return Response({
+        "number": allocation.contract_number,
+        "created_at": allocation.created_at,
+        "status": allocation.contract_status,
+        "status_display": allocation.get_contract_status_display(),
+        "signed_at": allocation.signed_at,
+        "customer": party(o.customer),
+        "carrier": party(allocation.carrier),
+        "order": s.OrderListSerializer(o, context={"request": request}).data,
+        "trips": allocation.trips,
+        "volume_t": allocation.volume_t,
+        "rate": allocation.rate,
+        "rate_unit_display": o.get_rate_unit_display(),
+        "amount": allocation.amount,
+    })

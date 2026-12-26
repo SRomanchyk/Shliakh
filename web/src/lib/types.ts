@@ -182,6 +182,11 @@ export type TripDetail = Trip & {
   track: [number, number][];
   remaining_km: number | null;
   route: { from: PointBrief; to: PointBrief; distance_km: number | null };
+  my_roles: Role[];
+  damage_note: string;
+  signed_shipper_at: string | null;
+  signed_driver_at: string | null;
+  signed_consignee_at: string | null;
 };
 
 type VehicleBase = {

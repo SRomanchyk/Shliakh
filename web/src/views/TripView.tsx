@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import MapView, { type MapMarker } from "@/components/MapView";
+import TripActions from "@/components/TripActions";
 import { Badge, ControlPanel, Field, Loading } from "@/components/ui";
 import { useApi } from "@/lib/api";
 import { fmtDate, fmtDateTime, fmtNum, fmtT } from "@/lib/format";
@@ -60,6 +61,8 @@ export default function TripView() {
     <>
       <ControlPanel crumbs={[{ label: "Рейси", href: "/cabinet/trips" }]} title={`ТТН ${t.ttn_number}`}>
         <Badge code={t.status}>{t.status_display}</Badge>
+        <Link className="btn-secondary" href={`/cabinet/trips/${t.id}/ttn`}>ТТН для друку</Link>
+        {t.status === "delivered" && <Link className="btn-secondary" href={`/cabinet/trips/${t.id}/act`}>Акт приймання</Link>}
         {t.status === "planned" && me.memberships.some((m) => m.company.id === t.carrier.id) && (
           <button
             className="btn-secondary"
@@ -147,11 +150,30 @@ export default function TripView() {
                 </Field>
               </dl>
             </div>
-            <p className="mt-3 text-[12px] text-quiet">Підписання е-ТТН через Вчасно підключимо після договору; поки документ формується на платформі.</p>
+            {t.damage_note && (
+              <div className="mt-3 rounded border border-amber-200 bg-amber-50 px-3 py-2">
+                <div className="label">Зауваження в акті приймання</div>
+                <div className="whitespace-pre-line">{t.damage_note}</div>
+              </div>
+            )}
+            <div className="mt-3 flex flex-wrap gap-x-6 gap-y-1 border-t border-line pt-2 text-[12px]">
+              <span className="label">Підписи е-ТТН:</span>
+              {([
+                ["Відправник", t.signed_shipper_at],
+                ["Водій", t.signed_driver_at],
+                ["Одержувач (і акт)", t.signed_consignee_at],
+              ] as const).map(([who, at]) => (
+                <span key={who} className={at ? "text-teal-dark" : "text-quiet"}>
+                  {at ? "✓" : "○"} {who}{at ? ` ${fmtDateTime(at)}` : " — очікується"}
+                </span>
+              ))}
+            </div>
+            <p className="mt-1 text-[11px] text-quiet">Підпис поки імітація; справжній — через Вчасно ЕДО й Дія.Підпис після договорів.</p>
           </section>
         </div>
 
         <aside className="flex flex-col gap-4">
+          <TripActions t={t} onDone={reload} />
           <section className="sheet">
             <h2 className="mb-2 text-[13px] font-semibold text-plum">Етапи</h2>
             <ol className="flex flex-col gap-2">

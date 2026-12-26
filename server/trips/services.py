@@ -68,8 +68,8 @@ def arrive_unloading(trip: Trip, user=None, at=None) -> Trip:
 
 
 @transaction.atomic
-def deliver(trip: Trip, unloaded_t: Decimal, ticket: str = "", user=None, at=None) -> Trip:
-    """Одержувач: приймання за вагою. Може завершити все замовлення."""
+def deliver(trip: Trip, unloaded_t: Decimal, ticket: str = "", user=None, at=None, damage_note: str = "") -> Trip:
+    """Одержувач: приймання за вагою (і, за потреби, зауваження до акта). Може завершити все замовлення."""
     at = at or timezone.now()
     if not unloaded_t or unloaded_t <= 0:
         raise ValidationError("Вкажіть вагу нетто на вивантаженні.")
@@ -77,9 +77,12 @@ def deliver(trip: Trip, unloaded_t: Decimal, ticket: str = "", user=None, at=Non
     note = f"Вивантажено {unloaded_t} т, талон {ticket}".strip()
     if trip.loaded_t and unloaded_t < trip.loaded_t * (1 - SHORTAGE_NORM):
         note += f"; недостача {trip.loaded_t - unloaded_t} т понад норму"
+    if damage_note:
+        note += "; є зауваження в акті"
     _move(trip, S.UNLOADING, S.DELIVERED, user, note, at)
     trip.unloaded_t, trip.unloading_ticket, trip.delivered_at = unloaded_t, ticket, at
-    trip.save(update_fields=["status", "unloaded_t", "unloading_ticket", "delivered_at"])
+    trip.damage_note = damage_note
+    trip.save(update_fields=["status", "unloaded_t", "unloading_ticket", "delivered_at", "damage_note"])
     complete_order_if_done(trip.order)
     return trip
 
@@ -106,3 +109,29 @@ def report_delay(trip: Trip, minutes: int, reason: str, user=None) -> TripEvent:
         trip.save(update_fields=["eta_unloading_at"])
     return TripEvent.objects.create(trip=trip, kind=TripEvent.Kind.DELAY, at=timezone.now(),
                                     delay_min=minutes, note=reason, created_by=user)
+
+
+SIGN_SIDES = {
+    # сторона: (поле, з якого статусу можна, підпис у журналі)
+    "shipper": ("signed_shipper_at", {S.IN_TRANSIT, S.UNLOADING, S.DELIVERED}, "Е-ТТН підписав вантажовідправник"),
+    "driver": ("signed_driver_at", {S.IN_TRANSIT, S.UNLOADING, S.DELIVERED}, "Е-ТТН підписав водій"),
+    "consignee": ("signed_consignee_at", {S.DELIVERED}, "Е-ТТН і акт приймання підписав вантажоодержувач"),
+}
+
+
+@transaction.atomic
+def sign_ttn(trip: Trip, side: str, user=None) -> Trip:
+    """Підпис е-ТТН стороною (імітація). Точка підключення Вчасно ЕДО / Дія.Підпис — тут."""
+    field, allowed, label = SIGN_SIDES[side]
+    if getattr(trip, field):
+        raise ValidationError("Ця сторона вже підписала документ.")
+    if trip.status not in allowed:
+        raise ValidationError(
+            "Е-ТТН підписують після завантаження." if side != "consignee"
+            else "Одержувач підписує після приймання вантажу."
+        )
+    at = timezone.now()
+    setattr(trip, field, at)
+    trip.save(update_fields=[field])
+    TripEvent.objects.create(trip=trip, kind=TripEvent.Kind.NOTE, at=at, note=label, created_by=user)
+    return trip

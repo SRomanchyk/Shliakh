@@ -4,8 +4,6 @@
 Токен — єдиний ключ, тому сесія Django тут не потрібна. Водій бачить і змінює лише свої рейси.
 """
 
-from decimal import Decimal, InvalidOperation
-
 from django.core.exceptions import ValidationError
 from django.http import Http404
 from django.shortcuts import get_object_or_404
@@ -23,7 +21,7 @@ from trips import services as trip_services
 from trips.models import Trip, TripEvent
 
 from . import access
-from .actions import validation_errors
+from .actions import parse_weight, validation_errors
 
 ACTIVE = [Trip.Status.PLANNED, Trip.Status.LOADING, Trip.Status.IN_TRANSIT, Trip.Status.UNLOADING]
 PHOTO_MAX_MB = 10
@@ -56,6 +54,7 @@ def _trip(t: Trip) -> dict:
         "trailer": t.trailer.plate if t.trailer else None, "from": _point(o.loading_point),
         "to": _point(o.unloading_point), "eta": eta, "distance_km": o.distance_km,
         "customer": str(o.customer), "consignee": str(o.consignee),
+        "signed_driver_at": t.signed_driver_at, "ttn_fixed": t.ttn_data is not None,
     }
 
 
@@ -79,16 +78,6 @@ def driver_home(request, token):
     })
 
 
-def _decimal(value, label):
-    try:
-        v = Decimal(str(value).replace(",", "."))
-    except (InvalidOperation, TypeError):
-        raise ValidationError(f"Вкажіть {label} числом, напр. 24,78.")
-    if v <= 0 or v > 100:
-        raise ValidationError(f"{label.capitalize()} має бути від 0 до 100 т.")
-    return v
-
-
 @api_view(["POST"])
 @authentication_classes([])
 @permission_classes([AllowAny])
@@ -103,11 +92,13 @@ def driver_step(request, token, pk, step):
     if step == "arrive_loading":
         trip_services.arrive_loading(trip)
     elif step == "load":
-        trip_services.load(trip, _decimal(data.get("weight"), "вагу"), (data.get("ticket") or "").strip()[:30])
+        trip_services.load(trip, parse_weight(data.get("weight")), (data.get("ticket") or "").strip()[:30])
     elif step == "arrive_unloading":
         trip_services.arrive_unloading(trip)
     elif step == "deliver":
-        trip_services.deliver(trip, _decimal(data.get("weight"), "вагу"), (data.get("ticket") or "").strip()[:30])
+        trip_services.deliver(trip, parse_weight(data.get("weight")), (data.get("ticket") or "").strip()[:30])
+    elif step == "sign":
+        trip_services.sign_ttn(trip, "driver")  # Д-5: Дія.Підпис підключимо пізніше
     elif step == "delay":
         minutes = int(data.get("minutes") or 0)
         if not 5 <= minutes <= 24 * 60:

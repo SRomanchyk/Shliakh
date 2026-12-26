@@ -30,7 +30,7 @@ export default function TopBar() {
   const items = NAV.filter((i) => i.show(company));
 
   return (
-    <header className="bg-plum text-white">
+    <header className="bg-plum text-white print:hidden">
       <div className="flex h-10 items-center gap-1 px-3">
         <Link href="/cabinet" className="mr-3" aria-label="Шлях — огляд">
           <Logo light size={20} />

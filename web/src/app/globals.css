@@ -83,3 +83,14 @@
     @apply inline-flex h-5 items-center rounded-full px-2 text-[11px] font-semibold whitespace-nowrap;
   }
 }
+
+/* Друк документів (ТТН, акт, договір-заявка): аркуш А4, білий фон */
+@page {
+  size: A4;
+  margin: 15mm;
+}
+@media print {
+  body {
+    background: #fff;
+  }
+}

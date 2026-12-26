@@ -1,0 +1,75 @@
+"use client";
+
+import { useParams } from "next/navigation";
+import DocSheet, { DocTable, Signatures } from "@/components/DocSheet";
+import { Loading } from "@/components/ui";
+import { useApi } from "@/lib/api";
+import { fmtDate, fmtNum, fmtPeriod, fmtUah } from "@/lib/format";
+import type { Order } from "@/lib/types";
+
+type Party = { title: string; code: string; address: string; iban: string; bank: string; vat: string; phone: string; email: string };
+type Contract = {
+  number: string; created_at: string; status: string; status_display: string; signed_at: string | null;
+  customer: Party; carrier: Party; order: Order; trips: number; volume_t: number; rate: number;
+  rate_unit_display: string; amount: number;
+};
+
+function PartyBlock({ role, p }: { role: string; p: Party }) {
+  return (
+    <div>
+      <div className="font-semibold">{role}</div>
+      <div>{p.title}</div>
+      <div>Код: {p.code}{p.vat && `, ІПН ${p.vat}`}</div>
+      <div>{p.address}</div>
+      <div>IBAN {p.iban}{p.bank && `, ${p.bank}`}</div>
+      {(p.phone || p.email) && <div>{[p.phone, p.email].filter(Boolean).join(", ")}</div>}
+    </div>
+  );
+}
+
+/** Договір-заявка на перевезення частини замовлення (дані угоди; юридичний текст — від юриста). */
+export default function ContractDocView() {
+  const { id, alloc } = useParams<{ id: string; alloc: string }>();
+  const { data: c, error, loading } = useApi<Contract>(`allocations/${alloc}/contract`);
+  if (!c) return <Loading error={error} loading={loading} />;
+  const o = c.order;
+  const unit = o.rate_unit === "per_t" ? "грн/т" : "грн/рейс";
+
+  return (
+    <DocSheet back={{ href: `/cabinet/orders/${id}`, label: `замовлення №${o.number}` }}>
+      <h1 className="text-center text-[16px] font-bold">ДОГОВІР-ЗАЯВКА № {c.number}</h1>
+      <p className="mb-1 text-center">на перевезення вантажу автомобільним транспортом</p>
+      <p className="mb-4 text-center">від {fmtDate(c.created_at.slice(0, 10))}</p>
+      <div className="mb-4 grid grid-cols-2 gap-6">
+        <PartyBlock role="Замовник" p={c.customer} />
+        <PartyBlock role="Перевізник" p={c.carrier} />
+      </div>
+      <DocTable rows={[
+        ["Замовлення на платформі", `№${o.number}`],
+        ["Вантаж", `${o.cargo_name}${o.packaging ? `, ${o.packaging.toLowerCase()}` : ""}`],
+        ["Вантажовідправник", o.shipper.title],
+        ["Пункт навантаження", `${o.loading_point.name}, ${o.loading_point.address}`],
+        ["Вантажоодержувач", o.consignee.title],
+        ["Пункт розвантаження", `${o.unloading_point.name}, ${o.unloading_point.address}`],
+        ["Відстань", o.distance_km ? `${o.distance_km} км` : ""],
+        ["Період завантаження", fmtPeriod(o.date_from, o.date_to)],
+        ["Тип кузова", `${o.body_display}${o.temperature ? `, ${o.temperature}` : ""}`],
+        ["Кількість рейсів", `${c.trips} по ${fmtNum(o.trip_t, 3)} т (разом ${fmtNum(c.volume_t, 3)} т)`],
+        ["Ставка", `${fmtNum(c.rate)} ${unit} (${c.rate_unit_display})`],
+        ["Сума фрахту (план)", fmtUah(c.amount)],
+        ["Супровідні документи", o.accompanying_docs],
+        ["Перевезення власним автопарком", "так, залучення субпідрядників заборонено правилами платформи"],
+        ["Розрахунок за фактом", "за вагою на вивантаженні за талонами зважування (ТТН кожного рейсу)"],
+      ]} />
+      <p className="mt-4 rounded border border-dashed border-neutral-400 p-2 text-[11px] text-neutral-700">
+        Типові умови перевезення (строки оплати, відповідальність, страхування, форс-мажор) додаються з оферти
+        платформи після погодження з юристом. Цей документ містить дані угоди, сформовані на платформі «Шлях».
+      </p>
+      <Signatures parties={[
+        { role: "Замовник", name: c.customer.title, signedAt: c.status !== "draft" },
+        { role: "Перевізник", name: c.carrier.title, signedAt: c.signed_at },
+      ]} />
+      <p className="mt-3 text-[10px] text-neutral-600">Стан на платформі: {c.status_display}.</p>
+    </DocSheet>
+  );
+}

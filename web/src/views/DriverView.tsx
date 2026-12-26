@@ -15,6 +15,7 @@ type DTrip = {
   id: number; ttn_number: string; date: string; status: string; status_display: string; cargo: string;
   planned_t: number; loaded_t: number | null; unloaded_t: number | null; tractor: string; trailer: string | null;
   from: DPoint; to: DPoint; eta: string | null; distance_km: number | null; customer: string; consignee: string;
+  signed_driver_at: string | null; ttn_fixed: boolean;
 };
 type Home = { driver: { name: string; carrier: string; carrier_phone: string }; trips: DTrip[]; recent: DTrip[] };
 
@@ -219,6 +220,12 @@ export default function DriverView() {
                 </form>
               )}
 
+              {["in_transit", "unloading"].includes(trip.status) && !trip.signed_driver_at && (
+                <button className={`${big} border border-plum bg-white text-plum`} disabled={busy}
+                  onClick={async () => (await step("sign")) && setNotice("Е-ТТН підписано")}>
+                  Підписати е-ТТН
+                </button>
+              )}
               <div className="grid grid-cols-2 gap-2">
                 <button className={`${big} border border-edge bg-white text-neutral-900`} disabled={busy} onClick={() => photoInput.current?.click()}>
                   Фото талону
