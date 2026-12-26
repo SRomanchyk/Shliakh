@@ -5,7 +5,10 @@ const nf = (digits: number) =>
 
 export const fmtNum = (v: number | null | undefined, digits = 2) => (v == null ? "—" : nf(digits).format(v));
 export const fmtT = (v: number | null | undefined) => (v == null ? "—" : `${nf(3).format(v)} т`);
-export const fmtUah = (v: number | null | undefined) => (v == null ? "—" : `${nf(2).format(v)} грн`);
+const uah = new Intl.NumberFormat("uk-UA", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+/** Гроші: цілі гривні без копійок, інакше завжди дві цифри копійок («1 462,50 грн»). */
+export const fmtUah = (v: number | null | undefined) =>
+  v == null ? "—" : `${Number.isInteger(v) ? nf(0).format(v) : uah.format(v)} грн`;
 
 const two = (n: number) => String(n).padStart(2, "0");
 

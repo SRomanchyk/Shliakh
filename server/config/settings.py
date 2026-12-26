@@ -45,6 +45,7 @@ INSTALLED_APPS = [
     'orders',
     'trips',
     'tracking',
+    'billing',
     'api',
 ]
 
@@ -157,6 +158,9 @@ REST_FRAMEWORK = {
 }
 
 # Звідки дозволено надсилати форми й запити з токеном CSRF: адреса кабінетів Next.js.
+# Комісія платформи, % від фрахту; сплачує замовник понад фрахт (рішення 26.12.2026)
+PLATFORM_COMMISSION_PERCENT = env.str('PLATFORM_COMMISSION_PERCENT', default='3')
+
 CSRF_TRUSTED_ORIGINS = env.list(
     'CSRF_TRUSTED_ORIGINS', default=['http://localhost:3000', 'http://127.0.0.1:3000']
 )

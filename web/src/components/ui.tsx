@@ -23,6 +23,11 @@ const TONE: Record<string, string> = {
   withdrawn: "bg-neutral-200 text-neutral-500",
   signed_customer: "bg-amber-100 text-amber-900",
   signed: "bg-emerald-100 text-emerald-900",
+  // оплата рейсу
+  awaiting: "bg-amber-100 text-amber-900",
+  reserved: "bg-sky-100 text-sky-900",
+  paid: "bg-emerald-100 text-emerald-900",
+  refund: "bg-neutral-200 text-neutral-700",
 };
 
 export function Badge({ code, children }: { code: string; children: React.ReactNode }) {

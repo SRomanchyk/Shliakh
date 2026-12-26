@@ -1,0 +1,99 @@
+"""Гроші рейсу: фрахт, комісія платформи, резерв і виплата.
+
+Суми не зберігаються, а рахуються з даних рейсу: ставка частини замовлення × вага
+(фактична на вивантаженні, до того — планова) або ставка за рейс. Комісію сплачує
+замовник понад фрахт; перевізник отримує фрахт повністю.
+Виплата перевізнику настає, коли гроші в резерві й одержувач підписав приймання.
+Точка підключення банку (ескроу) — функція reserve().
+"""
+
+from decimal import ROUND_HALF_UP, Decimal
+
+from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.db import transaction
+
+from orders.models import Allocation, Order
+from trips.models import Trip
+
+from .models import TripPayment
+
+CENT = Decimal("0.01")
+
+
+def money(v: Decimal) -> Decimal:
+    return v.quantize(CENT, rounding=ROUND_HALF_UP)
+
+
+def current_percent() -> Decimal:
+    return Decimal(str(settings.PLATFORM_COMMISSION_PERCENT))
+
+
+def payment_of(trip: Trip):
+    try:
+        return trip.payment
+    except TripPayment.DoesNotExist:
+        return None
+
+
+def amounts(trip: Trip) -> dict:
+    """Фрахт, комісія й до сплати; final — чи за фактичною вагою."""
+    allocation = trip.allocation
+    final = trip.unloaded_t is not None
+    weight = trip.unloaded_t if final else trip.planned_t
+    if allocation.order.rate_unit == Order.RateUnit.PER_T:
+        freight = money(allocation.rate * (weight or Decimal(0)))
+    else:
+        freight = money(allocation.rate)
+        final = trip.status == Trip.Status.DELIVERED
+    payment = payment_of(trip)
+    percent = payment.commission_percent if payment else current_percent()
+    commission = money(freight * percent / 100)
+    return {"weight_t": weight, "final": final, "freight": freight, "percent": percent,
+            "commission": commission, "total": freight + commission}
+
+
+AWAITING, RESERVED, PAID, REFUND, NOT_NEEDED = "awaiting", "reserved", "paid", "refund", "not_needed"
+STATUS_DISPLAY = {
+    AWAITING: "Очікує резерву",
+    RESERVED: "У резерві",
+    PAID: "Виплачено перевізнику",
+    REFUND: "Повертається замовнику",
+    NOT_NEEDED: "Рейс скасовано",
+}
+
+
+def status(trip: Trip) -> tuple[str, object]:
+    """Стан оплати й час виплати (якщо виплачено)."""
+    payment = payment_of(trip)
+    if trip.status == Trip.Status.CANCELLED:
+        return (REFUND if payment else NOT_NEEDED), None
+    if not payment:
+        return AWAITING, None
+    if trip.signed_consignee_at:
+        return PAID, max(payment.reserved_at, trip.signed_consignee_at)
+    return RESERVED, None
+
+
+def can_reserve(trip: Trip) -> bool:
+    return (
+        trip.status != Trip.Status.CANCELLED
+        and trip.allocation.contract_status == Allocation.ContractStatus.SIGNED
+        and payment_of(trip) is None
+    )
+
+
+@transaction.atomic
+def reserve(trip: Trip, user=None) -> TripPayment:
+    """Резерв оплати рейсу замовником (імітація банку)."""
+    trip = Trip.objects.select_for_update().select_related("allocation__order").get(pk=trip.pk)
+    if payment_of(trip):
+        raise ValidationError("Оплату цього рейсу вже зарезервовано.")
+    if trip.status == Trip.Status.CANCELLED:
+        raise ValidationError("Рейс скасовано — резерв не потрібен.")
+    if trip.allocation.contract_status != Allocation.ContractStatus.SIGNED:
+        raise ValidationError("Спершу обидві сторони мають підписати договір-заявку.")
+    a = amounts(trip)
+    return TripPayment.objects.create(
+        trip=trip, commission_percent=a["percent"], reserved_amount=a["total"], reserved_by=user,
+    )

@@ -20,6 +20,7 @@ export const NAV: Item[] = [
   { label: "Замовлення", href: "/cabinet/orders", ready: true, show: (c) => customer(c) || carrier(c) || site(c) },
   { label: "Рейси", href: "/cabinet/trips", ready: true, show: any },
   { label: "Карта", href: "/cabinet/map", ready: true, show: any },
+  { label: "Фінанси", href: "/cabinet/finance", ready: true, show: (c) => customer(c) || carrier(c) },
   { label: "Автопарк", href: "/cabinet/fleet", ready: true, show: carrier },
   { label: "Точки", href: "/cabinet/points", ready: true, show: site },
 ];
