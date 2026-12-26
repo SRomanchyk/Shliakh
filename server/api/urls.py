@@ -1,7 +1,7 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
-from . import views
+from . import auth_views, views
 
 app_name = "api"
 
@@ -17,6 +17,11 @@ router.register("orders", views.OrderViewSet, basename="order")
 router.register("trips", views.TripViewSet, basename="trip")
 
 urlpatterns = [
+    path("auth/csrf/", auth_views.csrf, name="csrf"),
+    path("auth/login/", auth_views.login_view, name="login"),
+    path("auth/logout/", auth_views.logout_view, name="logout"),
+    path("auth/demo-users/", auth_views.demo_users, name="demo-users"),
+    path("auth/demo-login/", auth_views.demo_login, name="demo-login"),
     path("me/", views.me, name="me"),
     path("", include(router.urls)),
 ]

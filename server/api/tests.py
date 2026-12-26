@@ -9,7 +9,7 @@ import io
 
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from companies.models import Company, Membership
@@ -198,3 +198,63 @@ class AccessTests(TestCase):
         self.assertTrue(data["ttn_fixed"])
         self.assertEqual(data["ttn"]["consignee"]["code"], "99000105")
         self.assertTrue(data["events"])
+
+
+class AuthTests(TestCase):
+    """Вхід поштою й паролем і демо-вхід (лише в режимі розробки)."""
+
+    @classmethod
+    def setUpTestData(cls):
+        call_command("load_demo_companies", stdout=io.StringIO())
+        User = get_user_model()
+        cls.real = User.objects.create_user(email="Owner@Shliakh.test", password="test-only-pass-123")
+
+    def setUp(self):
+        self.client = self.client_class(enforce_csrf_checks=True)
+
+    def csrf(self):
+        self.client.get(reverse("api:csrf"))
+        return {"HTTP_X_CSRFTOKEN": self.client.cookies["csrftoken"].value}
+
+    def post(self, name, data, headers=None):
+        return self.client.post(reverse(f"api:{name}"), data, content_type="application/json", **(headers or {}))
+
+    def test_login_with_password_case_insensitive_email(self):
+        r = self.post("login", {"email": "owner@shliakh.test", "password": "test-only-pass-123"}, self.csrf())
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(self.client.get(reverse("api:me")).json()["email"], self.real.email)
+
+    def test_wrong_password(self):
+        r = self.post("login", {"email": "owner@shliakh.test", "password": "nope"}, self.csrf())
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(self.client.get(reverse("api:me")).status_code, 403)
+
+    def test_login_requires_csrf(self):
+        r = self.post("login", {"email": "owner@shliakh.test", "password": "test-only-pass-123"})
+        self.assertEqual(r.status_code, 403)
+
+    def test_logout(self):
+        h = self.csrf()
+        self.post("login", {"email": "owner@shliakh.test", "password": "test-only-pass-123"}, h)
+        self.post("logout", {}, {"HTTP_X_CSRFTOKEN": self.client.cookies["csrftoken"].value})
+        self.assertEqual(self.client.get(reverse("api:me")).status_code, 403)
+
+    def test_demo_login_disabled_outside_debug(self):
+        self.assertEqual(self.client.get(reverse("api:demo-users")).status_code, 404)
+        r = self.post("demo-login", {"email": "dispatch@zernolog.example"}, self.csrf())
+        self.assertEqual(r.status_code, 404)
+
+    @override_settings(DEBUG=True)
+    def test_demo_login_in_debug(self):
+        users = self.client.get(reverse("api:demo-users")).json()
+        self.assertEqual(len(users), 11)
+        self.assertNotIn("Owner@Shliakh.test", [u["email"] for u in users])
+        r = self.post("demo-login", {"email": "dispatch@zernolog.example"}, self.csrf())
+        self.assertEqual(r.status_code, 200)
+        me = self.client.get(reverse("api:me")).json()
+        self.assertEqual(me["memberships"][0]["company"]["code"], "99000109")
+
+    @override_settings(DEBUG=True)
+    def test_demo_login_refuses_real_accounts(self):
+        r = self.post("demo-login", {"email": "Owner@Shliakh.test"}, self.csrf())
+        self.assertEqual(r.status_code, 404)

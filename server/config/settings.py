@@ -155,3 +155,8 @@ REST_FRAMEWORK = {
     'DEFAULT_RENDERER_CLASSES': ['rest_framework.renderers.JSONRenderer'],
     'COERCE_DECIMAL_TO_STRING': False,
 }
+
+# Звідки дозволено надсилати форми й запити з токеном CSRF: адреса кабінетів Next.js.
+CSRF_TRUSTED_ORIGINS = env.list(
+    'CSRF_TRUSTED_ORIGINS', default=['http://localhost:3000', 'http://127.0.0.1:3000']
+)
