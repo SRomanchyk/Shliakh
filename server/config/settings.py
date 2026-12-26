@@ -41,6 +41,7 @@ INSTALLED_APPS = [
     'companies',
     'fleet',
     'points',
+    'orders',
 ]
 
 AUTH_USER_MODEL = 'accounts.User'

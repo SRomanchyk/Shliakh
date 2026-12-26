@@ -1,0 +1,292 @@
+"""Замовлення, пропозиції перевізників і розподіл обсягу (З-1 … З-3, Р-1, Р-2).
+
+Замовлення — це обсяг («300 т кукурудзи з точки А в точку Б»). Його ділять між
+перевізниками (8 рейсів одному, 4 іншому); кожна частина — окремий договір-заявка.
+Рейси (= ТТН) з'являються на наступному кроці, коли перевізник призначає машини.
+"""
+
+import math
+from decimal import Decimal
+
+from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.core.validators import MinValueValidator
+from django.db import models
+from django.db.models import Max, Q, Sum
+
+from companies.models import Company
+from fleet.models import Trailer
+from points.models import Point
+
+
+def num(value) -> str:
+    """Число без зайвих нулів: 300.00 → 300, 25.50 → 25.5."""
+    return f"{Decimal(value).normalize():f}" if value is not None else ""
+
+
+class CargoType(models.Model):
+    """Довідник вантажів (ОП-4)."""
+
+    name = models.CharField("назва", max_length=100, unique=True)
+    needs_temperature = models.BooleanField("потрібен температурний режим", default=False)
+    default_body = models.CharField(
+        "типовий кузов", max_length=10, choices=Trailer.Body.choices, default=Trailer.Body.GRAIN
+    )
+
+    class Meta:
+        verbose_name = "вид вантажу"
+        verbose_name_plural = "довідник вантажів"
+        ordering = ["name"]
+
+    def __str__(self):
+        return self.name
+
+
+class Order(models.Model):
+    class Status(models.TextChoices):
+        DRAFT = "draft", "Чернетка"
+        PUBLISHED = "published", "Чекає пропозицій"
+        CONTRACTING = "contracting", "Підпис договорів"
+        IN_PROGRESS = "in_progress", "Виконується"
+        COMPLETED = "completed", "Виконано"
+        CANCELLED = "cancelled", "Скасовано"
+
+    class RateUnit(models.TextChoices):
+        PER_T = "per_t", "за тонну"
+        PER_TRIP = "per_trip", "за рейс"
+
+    number = models.PositiveIntegerField("номер", unique=True, editable=False)
+    status = models.CharField("статус", max_length=12, choices=Status.choices, default=Status.DRAFT)
+
+    customer = models.ForeignKey(
+        Company, on_delete=models.PROTECT, related_name="orders_as_customer",
+        limit_choices_to={"is_customer": True}, verbose_name="замовник",
+    )
+    shipper = models.ForeignKey(
+        Company, on_delete=models.PROTECT, related_name="orders_as_shipper",
+        limit_choices_to={"is_shipper": True}, verbose_name="вантажовідправник",
+    )
+    consignee = models.ForeignKey(
+        Company, on_delete=models.PROTECT, related_name="orders_as_consignee",
+        limit_choices_to={"is_consignee": True}, verbose_name="вантажоодержувач",
+    )
+    loading_point = models.ForeignKey(
+        Point, on_delete=models.PROTECT, related_name="orders_loading",
+        limit_choices_to={"use__in": ["loading", "both"]}, verbose_name="пункт навантаження",
+    )
+    unloading_point = models.ForeignKey(
+        Point, on_delete=models.PROTECT, related_name="orders_unloading",
+        limit_choices_to={"use__in": ["unloading", "both"]}, verbose_name="пункт розвантаження",
+    )
+
+    cargo_type = models.ForeignKey(CargoType, on_delete=models.PROTECT, verbose_name="вид вантажу")
+    cargo_name = models.CharField(
+        "найменування вантажу", max_length=200, help_text="Як у ТТН, напр. «Кукурудза 3 клас, урожай 2026»"
+    )
+    cargo_price_per_t = models.DecimalField(
+        "ціна вантажу за т з ПДВ, грн", max_digits=10, decimal_places=2, null=True, blank=True,
+        help_text="Потрібна для ТТН і страхування",
+    )
+    packaging = models.CharField("пакування", max_length=100, default="Навалом")
+    accompanying_docs = models.CharField("супровідні документи", max_length=300, blank=True)
+
+    total_t = models.DecimalField(
+        "обсяг, т", max_digits=9, decimal_places=2, validators=[MinValueValidator(Decimal("1"))]
+    )
+    trip_t = models.DecimalField(
+        "обсяг рейсу, т", max_digits=5, decimal_places=2, default=Decimal("25"),
+        validators=[MinValueValidator(Decimal("1"))],
+    )
+    body = models.CharField("тип кузова", max_length=10, choices=Trailer.Body.choices)
+    temperature = models.CharField(
+        "температурний режим", max_length=50, blank=True, help_text="Напр. +2…+6 °C"
+    )
+    date_from = models.DateField("завантаження з")
+    date_to = models.DateField("завантаження по")
+
+    rate_unit = models.CharField("ставка", max_length=8, choices=RateUnit.choices, default=RateUnit.PER_T)
+    budget_rate = models.DecimalField(
+        "бюджет (ставка), грн", max_digits=10, decimal_places=2, null=True, blank=True,
+        help_text="Порожньо — запит цін у перевізників",
+    )
+    distance_km = models.PositiveIntegerField("відстань, км", null=True, blank=True)
+    notes = models.TextField("примітки", blank=True)
+
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        editable=False, verbose_name="створив",
+    )
+    created_at = models.DateTimeField("створено", auto_now_add=True)
+    updated_at = models.DateTimeField("змінено", auto_now=True)
+
+    class Meta:
+        verbose_name = "замовлення"
+        verbose_name_plural = "замовлення"
+        ordering = ["-number"]
+
+    def __str__(self):
+        return f"№{self.number} {self.cargo_name}, {num(self.total_t)} т"
+
+    def save(self, *args, **kwargs):
+        if not self.number:
+            last = Order.objects.aggregate(m=Max("number"))["m"] or 1000
+            self.number = last + 1
+        super().save(*args, **kwargs)
+
+    def clean(self):
+        super().clean()
+        errors = {}
+        if self.date_from and self.date_to and self.date_to < self.date_from:
+            errors["date_to"] = "Дата «по» не може бути раніше дати «з»."
+        if self.total_t and self.trip_t and self.trip_t > self.total_t:
+            errors["trip_t"] = "Обсяг рейсу більший за обсяг замовлення."
+        if self.body == Trailer.Body.REEFER and not self.temperature:
+            errors["temperature"] = "Для рефрижератора вкажіть температурний режим."
+        if self.loading_point_id and self.shipper_id:
+            if self.loading_point.company_id != self.shipper_id:
+                errors["loading_point"] = "Пункт навантаження має належати вантажовідправнику."
+            elif not self.loading_point.for_loading:
+                errors["loading_point"] = "У цій точці не завантажують."
+        if self.unloading_point_id and self.consignee_id:
+            if self.unloading_point.company_id != self.consignee_id:
+                errors["unloading_point"] = "Пункт розвантаження має належати вантажоодержувачу."
+            elif not self.unloading_point.for_unloading:
+                errors["unloading_point"] = "У цій точці не вивантажують."
+        if (self.loading_point_id and self.loading_point_id == self.unloading_point_id):
+            errors["unloading_point"] = "Пункти навантаження й розвантаження збігаються."
+        if errors:
+            raise ValidationError(errors)
+
+    # ── Обсяг і розподіл ──
+    @property
+    def planned_trips(self) -> int:
+        return math.ceil(self.total_t / self.trip_t) if self.total_t and self.trip_t else 0
+
+    @property
+    def allocated_trips(self) -> int:
+        return self.allocations.aggregate(s=Sum("trips"))["s"] or 0
+
+    @property
+    def free_trips(self) -> int:
+        return max(self.planned_trips - self.allocated_trips, 0)
+
+    @property
+    def rate_suffix(self) -> str:
+        return "грн/т" if self.rate_unit == self.RateUnit.PER_T else "грн/рейс"
+
+
+class Offer(models.Model):
+    """Пропозиція перевізника на замовлення (Р-1)."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Нова"
+        ACCEPTED = "accepted", "Прийнята"
+        REJECTED = "rejected", "Відхилена"
+        WITHDRAWN = "withdrawn", "Відкликана"
+
+    order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name="offers", verbose_name="замовлення")
+    carrier = models.ForeignKey(
+        Company, on_delete=models.PROTECT, related_name="offers",
+        limit_choices_to={"is_carrier": True}, verbose_name="перевізник",
+    )
+    rate = models.DecimalField(
+        "ставка, грн", max_digits=10, decimal_places=2, validators=[MinValueValidator(Decimal("1"))],
+        help_text="У тих самих одиницях, що й замовлення: за тонну або за рейс",
+    )
+    trips = models.PositiveSmallIntegerField("рейсів", validators=[MinValueValidator(1)])
+    comment = models.CharField("коментар", max_length=300, blank=True)
+    status = models.CharField("статус", max_length=10, choices=Status.choices, default=Status.PENDING)
+    created_at = models.DateTimeField("подано", auto_now_add=True)
+
+    class Meta:
+        verbose_name = "пропозиція перевізника"
+        verbose_name_plural = "пропозиції перевізників"
+        ordering = ["order", "rate"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["order", "carrier"], condition=Q(status="pending"),
+                name="one_pending_offer_per_carrier",
+                violation_error_message="Цей перевізник уже має нову пропозицію на це замовлення.",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.carrier}: {self.trips} рейсів по {num(self.rate)} {self.order.rate_suffix}"
+
+    def clean(self):
+        super().clean()
+        if not (self.order_id and self.carrier_id) or self.status != self.Status.PENDING:
+            return
+        if self.order.status != Order.Status.PUBLISHED:
+            raise ValidationError("Пропозиції приймаються лише на опубліковане замовлення.")
+        if self.trips and self.trips > self.order.free_trips:
+            raise ValidationError(
+                {"trips": f"Вільних рейсів у замовленні: {self.order.free_trips}."}
+            )
+        has_body = Trailer.objects.filter(
+            carrier_id=self.carrier_id, body=self.order.body, is_active=True
+        ).exists()
+        if not has_body:
+            raise ValidationError(
+                f"У {self.carrier} немає власного причепа типу "
+                f"«{self.order.get_body_display()}»: субпідрядники заборонені."
+            )
+
+
+class Allocation(models.Model):
+    """Частина замовлення, закріплена за перевізником, і договір-заявка на неї (Р-2)."""
+
+    class ContractStatus(models.TextChoices):
+        DRAFT = "draft", "Сформовано"
+        SIGNED_CUSTOMER = "signed_customer", "Підписав замовник"
+        SIGNED = "signed", "Підписано обома"
+
+    order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name="allocations", verbose_name="замовлення")
+    carrier = models.ForeignKey(
+        Company, on_delete=models.PROTECT, related_name="allocations",
+        limit_choices_to={"is_carrier": True}, verbose_name="перевізник",
+    )
+    offer = models.OneToOneField(
+        Offer, on_delete=models.SET_NULL, null=True, blank=True, related_name="allocation",
+        verbose_name="пропозиція",
+    )
+    trips = models.PositiveSmallIntegerField("рейсів", validators=[MinValueValidator(1)])
+    rate = models.DecimalField("ставка, грн", max_digits=10, decimal_places=2)
+    contract_number = models.CharField("№ договору-заявки", max_length=30, blank=True)
+    contract_status = models.CharField(
+        "договір-заявка", max_length=16, choices=ContractStatus.choices, default=ContractStatus.DRAFT
+    )
+    signed_at = models.DateTimeField("підписано", null=True, blank=True)
+    created_at = models.DateTimeField("створено", auto_now_add=True)
+
+    class Meta:
+        verbose_name = "розподіл на перевізника"
+        verbose_name_plural = "розподіл між перевізниками"
+        ordering = ["order", "-trips"]
+        constraints = [
+            models.UniqueConstraint(fields=["order", "carrier"], name="one_allocation_per_carrier"),
+        ]
+
+    def __str__(self):
+        return f"№{self.order.number} → {self.carrier}: {self.trips} рейсів"
+
+    def clean(self):
+        super().clean()
+        if not self.order_id or not self.trips:
+            return
+        others = self.order.allocations.exclude(pk=self.pk).aggregate(s=Sum("trips"))["s"] or 0
+        if others + self.trips > self.order.planned_trips:
+            raise ValidationError(
+                {"trips": f"Разом вийде {others + self.trips} рейсів, а в замовленні {self.order.planned_trips}."}
+            )
+
+    @property
+    def volume_t(self) -> Decimal:
+        return self.trips * self.order.trip_t
+
+    @property
+    def amount(self) -> Decimal:
+        """Сума фрахту за договором (план)."""
+        if self.order.rate_unit == Order.RateUnit.PER_T:
+            return self.rate * self.volume_t
+        return self.rate * self.trips
