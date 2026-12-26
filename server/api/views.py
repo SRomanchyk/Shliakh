@@ -103,7 +103,9 @@ class TripViewSet(ScopedViewSet):
             "allocation__carrier", "allocation__order__loading_point",
             "allocation__order__unloading_point", "tractor", "trailer", "driver",
         ).order_by("-date", "-seq")
-        status = self.request.query_params.get("status")
-        if status:
-            qs = qs.filter(status__in=status.split(","))
+        params = self.request.query_params
+        if params.get("status"):
+            qs = qs.filter(status__in=params["status"].split(","))
+        if params.get("order", "").isdigit():
+            qs = qs.filter(allocation__order_id=int(params["order"]))
         return qs

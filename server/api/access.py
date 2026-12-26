@@ -88,9 +88,14 @@ def trips(user) -> QuerySet[Trip]:
 
 
 def roles_in_order(user, order: Order) -> set[str]:
-    """Ким користувач є в цьому замовленні (через свої компанії)."""
+    """Ким користувач є в цьому замовленні (через свої компанії). Запам'ятовується на час запиту."""
+    cache = getattr(user, "_shliakh_order_roles", None)
+    if cache is None:
+        cache = user._shliakh_order_roles = {}
+    if order.pk in cache:
+        return cache[order.pk]
     ids = company_ids(user)
-    roles = set()
+    roles = cache[order.pk] = set()
     if order.customer_id in ids:
         roles.add(CUSTOMER)
     if order.shipper_id in ids:

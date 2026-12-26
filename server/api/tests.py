@@ -151,6 +151,14 @@ class AccessTests(TestCase):
         self.assertIsNone(data["budget_rate"])
         self.assertEqual(data["cargo_price_per_t"], 8400)  # вартість вантажу відправник бачить
 
+    def test_carriers_column_follows_visibility(self):
+        self.login(AGRO)
+        row = next(o for o in self.get("order-list").json() if o["number"] == 1042)
+        self.assertEqual(len(row["carriers"]), 2)
+        self.login(ZL)
+        row = next(o for o in self.get("order-list").json() if o["number"] == 1042)
+        self.assertEqual(row["carriers"], ["ТОВ «Зерно-Логістик»"])
+
     # --- рейси ---
 
     def trip_ttns(self, email):
@@ -165,6 +173,13 @@ class AccessTests(TestCase):
         self.assertEqual(self.trip_ttns(ZL), zl_1042)
         self.assertEqual(self.trip_ttns(NYVA), all_1042)
         self.assertEqual(self.trip_ttns(MLYN), set())
+
+    def test_trip_filter_by_order_stays_scoped(self):
+        self.login(ZL)
+        ttns = {t["ttn_number"] for t in self.get("trip-list", order=self.order.id).json()}
+        own = set(Trip.objects.filter(allocation__order=self.order, allocation__carrier=self.zl)
+                  .values_list("ttn_number", flat=True))
+        self.assertEqual(ttns, own)
 
     def test_foreign_trip_by_direct_link_is_not_found(self):
         trip = Trip.objects.filter(allocation__order=self.order, allocation__carrier=self.pt).first()

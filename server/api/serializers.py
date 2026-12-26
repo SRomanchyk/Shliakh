@@ -207,6 +207,10 @@ class OrderListSerializer(serializers.ModelSerializer):
     progress = serializers.SerializerMethodField()
     my_roles = serializers.SerializerMethodField()
     budget_rate = serializers.SerializerMethodField()
+    carriers = serializers.SerializerMethodField()
+
+    def get_carriers(self, obj):
+        return [str(a.carrier) for a in access.visible_allocations(_user(self.context), obj)]
 
     def get_progress(self, obj):
         return order_progress(obj)
@@ -224,7 +228,7 @@ class OrderListSerializer(serializers.ModelSerializer):
             "loading_point", "unloading_point", "cargo_type", "cargo_name", "cargo_price_per_t",
             "packaging", "accompanying_docs", "total_t", "trip_t", "body", "body_display",
             "temperature", "date_from", "date_to", "rate_unit", "rate_unit_display", "budget_rate",
-            "distance_km", "planned_trips", "allocated_trips", "progress", "my_roles",
+            "distance_km", "planned_trips", "allocated_trips", "progress", "my_roles", "carriers",
         ]
 
 
