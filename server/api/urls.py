@@ -1,7 +1,7 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
-from . import auth_views, views
+from . import actions, auth_views, views
 
 app_name = "api"
 
@@ -23,5 +23,16 @@ urlpatterns = [
     path("auth/demo-users/", auth_views.demo_users, name="demo-users"),
     path("auth/demo-login/", auth_views.demo_login, name="demo-login"),
     path("me/", views.me, name="me"),
+    # Дії угоди (до роутера, щоб не перекривались адресами переглядів)
+    path("catalog/", actions.catalog, name="catalog"),
+    path("orders/new/", actions.create_order, name="order-create"),
+    path("orders/<int:pk>/publish/", actions.publish_order, name="order-publish"),
+    path("offers/<int:pk>/accept/", actions.accept_offer, name="offer-accept"),
+    path("offers/<int:pk>/withdraw/", actions.withdraw_offer, name="offer-withdraw"),
+    path("allocations/<int:pk>/sign/", actions.sign_contract, name="allocation-sign"),
+    path("market/", actions.market, name="market"),
+    path("market/<int:pk>/offer/", actions.make_offer, name="market-offer"),
+    path("trips/new/", actions.create_trip, name="trip-create"),
+    path("trips/<int:pk>/cancel/", actions.cancel_trip, name="trip-cancel"),
     path("", include(router.urls)),
 ]

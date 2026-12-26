@@ -77,13 +77,18 @@ class TractorSerializer(VehicleFields):
     driver_today = serializers.SerializerMethodField()
     trailer_today = serializers.SerializerMethodField()
 
+    def _day(self):
+        # ?on=РРРР-ММ-ДД — на яку дату показати водія й причіп (для призначення рейсу)
+        return self.context.get("on") or timezone.localdate()
+
     def get_driver_today(self, obj):
-        d = obj.driver_on(timezone.localdate())
+        d = obj.driver_on(self._day())
         return {"id": d.id, "name": d.full_name} if d else None
 
     def get_trailer_today(self, obj):
-        t = obj.trailer_on(timezone.localdate())
-        return {"id": t.id, "plate": t.plate, "body": t.get_body_display()} if t else None
+        t = obj.trailer_on(self._day())
+        return {"id": t.id, "plate": t.plate, "body": t.get_body_display(), "body_code": t.body,
+                "capacity_t": t.capacity_t} if t else None
 
     class Meta:
         model = Tractor
@@ -354,3 +359,18 @@ class TripDetailSerializer(TripListSerializer):
             "loading_ticket", "unloading_ticket", "shortage_t", "ttn", "ttn_fixed", "events",
             "track", "remaining_km", "route",
         ]
+
+
+class MarketOrderSerializer(OrderListSerializer):
+    """Р-1. Відкрите замовлення для перевізника: бюджет як орієнтир, лише власна пропозиція."""
+
+    budget_rate = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True)
+    free_trips = serializers.IntegerField(read_only=True)
+    my_offers = serializers.SerializerMethodField()
+
+    def get_my_offers(self, obj):
+        ids = access.company_ids(_user(self.context))
+        return OfferSerializer(obj.offers.filter(carrier_id__in=ids).select_related("carrier"), many=True).data
+
+    class Meta(OrderListSerializer.Meta):
+        fields = OrderListSerializer.Meta.fields + ["free_trips", "my_offers"]

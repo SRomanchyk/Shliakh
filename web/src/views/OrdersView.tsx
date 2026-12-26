@@ -56,7 +56,7 @@ export default function OrdersView() {
           onChange={(e) => setQuery(e.target.value)}
         />
         {company.is_customer && (
-          <button className="btn" disabled title="Наступний крок">Нове замовлення</button>
+          <Link href="/cabinet/orders/new" className="btn hover:text-white">Нове замовлення</Link>
         )}
       </ControlPanel>
 

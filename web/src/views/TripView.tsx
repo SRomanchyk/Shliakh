@@ -7,7 +7,9 @@ import MapView, { type MapMarker } from "@/components/MapView";
 import { Badge, ControlPanel, Field, Loading } from "@/components/ui";
 import { useApi } from "@/lib/api";
 import { fmtDate, fmtDateTime, fmtNum, fmtT } from "@/lib/format";
+import { useSession } from "@/lib/session";
 import type { TripDetail } from "@/lib/types";
+import { useAction } from "@/lib/useAction";
 
 const STEPS: { status: string; label: string; at: keyof TripDetail }[] = [
   { status: "loading", label: "Прибув на завантаження", at: "arrived_loading_at" },
@@ -28,7 +30,9 @@ function Company({ c }: { c: { name: string; code: string; address: string } }) 
 /** Картка рейсу = ТТН (розділ 5 структури) з трекінгом. */
 export default function TripView() {
   const { id } = useParams<{ id: string }>();
-  const { data: t, error, loading } = useApi<TripDetail>(`trips/${id}`);
+  const { me } = useSession();
+  const { data: t, error, loading, reload } = useApi<TripDetail>(`trips/${id}`);
+  const cancel = useAction(reload);
 
   const markers = useMemo<MapMarker[]>(() => {
     if (!t) return [];
@@ -56,7 +60,17 @@ export default function TripView() {
     <>
       <ControlPanel crumbs={[{ label: "Рейси", href: "/cabinet/trips" }]} title={`ТТН ${t.ttn_number}`}>
         <Badge code={t.status}>{t.status_display}</Badge>
+        {t.status === "planned" && me.memberships.some((m) => m.company.id === t.carrier.id) && (
+          <button
+            className="btn-secondary"
+            disabled={cancel.busy}
+            onClick={() => window.confirm(`Скасувати рейс ${t.ttn_number}?`) && cancel.run(`trips/${t.id}/cancel`)}
+          >
+            Скасувати рейс
+          </button>
+        )}
       </ControlPanel>
+      {cancel.error && <p role="alert" className="border-b border-red-200 bg-red-50 px-4 py-2 text-red-800">{cancel.error}</p>}
 
       <div className="grid gap-4 p-4 xl:grid-cols-[1fr_380px]">
         <div className="flex flex-col gap-4">

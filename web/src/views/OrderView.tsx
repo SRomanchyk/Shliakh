@@ -1,11 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { useParams } from "next/navigation";
+import AssignTrip from "@/components/AssignTrip";
 import TripsTable from "@/components/TripsTable";
 import { Badge, ControlPanel, Empty, Field, Loading, ProgressBar } from "@/components/ui";
 import { useApi } from "@/lib/api";
 import { fmtDateTime, fmtNum, fmtPeriod, fmtUah } from "@/lib/format";
+import { useSession } from "@/lib/session";
+import { useAction } from "@/lib/useAction";
 import type { OrderDetail, Trip } from "@/lib/types";
 
 type Tab = "allocations" | "offers" | "trips";
@@ -13,9 +16,17 @@ type Tab = "allocations" | "offers" | "trips";
 /** З-3. Картка замовлення: що веземо, звідки й куди, хто везе, рейси й прогрес за вагою. */
 export default function OrderView() {
   const { id } = useParams<{ id: string }>();
-  const { data: o, error, loading } = useApi<OrderDetail>(`orders/${id}`);
+  const { me } = useSession();
+  const { data: o, error, loading, reload } = useApi<OrderDetail>(`orders/${id}`);
   const trips = useApi<Trip[]>(`trips?order=${id}`);
-  const [tab, setTab] = useState<Tab>("allocations");
+  const [chosenTab, setTab] = useState<Tab | null>(null);
+  const [assigning, setAssigning] = useState<number | null>(null);
+  const [acceptTrips, setAcceptTrips] = useState<Record<number, string>>({});
+  const refresh = () => {
+    reload();
+    trips.reload();
+  };
+  const action = useAction(refresh);
 
   if (!o) {
     return (
@@ -27,6 +38,10 @@ export default function OrderView() {
   }
 
   const isCustomer = o.my_roles.includes("customer");
+  const myIds = new Set(me.memberships.map((m) => m.company.id));
+  const freeTrips = o.planned_trips - o.allocated_trips;
+  // Поки обсяг не розподілено, а пропозиції вже є, — одразу показуємо пропозиції
+  const tab: Tab = chosenTab ?? (o.allocations.length === 0 && o.offers.length > 0 ? "offers" : "allocations");
   const suffix = o.rate_unit === "per_t" ? "грн/т" : "грн/рейс";
   const tabs: { key: Tab; label: string; count: number; show: boolean }[] = [
     { key: "allocations", label: "Розподіл і договори", count: o.allocations.length, show: true },
@@ -38,7 +53,11 @@ export default function OrderView() {
     <>
       <ControlPanel crumbs={[{ label: "Замовлення", href: "/cabinet/orders" }]} title={`№${o.number}`}>
         <Badge code={o.status}>{o.status_display}</Badge>
+        {isCustomer && o.status === "draft" && (
+          <button className="btn" disabled={action.busy} onClick={() => action.run(`orders/${o.id}/publish`)}>Опублікувати</button>
+        )}
       </ControlPanel>
+      {action.error && <p role="alert" className="border-b border-red-200 bg-red-50 px-4 py-2 text-red-800">{action.error}</p>}
 
       <div className="flex flex-col gap-4 p-4">
         <section className="sheet">
@@ -114,11 +133,17 @@ export default function OrderView() {
                     <th className="num">Сума</th>
                     <th>Договір-заявка</th>
                     <th>Стан</th>
+                    <th></th>
                   </tr>
                 </thead>
                 <tbody>
-                  {o.allocations.map((a) => (
-                    <tr key={a.id}>
+                  {o.allocations.map((a) => {
+                    const mine = myIds.has(a.carrier.id);
+                    const canSign =
+                      (isCustomer && a.contract_status === "draft") || (mine && a.contract_status === "signed_customer");
+                    return (
+                    <Fragment key={a.id}>
+                    <tr>
                       <td>{a.carrier.title}</td>
                       <td className="num">{a.trips}</td>
                       <td className="num">{fmtNum(a.volume_t, 3)}</td>
@@ -129,8 +154,30 @@ export default function OrderView() {
                         <Badge code={a.contract_status}>{a.contract_status_display}</Badge>
                         {a.signed_at && <span className="ml-2 text-[12px] text-quiet">{fmtDateTime(a.signed_at)}</span>}
                       </td>
+                      <td className="text-right whitespace-nowrap">
+                        {canSign && (
+                          <button className="btn" disabled={action.busy} onClick={() => action.run(`allocations/${a.id}/sign`)}
+                            title="Імітація підпису КЕП; справжній підпис — після договору з Вчасно">
+                            Підписати{isCustomer ? " як замовник" : " як перевізник"}
+                          </button>
+                        )}
+                        {mine && a.contract_status === "signed" && ["in_progress", "contracting"].includes(o.status) && (
+                          <button className="btn-secondary" onClick={() => setAssigning(assigning === a.id ? null : a.id)}>
+                            {assigning === a.id ? "Сховати" : "Призначити рейс"}
+                          </button>
+                        )}
+                      </td>
                     </tr>
-                  ))}
+                    {assigning === a.id && (
+                      <tr>
+                        <td colSpan={8} className="p-0">
+                          <AssignTrip order={o} allocation={a} onDone={refresh} />
+                        </td>
+                      </tr>
+                    )}
+                    </Fragment>
+                    );
+                  })}
                 </tbody>
               </table>
             ) : (
@@ -148,6 +195,7 @@ export default function OrderView() {
                     <th>Коментар</th>
                     <th>Подано</th>
                     <th>Стан</th>
+                    {isCustomer && o.status === "published" && <th></th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -159,6 +207,28 @@ export default function OrderView() {
                       <td>{f.comment}</td>
                       <td className="whitespace-nowrap">{fmtDateTime(f.created_at)}</td>
                       <td><Badge code={f.status}>{f.status_display}</Badge></td>
+                      {isCustomer && o.status === "published" && (
+                        <td className="text-right whitespace-nowrap">
+                          {f.status === "pending" && (
+                            <span className="inline-flex items-center gap-2">
+                              <input
+                                className="field w-16 text-right"
+                                aria-label="Скільки рейсів прийняти"
+                                inputMode="numeric"
+                                value={acceptTrips[f.id] ?? String(Math.min(f.trips, freeTrips))}
+                                onChange={(e) => setAcceptTrips((s) => ({ ...s, [f.id]: e.target.value }))}
+                              />
+                              <button
+                                className="btn"
+                                disabled={action.busy}
+                                onClick={() => action.run(`offers/${f.id}/accept`, { trips: acceptTrips[f.id] ?? Math.min(f.trips, freeTrips) })}
+                              >
+                                Прийняти
+                              </button>
+                            </span>
+                          )}
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>

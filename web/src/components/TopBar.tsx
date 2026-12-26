@@ -16,6 +16,7 @@ const site = (c: Company) => c.is_shipper || c.is_consignee;
 /** Розділи кабінету залежать від ролей компанії (розділ 4 структури). */
 export const NAV: Item[] = [
   { label: "Огляд", href: "/cabinet", ready: true, show: any },
+  { label: "Доступні замовлення", href: "/cabinet/market", ready: true, show: carrier },
   { label: "Замовлення", href: "/cabinet/orders", ready: true, show: (c) => customer(c) || carrier(c) || site(c) },
   { label: "Рейси", href: "/cabinet/trips", ready: true, show: any },
   { label: "Карта", href: "/cabinet/map", ready: true, show: any },

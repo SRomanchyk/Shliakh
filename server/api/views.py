@@ -1,5 +1,6 @@
 """API для кабінетів. Кожен список і кожна картка беруть дані лише через `access`."""
 
+from django.utils.dateparse import parse_date
 from rest_framework import viewsets
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
@@ -49,6 +50,16 @@ class CompanyViewSet(ScopedViewSet):
 class TractorViewSet(ScopedViewSet):
     scope = access.tractors
     serializer_class = s.TractorSerializer
+
+    def get_serializer_context(self):
+        ctx = super().get_serializer_context()
+        try:
+            on = parse_date(self.request.query_params.get("on") or "")
+        except ValueError:  # дата правильної форми, але неіснуюча, напр. 2026-13-01
+            on = None
+        if on:
+            ctx["on"] = on
+        return ctx
 
 
 class TrailerViewSet(ScopedViewSet):

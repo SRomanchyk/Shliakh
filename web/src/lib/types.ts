@@ -203,7 +203,7 @@ type VehicleBase = {
 export type Tractor = VehicleBase & {
   vin: string;
   driver_today: { id: number; name: string } | null;
-  trailer_today: { id: number; plate: string; body: string } | null;
+  trailer_today: { id: number; plate: string; body: string; body_code: string; capacity_t: number } | null;
 };
 
 export type Trailer = VehicleBase & {

@@ -1,0 +1,192 @@
+"use client";
+
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { ControlPanel, Loading } from "@/components/ui";
+import { api, ApiError, useApi } from "@/lib/api";
+import { useSession } from "@/lib/session";
+import type { CompanyBrief, OrderDetail, PointBrief } from "@/lib/types";
+
+type Catalog = {
+  cargo_types: { id: number; name: string; needs_temperature: boolean; default_body: string }[];
+  bodies: { value: string; label: string }[];
+  rate_units: { value: string; label: string }[];
+  shippers: (CompanyBrief & { points: PointBrief[] })[];
+  consignees: (CompanyBrief & { points: PointBrief[] })[];
+};
+
+type Form = Record<string, string>;
+
+const EMPTY: Form = {
+  shipper: "", loading_point: "", consignee: "", unloading_point: "", cargo_type: "", cargo_name: "",
+  cargo_price_per_t: "", packaging: "Навалом", accompanying_docs: "", total_t: "", trip_t: "25", body: "",
+  temperature: "", date_from: "", date_to: "", rate_unit: "per_t", budget_rate: "", distance_km: "", notes: "",
+};
+
+function Row({ label, error, children, hint }: { label: string; error?: string; children: React.ReactNode; hint?: string }) {
+  return (
+    <label className="grid grid-cols-[170px_1fr] items-start gap-3 py-1">
+      <span className="label pt-1.5">{label}</span>
+      <span className="flex flex-col gap-0.5">
+        {children}
+        {hint && !error && <span className="text-[11px] text-quiet">{hint}</span>}
+        {error && <span className="text-[12px] text-red-700">{error}</span>}
+      </span>
+    </label>
+  );
+}
+
+/** З-2. Нове замовлення: вантаж, обсяг, точки зі списку, період і ставка. */
+export default function NewOrderView() {
+  const router = useRouter();
+  const { company } = useSession();
+  const { data: cat, error } = useApi<Catalog>("catalog");
+  const [f, setF] = useState<Form>(EMPTY);
+  const [errors, setErrors] = useState<Record<string, string[]>>({});
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  if (!company.is_customer) {
+    return <p className="p-4 text-quiet">Замовлення створює лише компанія з роллю «замовник».</p>;
+  }
+
+  const set = (k: string, v: string) => setF((s) => ({ ...s, [k]: v }));
+  const err = (k: string) => errors[k]?.[0];
+  const shipper = cat?.shippers.find((c) => String(c.id) === f.shipper);
+  const consignee = cat?.consignees.find((c) => String(c.id) === f.consignee);
+  const cargo = cat?.cargo_types.find((c) => String(c.id) === f.cargo_type);
+  const trips = Number(f.total_t) > 0 && Number(f.trip_t) > 0 ? Math.ceil(Number(f.total_t) / Number(f.trip_t)) : 0;
+
+  async function submit(publish: boolean) {
+    setBusy(true);
+    setProblem(null);
+    setErrors({});
+    try {
+      const order = await api<OrderDetail>("orders/new", { method: "POST", body: { ...f, customer: company.id, publish } });
+      router.push(`/cabinet/orders/${order.id}`);
+    } catch (e) {
+      if (e instanceof ApiError) {
+        const d = e.data as { errors?: Record<string, string[]> } | undefined;
+        if (d?.errors) setErrors(d.errors);
+        setProblem(e.message);
+      } else setProblem("Немає зв’язку із сервером.");
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <ControlPanel crumbs={[{ label: "Замовлення", href: "/cabinet/orders" }]} title="Нове">
+        <button className="btn-secondary" disabled={busy || !cat} onClick={() => submit(false)}>Зберегти чернетку</button>
+        <button className="btn" disabled={busy || !cat} onClick={() => submit(true)}>Опублікувати</button>
+      </ControlPanel>
+      <Loading error={error} loading={!cat && !error} />
+      {cat && (
+        <form className="grid gap-4 p-4 xl:grid-cols-2" onSubmit={(e) => e.preventDefault()}>
+          {problem && <p role="alert" className="rounded border border-red-200 bg-red-50 px-3 py-2 text-red-800 xl:col-span-2">{problem}</p>}
+
+          <section className="sheet">
+            <h2 className="mb-2 text-[13px] font-semibold text-plum">Вантаж і обсяг</h2>
+            <Row label="Вид вантажу" error={err("cargo_type")}>
+              <select className="field" value={f.cargo_type} onChange={(e) => {
+                const c = cat.cargo_types.find((x) => String(x.id) === e.target.value);
+                setF((s) => ({ ...s, cargo_type: e.target.value, cargo_name: s.cargo_name || c?.name || "", body: c?.default_body || s.body }));
+              }}>
+                <option value="">— оберіть —</option>
+                {cat.cargo_types.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </Row>
+            <Row label="Найменування для ТТН" error={err("cargo_name")} hint="Напр. «Кукурудза 3 клас, урожай 2026»">
+              <input className="field" value={f.cargo_name} onChange={(e) => set("cargo_name", e.target.value)} />
+            </Row>
+            <Row label="Ціна вантажу, грн/т" error={err("cargo_price_per_t")} hint="Для ТТН і страхування">
+              <input className="field" inputMode="decimal" value={f.cargo_price_per_t} onChange={(e) => set("cargo_price_per_t", e.target.value)} />
+            </Row>
+            <Row label="Пакування" error={err("packaging")}>
+              <input className="field" value={f.packaging} onChange={(e) => set("packaging", e.target.value)} />
+            </Row>
+            <Row label="Супровідні документи" error={err("accompanying_docs")}>
+              <input className="field" value={f.accompanying_docs} onChange={(e) => set("accompanying_docs", e.target.value)} />
+            </Row>
+            <Row label="Обсяг, т" error={err("total_t")}>
+              <input className="field" inputMode="decimal" value={f.total_t} onChange={(e) => set("total_t", e.target.value)} />
+            </Row>
+            <Row label="Обсяг рейсу, т" error={err("trip_t")} hint={trips ? `Вийде ${trips} рейсів` : undefined}>
+              <input className="field" inputMode="decimal" value={f.trip_t} onChange={(e) => set("trip_t", e.target.value)} />
+            </Row>
+            <Row label="Тип кузова" error={err("body")}>
+              <select className="field" value={f.body} onChange={(e) => set("body", e.target.value)}>
+                <option value="">— оберіть —</option>
+                {cat.bodies.map((b) => <option key={b.value} value={b.value}>{b.label}</option>)}
+              </select>
+            </Row>
+            {(f.body === "reefer" || cargo?.needs_temperature) && (
+              <Row label="Температурний режим" error={err("temperature")}>
+                <input className="field" placeholder="+2…+6 °C" value={f.temperature} onChange={(e) => set("temperature", e.target.value)} />
+              </Row>
+            )}
+          </section>
+
+          <section className="sheet">
+            <h2 className="mb-2 text-[13px] font-semibold text-plum">Маршрут, період і ставка</h2>
+            <Row label="Вантажовідправник" error={err("shipper")} hint="Замовник може бути й відправником, якщо має свою точку">
+              <select className="field" value={f.shipper} onChange={(e) => {
+                const c = cat.shippers.find((x) => String(x.id) === e.target.value);
+                setF((s) => ({ ...s, shipper: e.target.value, loading_point: c?.points.length === 1 ? String(c.points[0].id) : "" }));
+              }}>
+                <option value="">— оберіть —</option>
+                {cat.shippers.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
+              </select>
+            </Row>
+            <Row label="Пункт навантаження" error={err("loading_point")}>
+              <select className="field" value={f.loading_point} disabled={!shipper} onChange={(e) => set("loading_point", e.target.value)}>
+                <option value="">— оберіть —</option>
+                {shipper?.points.map((p) => <option key={p.id} value={p.id}>{p.name} · {p.address}</option>)}
+              </select>
+            </Row>
+            <Row label="Вантажоодержувач" error={err("consignee")}>
+              <select className="field" value={f.consignee} onChange={(e) => {
+                const c = cat.consignees.find((x) => String(x.id) === e.target.value);
+                setF((s) => ({ ...s, consignee: e.target.value, unloading_point: c?.points.length === 1 ? String(c.points[0].id) : "" }));
+              }}>
+                <option value="">— оберіть —</option>
+                {cat.consignees.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
+              </select>
+            </Row>
+            <Row label="Пункт розвантаження" error={err("unloading_point")}>
+              <select className="field" value={f.unloading_point} disabled={!consignee} onChange={(e) => set("unloading_point", e.target.value)}>
+                <option value="">— оберіть —</option>
+                {consignee?.points.map((p) => <option key={p.id} value={p.id}>{p.name} · {p.address}</option>)}
+              </select>
+            </Row>
+            <Row label="Відстань, км" error={err("distance_km")}>
+              <input className="field" inputMode="numeric" value={f.distance_km} onChange={(e) => set("distance_km", e.target.value)} />
+            </Row>
+            <Row label="Завантаження з" error={err("date_from")}>
+              <input className="field" type="date" value={f.date_from} onChange={(e) => set("date_from", e.target.value)} />
+            </Row>
+            <Row label="Завантаження по" error={err("date_to")}>
+              <input className="field" type="date" value={f.date_to} onChange={(e) => set("date_to", e.target.value)} />
+            </Row>
+            <Row label="Ставка" error={err("rate_unit")}>
+              <span className="flex gap-4 pt-1">
+                {cat.rate_units.map((r) => (
+                  <label key={r.value} className="flex items-center gap-1.5">
+                    <input type="radio" name="rate_unit" checked={f.rate_unit === r.value} onChange={() => set("rate_unit", r.value)} />
+                    {r.label}
+                  </label>
+                ))}
+              </span>
+            </Row>
+            <Row label={`Бюджет, ${f.rate_unit === "per_t" ? "грн/т" : "грн/рейс"}`} error={err("budget_rate")} hint="Порожньо — перевізники самі запропонують ціну">
+              <input className="field" inputMode="decimal" value={f.budget_rate} onChange={(e) => set("budget_rate", e.target.value)} />
+            </Row>
+            <Row label="Примітки" error={err("notes")} hint="Бачить лише ваша компанія">
+              <textarea className="field h-16 py-1" value={f.notes} onChange={(e) => set("notes", e.target.value)} />
+            </Row>
+          </section>
+        </form>
+      )}
+    </>
+  );
+}
