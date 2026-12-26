@@ -231,6 +231,7 @@ export type Driver = {
   has_license_scan: boolean;
   medical_valid_to: string | null;
   is_active: boolean;
+  app_access: { active: boolean; created_at: string; last_seen_at: string | null } | null;
 };
 
 export type DriverAssignment = {

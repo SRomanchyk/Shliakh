@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.utils.timezone import localdate
 
-from .models import Driver, DriverAssignment, Tractor, Trailer, TrailerCoupling
+from .models import Driver, DriverAccess, DriverAssignment, Tractor, Trailer, TrailerCoupling
 
 VEHICLE_FIELDSETS = [
     ("Свідоцтво про реєстрацію", {"fields": ["reg_cert_number", "reg_cert_scan"]}),
@@ -90,3 +90,17 @@ class TrailerCouplingAdmin(admin.ModelAdmin):
     search_fields = ["tractor__plate", "trailer__plate"]
     autocomplete_fields = ["tractor", "trailer"]
     date_hierarchy = "date_from"
+
+
+@admin.register(DriverAccess)
+class DriverAccessAdmin(admin.ModelAdmin):
+    """Посилання створює перевізник у кабінеті; оператор лише бачить і може відкликати."""
+
+    list_display = ("driver", "is_active", "created_at", "last_seen_at")
+    list_filter = ("is_active",)
+    search_fields = ("driver__last_name", "driver__carrier__name")
+    readonly_fields = ("driver", "created_at", "created_by", "last_seen_at")
+    fields = ("driver", "is_active", "created_at", "created_by", "last_seen_at")
+
+    def has_add_permission(self, request):
+        return False

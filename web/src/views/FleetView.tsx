@@ -3,7 +3,9 @@
 import { useState } from "react";
 import { ControlPanel, Empty, Loading } from "@/components/ui";
 import { useApi } from "@/lib/api";
-import { daysUntil, fmtDate, fmtNum } from "@/lib/format";
+import { daysUntil, fmtDate, fmtDateTime, fmtNum } from "@/lib/format";
+import { useAction } from "@/lib/useAction";
+import { api, ApiError } from "@/lib/api";
 import type { Driver, DriverAssignment, Tractor, Trailer, TrailerCoupling } from "@/lib/types";
 
 type Tab = "tractors" | "trailers" | "drivers" | "links";
@@ -32,6 +34,66 @@ function Period({ from, to }: { from: string; to: string | null }) {
     <span className="whitespace-nowrap">
       з {fmtDate(from)} {to ? `по ${fmtDate(to)}` : <span className="text-teal-dark">— діє досі</span>}
     </span>
+  );
+}
+
+/** Запрошення водія на мобільну сторінку: посилання показуємо один раз. */
+function DriverApp({ d, onChange }: { d: Driver; onChange: () => void }) {
+  const [link, setLink] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const revoke = useAction(onChange);
+
+  async function invite() {
+    if (d.app_access?.active && !window.confirm(`Створити нове посилання для ${d.full_name}? Старе перестане діяти.`)) return;
+    setProblem(null);
+    try {
+      const r = await api<{ path: string }>(`drivers/${d.id}/invite`, { method: "POST" });
+      setLink(`${window.location.origin}${r.path}`);
+      onChange();
+    } catch (e) {
+      setProblem(e instanceof ApiError ? e.message : "Немає зв’язку із сервером.");
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="text-[12px]">
+        {!d.app_access ? (
+          <span className="text-quiet">не запрошено</span>
+        ) : d.app_access.active ? (
+          <span className="text-teal-dark">
+            запрошено {fmtDate(d.app_access.created_at.slice(0, 10), false)}
+            {d.app_access.last_seen_at ? ` · заходив ${fmtDateTime(d.app_access.last_seen_at)}` : " · ще не заходив"}
+          </span>
+        ) : (
+          <span className="text-quiet">посилання відкликано</span>
+        )}
+      </div>
+      <div className="flex gap-2">
+        <button className="btn-secondary h-6 px-2 text-[12px]" onClick={invite} disabled={!d.is_active}>
+          {d.app_access?.active ? "Нове посилання" : "Запросити"}
+        </button>
+        {d.app_access?.active && (
+          <button className="btn-secondary h-6 px-2 text-[12px]" disabled={revoke.busy}
+            onClick={() => window.confirm(`Відкликати доступ ${d.full_name}?`) && revoke.run(`drivers/${d.id}/revoke`)}>
+            Відкликати
+          </button>
+        )}
+      </div>
+      {link && (
+        <div className="rounded border border-teal bg-teal-light p-2 text-[12px]">
+          <div className="mb-1">Надішліть водію (Viber, SMS). Посилання показується лише зараз:</div>
+          <div className="flex items-center gap-2">
+            <input className="field h-6 flex-1 text-[12px]" readOnly value={link} onFocus={(e) => e.target.select()} />
+            <button className="btn h-6 px-2 text-[12px]" onClick={() => navigator.clipboard.writeText(link).then(() => setCopied(true))}>
+              {copied ? "Скопійовано" : "Копіювати"}
+            </button>
+          </div>
+        </div>
+      )}
+      {(problem || revoke.error) && <div className="text-[12px] text-red-700">{problem || revoke.error}</div>}
+    </div>
   );
 }
 
@@ -137,10 +199,10 @@ export default function FleetView() {
         (drivers.data ? (
           drivers.data.length ? (
             <div className="overflow-x-auto">
-              <table className="list min-w-[800px]">
+              <table className="list min-w-[1100px]">
                 <thead>
                   <tr>
-                    <th>ПІБ</th><th>Телефон</th><th>Посвідчення</th><th>Категорії</th><th>Посвідчення до</th><th>Медична довідка до</th>
+                    <th>ПІБ</th><th>Телефон</th><th>Посвідчення</th><th>Категорії</th><th>Посвідчення до</th><th>Медична довідка до</th><th>Застосунок водія</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -152,6 +214,7 @@ export default function FleetView() {
                       <td>{d.categories.join(", ")}</td>
                       <td><Until date={d.license_valid_to} /></td>
                       <td><Until date={d.medical_valid_to} /></td>
+                      <td className="w-80"><DriverApp d={d} onChange={drivers.reload} /></td>
                     </tr>
                   ))}
                 </tbody>

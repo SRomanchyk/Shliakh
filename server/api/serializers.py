@@ -110,16 +110,23 @@ class DriverSerializer(serializers.ModelSerializer):
     full_name = serializers.CharField(read_only=True)
     categories = serializers.ListField(read_only=True)
     has_license_scan = serializers.SerializerMethodField()
+    app_access = serializers.SerializerMethodField()
 
     def get_has_license_scan(self, obj):
         return bool(obj.license_scan)
+
+    def get_app_access(self, obj):
+        acc = getattr(obj, "app_access", None)
+        if acc is None:
+            return None
+        return {"active": acc.is_active, "created_at": acc.created_at, "last_seen_at": acc.last_seen_at}
 
     class Meta:
         model = Driver
         fields = [
             "id", "carrier", "last_name", "first_name", "middle_name", "full_name", "phone",
             "license_number", "license_categories", "categories", "license_valid_to",
-            "has_license_scan", "medical_valid_to", "is_active",
+            "has_license_scan", "medical_valid_to", "is_active", "app_access",
         ]
 
 

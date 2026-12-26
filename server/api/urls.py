@@ -1,7 +1,7 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
-from . import actions, auth_views, views
+from . import actions, auth_views, driver_views, views
 
 app_name = "api"
 
@@ -34,5 +34,10 @@ urlpatterns = [
     path("market/<int:pk>/offer/", actions.make_offer, name="market-offer"),
     path("trips/new/", actions.create_trip, name="trip-create"),
     path("trips/<int:pk>/cancel/", actions.cancel_trip, name="trip-cancel"),
+    # Водій: запрошення з кабінету перевізника і мобільна сторінка за посиланням
+    path("drivers/<int:pk>/invite/", driver_views.invite_driver, name="driver-invite"),
+    path("drivers/<int:pk>/revoke/", driver_views.revoke_driver, name="driver-revoke"),
+    path("driver/<str:token>/", driver_views.driver_home, name="driver-home"),
+    path("driver/<str:token>/trips/<int:pk>/<slug:step>/", driver_views.driver_step, name="driver-step"),
     path("", include(router.urls)),
 ]

@@ -6,8 +6,11 @@
 """
 
 import datetime
+import hashlib
+import secrets
 from decimal import Decimal
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models, transaction
@@ -137,7 +140,7 @@ class Trailer(Vehicle):
 
 
 class Driver(models.Model):
-    """Водій перевізника (А-3). Обліковий запис для застосунку прив'яжемо пізніше."""
+    """Водій перевізника (А-3). Доступ до мобільної сторінки — DriverAccess."""
 
     carrier = models.ForeignKey(
         Company, on_delete=models.PROTECT, limit_choices_to=CARRIERS, verbose_name="перевізник"
@@ -310,3 +313,52 @@ class TrailerCoupling(Period):
 
     def __str__(self):
         return f"{self.trailer.plate} на {self.tractor.plate}, {self.period_display}"
+
+
+class DriverAccess(models.Model):
+    """Доступ водія до мобільної сторінки (Д-1…Д-4) за особистим посиланням-запрошенням.
+
+    Вхід за кодом з SMS підключимо пізніше. Саме посилання не зберігаємо — лише його відбиток (SHA-256):
+    навіть із копією бази посилання не відновити. Перевізник бачить посилання один раз, при створенні.
+    """
+
+    driver = models.OneToOneField(Driver, on_delete=models.CASCADE, related_name="app_access", verbose_name="водій")
+    token_hash = models.CharField("відбиток посилання", max_length=64, unique=True, editable=False)
+    is_active = models.BooleanField("діє", default=True)
+    created_at = models.DateTimeField("створено", auto_now_add=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+",
+        verbose_name="хто створив",
+    )
+    last_seen_at = models.DateTimeField("востаннє заходив", null=True, blank=True)
+
+    class Meta:
+        verbose_name = "доступ водія до застосунку"
+        verbose_name_plural = "доступи водіїв до застосунку"
+
+    def __str__(self):
+        return f"{self.driver} — {'діє' if self.is_active else 'відкликано'}"
+
+    @staticmethod
+    def hash(token: str) -> str:
+        return hashlib.sha256(token.encode()).hexdigest()
+
+    @classmethod
+    def issue(cls, driver: Driver, user=None) -> str:
+        """Нове посилання для водія; попереднє перестає діяти. Повертає секретну частину посилання."""
+        token = secrets.token_urlsafe(24)
+        cls.objects.update_or_create(
+            driver=driver,
+            defaults={"token_hash": cls.hash(token), "is_active": True, "created_by": user, "last_seen_at": None},
+        )
+        return token
+
+    @classmethod
+    def find(cls, token: str):
+        if not token or len(token) > 64:
+            return None
+        return (
+            cls.objects.select_related("driver__carrier")
+            .filter(token_hash=cls.hash(token), is_active=True, driver__is_active=True)
+            .first()
+        )

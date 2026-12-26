@@ -71,6 +71,9 @@ class DriverViewSet(ScopedViewSet):
     scope = access.drivers
     serializer_class = s.DriverSerializer
 
+    def get_queryset(self):
+        return super().get_queryset().select_related("app_access")
+
 
 class DriverAssignmentViewSet(ScopedViewSet):
     scope = access.driver_assignments
