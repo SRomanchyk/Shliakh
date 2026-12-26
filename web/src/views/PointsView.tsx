@@ -1,0 +1,70 @@
+"use client";
+
+import { useMemo } from "react";
+import MapView, { type MapMarker } from "@/components/MapView";
+import { ControlPanel, Empty, Loading } from "@/components/ui";
+import { useApi } from "@/lib/api";
+import type { Point } from "@/lib/types";
+
+/** В-1 / О-1. Мої точки завантаження й вивантаження з картою. */
+export default function PointsView() {
+  const { data, error, loading } = useApi<Point[]>("points");
+  const markers = useMemo<MapMarker[]>(
+    () =>
+      (data ?? []).map((p) => ({
+        lat: p.lat,
+        lng: p.lng,
+        label: `${p.name} (${p.use_display.toLowerCase()})`,
+        kind: p.use === "unloading" ? "unloading" : "loading",
+      })),
+    [data],
+  );
+
+  return (
+    <>
+      <ControlPanel title="Мої точки">
+        <button className="btn" disabled title="Наступний крок">Додати точку</button>
+      </ControlPanel>
+      <Loading error={error} loading={loading && !data} />
+      {data &&
+        (data.length === 0 ? (
+          <Empty>Точок ще немає.</Empty>
+        ) : (
+          <div className="flex flex-col gap-4 p-4">
+            <MapView markers={markers} height={320} />
+            <div className="overflow-x-auto rounded border border-line">
+              <table className="list min-w-[1000px]">
+                <thead>
+                  <tr>
+                    <th>Назва</th><th>Тип</th><th>Призначення</th><th>Адреса</th><th>Години роботи</th>
+                    <th className="num">Рамп</th><th>Ваги</th><th>Контакт</th><th>Черга</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.map((p) => (
+                    <tr key={p.id}>
+                      <td className="font-semibold">
+                        {p.name}
+                        {!p.is_active && <span className="badge ml-1 bg-neutral-200 text-neutral-600">не працює</span>}
+                      </td>
+                      <td>{p.kind_display}</td>
+                      <td>{p.use_display}</td>
+                      <td>
+                        {p.address}
+                        {p.entrance_note && <div className="text-[12px] text-quiet">{p.entrance_note}</div>}
+                      </td>
+                      <td>{p.hours}</td>
+                      <td className="num">{p.ramps}</td>
+                      <td>{p.has_scales ? `є${p.scales_max_t ? `, до ${p.scales_max_t} т` : ""}` : "немає"}</td>
+                      <td className="whitespace-nowrap">{p.contact_name}<div className="text-[12px] text-quiet">{p.contact_phone}</div></td>
+                      <td>{p.queue_required ? "запис обов’язковий" : "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ))}
+    </>
+  );
+}

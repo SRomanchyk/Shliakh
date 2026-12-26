@@ -183,3 +183,96 @@ export type TripDetail = Trip & {
   remaining_km: number | null;
   route: { from: PointBrief; to: PointBrief; distance_km: number | null };
 };
+
+type VehicleBase = {
+  id: number;
+  carrier: number;
+  make_model: string;
+  plate: string;
+  year: number | null;
+  reg_cert_number: string;
+  has_reg_cert_scan: boolean;
+  ownership: string;
+  ownership_display: string;
+  ownership_doc: string;
+  ownership_valid_to: string | null;
+  has_ownership_scan: boolean;
+  is_active: boolean;
+};
+
+export type Tractor = VehicleBase & {
+  vin: string;
+  driver_today: { id: number; name: string } | null;
+  trailer_today: { id: number; plate: string; body: string } | null;
+};
+
+export type Trailer = VehicleBase & {
+  kind: string;
+  kind_display: string;
+  body: string;
+  body_display: string;
+  capacity_t: number;
+  volume_m3: number | null;
+  vin: string;
+};
+
+export type Driver = {
+  id: number;
+  carrier: number;
+  last_name: string;
+  first_name: string;
+  middle_name: string;
+  full_name: string;
+  phone: string;
+  license_number: string;
+  license_categories: string;
+  categories: string[];
+  license_valid_to: string;
+  has_license_scan: boolean;
+  medical_valid_to: string | null;
+  is_active: boolean;
+};
+
+export type DriverAssignment = {
+  id: number;
+  tractor: number;
+  tractor_plate: string;
+  driver: number;
+  driver_name: string;
+  date_from: string;
+  date_to: string | null;
+  note: string;
+};
+
+export type TrailerCoupling = {
+  id: number;
+  tractor: number;
+  tractor_plate: string;
+  trailer: number;
+  trailer_plate: string;
+  date_from: string;
+  date_to: string | null;
+  note: string;
+};
+
+export type Point = {
+  id: number;
+  company: number;
+  name: string;
+  kind: string;
+  kind_display: string;
+  use: string;
+  use_display: string;
+  address: string;
+  lat: number;
+  lng: number;
+  entrance_note: string;
+  hours: string;
+  ramps: number;
+  has_scales: boolean;
+  scales_max_t: number | null;
+  contact_name: string;
+  contact_phone: string;
+  queue_required: boolean;
+  is_active: boolean;
+};

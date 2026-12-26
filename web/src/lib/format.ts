@@ -27,3 +27,10 @@ export function fmtDateTime(v: string | null | undefined, withYear = false): str
 export function fmtPeriod(from: string, to: string): string {
   return from === to ? fmtDate(from) : `${fmtDate(from, false)}–${fmtDate(to)}`;
 }
+
+/** Скільки днів до дати (від'ємне — прострочено). */
+export function daysUntil(v: string): number {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  return Math.round((new Date(`${v.slice(0, 10)}T00:00:00`).getTime() - today.getTime()) / 86_400_000);
+}
