@@ -41,7 +41,8 @@ class AllocationInline(admin.TabularInline):
 
 @admin.register(Order)
 class OrderAdmin(admin.ModelAdmin):
-    list_display = ["number", "cargo_name", "volume", "route", "customer", "period", "trips_progress", "status"]
+    list_display = ["number", "cargo_name", "volume", "route", "customer", "period", "trips_progress",
+                    "weight_progress", "status"]
     list_display_links = ["number", "cargo_name"]
     list_filter = ["status", "body", "cargo_type", "customer"]
     search_fields = ["number", "cargo_name", "customer__name", "shipper__name", "consignee__name"]
@@ -82,6 +83,13 @@ class OrderAdmin(admin.ModelAdmin):
     @admin.display(description="рейсів розподілено")
     def trips_progress(self, obj):
         return f"{obj.allocated_trips} з {obj.planned_trips}"
+
+    @admin.display(description="доставлено за вагою")
+    def weight_progress(self, obj):
+        from trips.models import order_progress  # рейси — окремий модуль поверх замовлень
+
+        p = order_progress(obj)
+        return f"{num(p['delivered_t'])} з {num(obj.total_t)} т ({p['percent']} %)"
 
     @admin.display(description="рейсів за планом")
     def planned_trips_display(self, obj):

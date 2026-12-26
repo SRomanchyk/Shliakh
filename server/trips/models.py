@@ -1,0 +1,253 @@
+"""Рейси (= ТТН) і події рейсу (Р-3, розділ 5 структури).
+
+Рейс — одна поїздка однієї зчіпки (тягач + причіп) з одним водієм у межах частини
+замовлення, закріпленої за перевізником. Один рейс = одна ТТН.
+Поля ТТН збираються із замовлення, профілів компаній і автопарку; при виїзді із
+завантаження вони «заморожуються» в ttn_data, щоб документ більше не змінювався.
+"""
+
+from decimal import Decimal
+
+from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.core.validators import MaxValueValidator, MinValueValidator
+from django.db import models
+from django.db.models import Sum
+
+from fleet.models import Driver, Tractor, Trailer
+from orders.models import Allocation, num
+
+
+class Trip(models.Model):
+    class Status(models.TextChoices):
+        PLANNED = "planned", "Заплановано"
+        LOADING = "loading", "Завантаження"
+        IN_TRANSIT = "in_transit", "В дорозі"
+        UNLOADING = "unloading", "Розвантаження"
+        DELIVERED = "delivered", "Доставлено"
+        CANCELLED = "cancelled", "Скасовано"
+        DISPUTE = "dispute", "Спір"
+
+    ACTIVE = [Status.LOADING, Status.IN_TRANSIT, Status.UNLOADING]
+
+    allocation = models.ForeignKey(
+        Allocation, on_delete=models.PROTECT, related_name="trips_set", verbose_name="частина замовлення",
+    )
+    seq = models.PositiveSmallIntegerField("№ рейсу в замовленні", editable=False)
+    ttn_number = models.CharField("№ ТТН", max_length=30, unique=True, editable=False)
+    date = models.DateField("дата завантаження")
+    status = models.CharField("статус", max_length=12, choices=Status.choices, default=Status.PLANNED)
+
+    tractor = models.ForeignKey(Tractor, on_delete=models.PROTECT, related_name="trips", verbose_name="тягач")
+    trailer = models.ForeignKey(
+        Trailer, on_delete=models.PROTECT, related_name="trips", verbose_name="причіп", blank=True,
+        help_text="Порожньо — візьметься причіп, зчеплений з тягачем на дату рейсу",
+    )
+    driver = models.ForeignKey(
+        Driver, on_delete=models.PROTECT, related_name="trips", verbose_name="водій", blank=True,
+        help_text="Порожньо — візьметься водій, прив'язаний до тягача на дату рейсу",
+    )
+
+    planned_t = models.DecimalField(
+        "план, т", max_digits=6, decimal_places=2, blank=True,
+        help_text="Порожньо — обсяг рейсу із замовлення",
+    )
+    loaded_t = models.DecimalField(
+        "завантажено (нетто за талоном), т", max_digits=6, decimal_places=2, null=True, blank=True,
+        validators=[MinValueValidator(Decimal("0.1")), MaxValueValidator(Decimal("60"))],
+    )
+    unloaded_t = models.DecimalField(
+        "вивантажено (нетто за талоном), т", max_digits=6, decimal_places=2, null=True, blank=True,
+        validators=[MinValueValidator(Decimal("0.1")), MaxValueValidator(Decimal("60"))],
+    )
+    loading_ticket = models.CharField("№ талону зважування (завантаження)", max_length=30, blank=True)
+    unloading_ticket = models.CharField("№ талону зважування (вивантаження)", max_length=30, blank=True)
+
+    arrived_loading_at = models.DateTimeField("прибув на завантаження", null=True, blank=True)
+    departed_loading_at = models.DateTimeField("виїхав із завантаження", null=True, blank=True)
+    eta_unloading_at = models.DateTimeField("очікуване прибуття (ETA)", null=True, blank=True)
+    arrived_unloading_at = models.DateTimeField("прибув на вивантаження", null=True, blank=True)
+    delivered_at = models.DateTimeField("вивантажено", null=True, blank=True)
+
+    ttn_data = models.JSONField("дані ТТН (зафіксовані)", null=True, blank=True, editable=False)
+    created_at = models.DateTimeField("створено", auto_now_add=True)
+
+    class Meta:
+        verbose_name = "рейс (ТТН)"
+        verbose_name_plural = "рейси (ТТН)"
+        ordering = ["-date", "ttn_number"]
+        constraints = [
+            models.UniqueConstraint(fields=["allocation", "seq"], name="unique_trip_seq"),
+        ]
+
+    def __str__(self):
+        return f"ТТН № {self.ttn_number}"
+
+    @property
+    def order(self):
+        return self.allocation.order
+
+    @property
+    def carrier(self):
+        return self.allocation.carrier
+
+    @property
+    def shortage_t(self):
+        if self.loaded_t is None or self.unloaded_t is None:
+            return None
+        return self.loaded_t - self.unloaded_t
+
+    def save(self, *args, **kwargs):
+        if not self.seq:
+            order = self.allocation.order
+            last = Trip.objects.filter(allocation__order=order).aggregate(m=models.Max("seq"))["m"] or 0
+            self.seq = last + 1
+            self.ttn_number = f"{order.number}/{self.seq:02d}"
+        super().save(*args, **kwargs)
+
+    def fill_from_fleet(self):
+        """Причіп і водій беруться з прив'язок тягача на дату рейсу."""
+        if self.tractor_id and self.date:
+            if not self.trailer_id:
+                trailer = self.tractor.trailer_on(self.date)
+                if trailer:
+                    self.trailer = trailer
+            if not self.driver_id:
+                driver = self.tractor.driver_on(self.date)
+                if driver:
+                    self.driver = driver
+        if self.allocation_id and not self.planned_t:
+            self.planned_t = self.allocation.order.trip_t
+
+    def clean_fields(self, exclude=None):
+        # Підставляємо причіп, водія й план до перевірки обов'язкових полів
+        self.fill_from_fleet()
+        super().clean_fields(exclude=exclude)
+
+    def clean(self):
+        self.fill_from_fleet()
+        super().clean()
+        if not (self.allocation_id and self.tractor_id and self.date):
+            return
+        a, order = self.allocation, self.allocation.order
+        errors = []
+        if self._state.adding:
+            if a.contract_status != Allocation.ContractStatus.SIGNED:
+                errors.append("Рейси можна планувати лише після підписання договору-заявки обома сторонами.")
+            used = a.trips_set.exclude(status=self.Status.CANCELLED).count()
+            if used >= a.trips:
+                errors.append(f"За договором {a.trips} рейсів, усі вже заплановано.")
+        if not (order.date_from <= self.date <= order.date_to):
+            errors.append(f"Дата поза періодом замовлення ({order.date_from:%d.%m}–{order.date_to:%d.%m.%Y}).")
+        if self.tractor.carrier_id != a.carrier_id:
+            errors.append("Тягач не з автопарку цього перевізника: субпідрядники заборонені.")
+        if not self.trailer_id:
+            errors.append(f"На {self.date:%d.%m.%Y} до тягача {self.tractor.plate} не зчеплено причіп.")
+        else:
+            if self.trailer.carrier_id != a.carrier_id:
+                errors.append("Причіп не з автопарку цього перевізника.")
+            if self.trailer.body != order.body:
+                errors.append(
+                    f"Потрібен кузов «{order.get_body_display()}», а причіп — «{self.trailer.get_body_display()}»."
+                )
+            if self.planned_t and self.trailer.capacity_t < self.planned_t:
+                errors.append(f"Вантажопідйомність причепа {num(self.trailer.capacity_t)} т менша за план.")
+            if self.tractor.trailer_on(self.date) != self.trailer:
+                errors.append(f"Причіп {self.trailer.plate} не зчеплений з тягачем на {self.date:%d.%m.%Y}.")
+        if not self.driver_id:
+            errors.append(f"На {self.date:%d.%m.%Y} до тягача {self.tractor.plate} не прив'язано водія.")
+        else:
+            if self.driver.carrier_id != a.carrier_id:
+                errors.append("Водій не з цього перевізника.")
+            if self.tractor.driver_on(self.date) != self.driver:
+                errors.append(f"Водій {self.driver} не прив'язаний до тягача на {self.date:%d.%m.%Y}.")
+            if self.driver.license_valid_to < self.date:
+                errors.append(f"Посвідчення водія {self.driver} прострочене.")
+        if self.unloaded_t and not self.loaded_t:
+            errors.append("Спершу внесіть вагу на завантаженні.")
+        if errors:
+            raise ValidationError(errors)
+
+    # ── ТТН ──
+    def build_ttn(self) -> dict:
+        """Усі поля ТТН з поточних даних (розділ 5 структури)."""
+        o, c = self.order, self.carrier
+
+        def company(x):
+            return {"name": str(x), "code": x.code, "address": x.legal_address}
+
+        return {
+            "number": self.ttn_number,
+            "date": self.date.isoformat(),
+            "vehicle": {
+                "tractor": f"{self.tractor.make_model}, {self.tractor.plate}",
+                "trailer": f"{self.trailer.make_model}, {self.trailer.get_body_display().lower()}, {self.trailer.plate}",
+                "transport_kind": "Вантажні перевезення автомобільним транспортом",
+            },
+            "carrier": company(c),
+            "driver": {"name": self.driver.full_name, "license": self.driver.license_number},
+            "customer": company(o.customer),
+            "shipper": company(o.shipper),
+            "consignee": company(o.consignee),
+            "loading_point": o.loading_point.address,
+            "unloading_point": o.unloading_point.address,
+            "cargo": {
+                "name": o.cargo_name,
+                "unit": "т",
+                "quantity": num(self.loaded_t or self.planned_t),
+                "price_per_t": num(o.cargo_price_per_t) if o.cargo_price_per_t else "",
+                "sum": num((self.loaded_t or self.planned_t) * o.cargo_price_per_t) if o.cargo_price_per_t else "",
+                "packaging": o.packaging,
+                "accompanying_docs": o.accompanying_docs,
+            },
+        }
+
+    @property
+    def ttn(self) -> dict:
+        return self.ttn_data or self.build_ttn()
+
+
+class TripEvent(models.Model):
+    """Подія рейсу: зміна статусу, затримка, фото, інцидент. Основа журналу й трекінгу."""
+
+    class Kind(models.TextChoices):
+        STATUS = "status", "Статус"
+        DELAY = "delay", "Затримка"
+        PHOTO = "photo", "Фото"
+        INCIDENT = "incident", "Інцидент"
+        NOTE = "note", "Примітка"
+
+    trip = models.ForeignKey(Trip, on_delete=models.CASCADE, related_name="events", verbose_name="рейс")
+    kind = models.CharField("вид", max_length=10, choices=Kind.choices)
+    status = models.CharField("новий статус", max_length=12, choices=Trip.Status.choices, blank=True)
+    at = models.DateTimeField("час")
+    note = models.CharField("опис", max_length=300, blank=True)
+    delay_min = models.PositiveIntegerField("затримка, хв", null=True, blank=True)
+    photo = models.FileField("фото", upload_to="trips/photos/%Y/%m/", blank=True)
+    lat = models.DecimalField("широта", max_digits=9, decimal_places=6, null=True, blank=True)
+    lng = models.DecimalField("довгота", max_digits=9, decimal_places=6, null=True, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, verbose_name="хто"
+    )
+
+    class Meta:
+        verbose_name = "подія рейсу"
+        verbose_name_plural = "події рейсів"
+        ordering = ["trip", "at"]
+
+    def __str__(self):
+        return f"{self.trip}: {self.get_kind_display()} {self.at:%d.%m %H:%M}"
+
+
+def order_progress(order) -> dict:
+    """Прогрес замовлення за фактичною вагою на вивантаженні."""
+    trips = Trip.objects.filter(allocation__order=order).exclude(status=Trip.Status.CANCELLED)
+    delivered = trips.filter(status=Trip.Status.DELIVERED)
+    delivered_t = delivered.aggregate(s=Sum("unloaded_t"))["s"] or Decimal(0)
+    return {
+        "delivered_t": delivered_t,
+        "delivered_trips": delivered.count(),
+        "active_trips": trips.filter(status__in=Trip.ACTIVE).count(),
+        "planned_trips": trips.filter(status=Trip.Status.PLANNED).count(),
+        "percent": int(delivered_t * 100 / order.total_t) if order.total_t else 0,
+    }
