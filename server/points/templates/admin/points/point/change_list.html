@@ -1,0 +1,12 @@
+{% extends "admin/change_list.html" %}
+
+{% block result_list %}
+{{ points_map_data|json_script:"points-data" }}
+<div id="point-list-map" style="height: 380px; margin-bottom: 8px; border-radius: 6px;"></div>
+<p class="help" style="margin-bottom: 16px">
+  <span style="color:#2563eb">●</span> завантаження
+  &nbsp; <span style="color:#16a34a">●</span> вивантаження
+  &nbsp; <span style="color:#9333ea">●</span> завантаження й вивантаження
+</p>
+{{ block.super }}
+{% endblock %}

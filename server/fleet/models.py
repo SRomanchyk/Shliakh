@@ -6,6 +6,7 @@
 """
 
 import datetime
+from decimal import Decimal
 
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
@@ -131,7 +132,8 @@ class Trailer(Vehicle):
         verbose_name_plural = "причепи"
 
     def __str__(self):
-        return f"{self.plate} {self.get_body_display().lower()} {self.capacity_t:g} т"
+        capacity = f"{Decimal(self.capacity_t).normalize():f}"  # 25.00 → 25, 26.50 → 26.5
+        return f"{self.plate} {self.get_body_display().lower()} {capacity} т"
 
 
 class Driver(models.Model):

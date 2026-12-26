@@ -20,9 +20,9 @@ DEMO = [
      ("Романенко", "Сергій", P.LOGIST, "logist@agro-shid.example")),
     (C.PSP, "Нива Полтавщини", "99000102", "Полтавська обл., с. Мачухи, вул. Шевченка, 2", "shipper", 1,
      ("Ткаченко", "Ігор", P.DIRECTOR, "agronom@nyva.example")),
-    (C.TOV, "Ворскла-Елеватор", "99000103", "м. Полтава, вул. Заводська, 12", "shipper", 2,
+    (C.TOV, "Ворскла-Елеватор", "99000103", "м. Полтава, вул. Заводська, 12", "shipper,consignee", 2,
      ("Василенко", "Олена", P.DISPATCHER, "dispatch@vorskla-elevator.example")),
-    (C.TOV, "Придніпровський КХП", "99000104", "м. Кременчук, вул. Портова, 5", "shipper", 2,
+    (C.TOV, "Придніпровський КХП", "99000104", "м. Кременчук, вул. Портова, 5", "shipper,consignee", 2,
      ("Лисенко", "Андрій", P.DISPATCHER, "zmina@prydniprovskyi-khp.example")),
     (C.TOV, "Чорноморський зерновий термінал", "99000105",
      "Одеська обл., м. Чорноморськ, вул. Транспортна, 1", "consignee", 2,
@@ -57,12 +57,13 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         User = get_user_model()
         for i, (form, name, code, address, role, level, person) in enumerate(DEMO, start=1):
+            roles = role.split(",")
             company, created = Company.objects.update_or_create(
                 code=code,
                 defaults=dict(
                     legal_form=form, name=name, legal_address=address,
-                    is_customer=role == "customer", is_carrier=role == "carrier",
-                    is_shipper=role == "shipper", is_consignee=role == "consignee",
+                    is_customer="customer" in roles, is_carrier="carrier" in roles,
+                    is_shipper="shipper" in roles, is_consignee="consignee" in roles,
                     accreditation=level, iban=demo_iban(i), bank_name="Демо-банк",
                     phone=f"+38050000{i:04d}",
                 ),

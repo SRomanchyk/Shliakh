@@ -1,0 +1,200 @@
+/* Компактна тема адмінки «Шлях»: щільні поля й таблиці, як в облікових системах.
+   Підключається з templates/admin/base_site.html після стандартних стилів Django. */
+
+:root, html[data-theme="light"] {
+  --primary: #e9e3e8;
+  --secondary: #5f3f58;          /* сливовий: шапка */
+  --accent: #ffffff;
+  --header-color: #f3e9f1;
+  --header-branding-color: #ffffff;
+  --header-bg: #5f3f58;
+  --header-link-color: #ffffff;
+  --breadcrumbs-bg: #ffffff;
+  --breadcrumbs-fg: #6b6b75;
+  --breadcrumbs-link-fg: #00777d;
+  --link-fg: #00777d;            /* бірюзовий: посилання й кнопки */
+  --link-hover-color: #005a5f;
+  --link-selected-fg: #5f3f58;
+  --body-fg: #212529;
+  --body-bg: #ffffff;
+  --body-quiet-color: #6c757d;
+  --darkened-bg: #f6f6f8;
+  --selected-bg: #eef6f6;
+  --selected-row: #fff8e1;
+  --hairline-color: #e6e6ea;
+  --border-color: #d5d5db;
+  --button-bg: #00777d;
+  --button-hover-bg: #005a5f;
+  --default-button-bg: #00777d;
+  --default-button-hover-bg: #005a5f;
+  --close-button-bg: #e9ecef;
+  --close-button-hover-bg: #dde0e3;
+  --object-tools-bg: #00777d;
+  --object-tools-hover-bg: #005a5f;
+  --font-family-primary: "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+html { font-size: 14px; }
+body { font-size: 13px; background: #f1f1f4; }
+
+/* Шапка: тонка смуга */
+#header { padding: 9px 16px; line-height: 1.5; align-items: center; }
+#site-name { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.5; }
+#site-name a { color: #fff; }
+#user-tools { font-size: 12px; text-transform: none; letter-spacing: 0; }
+
+/* Хлібні крихти: світла смуга з тонкою лінією */
+div.breadcrumbs {
+  padding: 6px 16px; font-size: 12px;
+  border-bottom: 1px solid var(--hairline-color); color: var(--breadcrumbs-fg);
+}
+
+/* Основна область: біла «картка» на сірому тлі */
+#content { padding: 12px 16px; }
+#content > h1, #content h1 { font-size: 18px; font-weight: 600; margin: 4px 0 10px; color: #212529; }
+#content > h2 { font-size: 14px; }
+.colM, .colMS, .colSM { max-width: 1280px; }
+
+#content-main form > div,
+#changelist,
+.dashboard .module {
+  background: #fff;
+  border: 1px solid var(--hairline-color);
+  border-radius: 4px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .04);
+}
+#content-main form > div { padding: 12px 16px 8px; }
+
+/* Заголовки блоків: дрібні, без кольорової заливки й рамок */
+fieldset.module { border: 0; margin: 0 0 10px; padding: 0; }
+.module h2, .module caption, .inline-group h2, fieldset.module h2, .fieldset-heading {
+  background: none; color: #5f3f58; border: 0;
+  font-size: 12px; font-weight: 600; letter-spacing: .02em; text-transform: uppercase;
+  padding: 8px 0 4px; margin: 0 0 4px; border-bottom: 1px solid var(--hairline-color);
+}
+.module caption a, .module caption a.section:link, .module caption a.section:visited { color: #5f3f58; }
+.dashboard .module caption, .dashboard .module h2 { padding: 8px 10px 4px; }
+
+/* Поля форми: підпис ліворуч, поле праворуч, підказка під полем */
+.form-row { padding: 4px 0; border-bottom: none; font-size: 13px; }
+@media (min-width: 768px) {
+  .aligned .form-row .flex-container {
+    display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 0;
+  }
+  .aligned .form-row .flex-container > * { order: 2; }
+  .aligned .form-row .flex-container > label { order: 1; }
+  .aligned .form-row .flex-container > .help { order: 3; flex: 0 0 100%; }
+  .aligned .form-row .flex-container > label:not(.vCheckboxLabel) {
+    flex: 0 0 200px; width: 200px; padding: 0 12px 0 0; margin: 0;
+  }
+  .aligned .form-row .flex-container > .help {
+    padding-left: 200px; margin: 2px 0 0; box-sizing: border-box;
+  }
+  /* Галочка: квадратик на місці поля, підпис поруч */
+  .aligned .form-row .flex-container.checkbox-row { padding-left: 200px; }
+  .aligned .form-row .flex-container.checkbox-row > * { order: 0; }
+  .aligned .form-row .flex-container.checkbox-row > .help { padding-left: 0; }
+  /* Кілька полів в одному рядку (напр. «з» і «по», «т» і «м³») */
+  .aligned .form-row.field-box, .form-row .fieldBox { margin-right: 24px; }
+  .form-multiline > div, .form-row > .fieldBox { display: inline-flex; }
+  .fieldBox .flex-container > label:not(.vCheckboxLabel) { flex-basis: auto; width: auto; }
+}
+.aligned label, .aligned .form-row label {
+  font-size: 12px; font-weight: 600; color: #495057; line-height: 1.3;
+}
+.aligned .vCheckboxLabel { font-weight: 400; color: #212529; padding-left: 6px; }
+.aligned .form-row .help, form .aligned div.help {
+  font-size: 11.5px; color: var(--body-quiet-color);
+}
+.aligned .form-row .help div { margin: 0; }
+
+input[type=text], input[type=email], input[type=password], input[type=number],
+input[type=url], input[type=tel], input[type=date], input[type=search], textarea, select,
+.vTextField, .vDateField, .vTimeField, .vIntegerField, .vBigIntegerField {
+  font-size: 13px; padding: 3px 7px; height: 28px; line-height: 20px;
+  border: 1px solid var(--border-color); border-radius: 3px; box-sizing: border-box;
+}
+textarea { height: auto; }
+select { padding: 2px 6px; }
+input:focus, select:focus, textarea:focus {
+  border-color: #00777d; outline: none; box-shadow: 0 0 0 2px rgba(0, 119, 125, .15);
+}
+.vTextField { width: 28em; }
+.errornote, .errorlist li { font-size: 12.5px; }
+
+/* Кнопки: невеликі, з легким заокругленням */
+.button, input[type=submit], input[type=button], .submit-row input, a.button, button {
+  font-size: 12.5px; font-weight: 600; padding: 6px 14px; border-radius: 3px; line-height: 1.2;
+}
+.submit-row {
+  padding: 10px 12px; margin: 10px 0 0; gap: 6px;
+  background: #fff; border: 1px solid var(--hairline-color); border-radius: 4px;
+}
+.submit-row a.deletelink { padding: 6px 12px; height: auto; border-radius: 3px; font-size: 12.5px; }
+.submit-row input.default { background: #00777d; }
+.submit-row input:not(.default) { background: #e9ecef; color: #212529; }
+.submit-row input:not(.default):hover { background: #dde0e3; }
+
+/* Кнопка «Додати …» у списку */
+.object-tools a:link, .object-tools a:visited {
+  font-size: 12px; font-weight: 600; text-transform: none; letter-spacing: 0;
+  padding: 5px 12px; border-radius: 3px; background: #00777d;
+}
+.object-tools { margin-top: -38px; }
+
+/* Списки: щільні рядки, світлий заголовок */
+#changelist .actions { padding: 6px 10px; font-size: 12.5px; background: var(--darkened-bg); }
+#changelist #toolbar { padding: 8px 10px; background: #fff; border-bottom: 1px solid var(--hairline-color); }
+#changelist #toolbar form input { height: 28px; padding: 3px 7px; }
+#changelist table thead th, thead th {
+  background: var(--darkened-bg); color: #495057;
+  font-size: 12px; font-weight: 600; text-transform: none; padding: 6px 8px;
+  border-bottom: 1px solid var(--border-color);
+}
+#changelist table thead th.sorted .text { padding-right: 34px; }
+td, th { padding: 5px 8px; font-size: 13px; line-height: 1.35; }
+#result_list tbody tr:hover td, #result_list tbody tr:hover th { background: #f8f9fb; }
+.paginator { font-size: 12.5px; padding: 8px 10px; }
+
+/* Фільтри праворуч */
+#changelist-filter { font-size: 12.5px; border-left: 1px solid var(--hairline-color); }
+#changelist-filter h2 { font-size: 12px; padding: 8px 12px; background: var(--darkened-bg); color: #5f3f58; }
+#changelist-filter h3 { font-size: 12px; margin: 10px 12px 4px; }
+#changelist-filter li { margin: 2px 0; }
+
+/* Вбудовані таблиці (історія прив'язок, працівники) */
+.inline-group .tabular td, .inline-group .tabular th { padding: 4px 6px; }
+.inline-group .tabular thead th { font-size: 11.5px; }
+.inline-group .add-row a { font-size: 12.5px; }
+
+/* Бокове меню */
+#nav-sidebar { font-size: 12.5px; }
+#nav-sidebar .module th, #nav-sidebar .module td { padding: 4px 8px; }
+#nav-sidebar .module caption { padding: 8px 8px 4px; border-bottom: 0; }
+#nav-sidebar .module { margin-bottom: 6px; }
+#nav-sidebar .current-model { background: #f4eef3; }
+input[type=file] { font-size: 12px; }
+#nav-filter { height: 28px; }
+
+/* Головна сторінка адмінки */
+.dashboard .module table th, .dashboard .module table td { padding: 5px 10px; }
+.dashboard #content { max-width: 980px; }
+#recent-actions-module { font-size: 12.5px; }
+
+/* Повідомлення */
+ul.messagelist li { font-size: 12.5px; padding: 8px 12px 8px 40px; }
+
+/* Без ліній між полями форми */
+#content .form-row { border-bottom: 0; }
+#content fieldset.module { border-top: 0; }
+
+/* Історія прив'язок: без зайвого рядка-підпису над кожним записом */
+.inline-group .tabular td.original p { display: none; }
+.inline-group .tabular tr.has_original td { padding-top: 4px; }
+.inline-group .tabular td.original { width: 0; padding: 0; }
+
+/* Назва поточного розділу в меню */
+#nav-sidebar .current-app .section:link, #nav-sidebar .current-app .section:visited { color: #5f3f58; font-weight: 600; }
+
+/* Поле завантаження файлу: підпис ліворуч, як в інших полях */
+.aligned .form-row .flex-container > p.file-upload { order: 2; margin: 0; font-size: 12px; }

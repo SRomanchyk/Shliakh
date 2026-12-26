@@ -1,0 +1,12 @@
+{% extends "admin/change_form.html" %}
+
+{% block after_field_sets %}
+{{ block.super }}
+<fieldset class="module aligned">
+  <h2>Геолокація на карті</h2>
+  <p class="help" style="padding: 8px 10px 0">
+    Клацніть на карті там, де в'їзд до точки, або перетягніть мітку. Широта й довгота заповняться самі.
+  </p>
+  <div id="point-edit-map" style="height: 420px; margin: 10px; border-radius: 6px;"></div>
+</fieldset>
+{% endblock %}
