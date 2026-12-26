@@ -2,7 +2,7 @@ from django.conf import settings
 from django.db import models
 from django.db.models import Q
 
-from .validators import validate_company_code, validate_ua_iban, validate_vat_number
+from .validators import validate_company_code, validate_scan, validate_ua_iban, validate_vat_number
 
 
 class Company(models.Model):
@@ -114,3 +114,48 @@ class Membership(models.Model):
 
     def __str__(self):
         return f"{self.user} — {self.get_position_display()}, {self.company}"
+
+
+class CompanyDocument(models.Model):
+    """Документ компанії для акредитації (ОП-1): скан-копія, яку перевіряє оператор."""
+
+    class Kind(models.TextChoices):
+        EDR = "edr", "Виписка з ЄДР"
+        LICENSE = "license", "Ліцензія на перевезення вантажів"
+        LIABILITY = "liability", "Поліс страхування відповідальності перевізника"
+        CARGO_INSURANCE = "cargo_insurance", "Поліс страхування вантажу"
+        AUTHORITY = "authority", "Статут або довіреність підписанта"
+        OTHER = "other", "Інший документ"
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "На перевірці"
+        APPROVED = "approved", "Перевірено"
+        REJECTED = "rejected", "Відхилено"
+
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name="documents", verbose_name="компанія")
+    kind = models.CharField("документ", max_length=20, choices=Kind.choices)
+    number = models.CharField("номер", max_length=60, blank=True)
+    valid_to = models.DateField("діє до", null=True, blank=True)
+    file = models.FileField("скан-копія", upload_to="companies/docs/", validators=[validate_scan])
+    status = models.CharField("стан", max_length=10, choices=Status.choices, default=Status.PENDING, db_index=True)
+    review_note = models.CharField(
+        "коментар оператора", max_length=300, blank=True, help_text="Обов'язково, якщо документ відхилено",
+    )
+    uploaded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+",
+        verbose_name="завантажив",
+    )
+    uploaded_at = models.DateTimeField("завантажено", auto_now_add=True)
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+",
+        verbose_name="перевірив",
+    )
+    reviewed_at = models.DateTimeField("перевірено", null=True, blank=True)
+
+    class Meta:
+        verbose_name = "документ компанії"
+        verbose_name_plural = "документи компаній"
+        ordering = ["uploaded_at"]
+
+    def __str__(self):
+        return f"{self.get_kind_display()}{f' № {self.number}' if self.number else ''} — {self.company}"

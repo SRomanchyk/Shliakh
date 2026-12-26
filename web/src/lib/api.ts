@@ -33,17 +33,18 @@ function messageFrom(status: number, data: unknown): string {
 /** Запит до API Django. Шлях без /api і без скісної риски в кінці: "orders/12". */
 export async function api<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
   const method = init.method ?? "GET";
+  const isForm = init.body instanceof FormData; // файли: браузер сам поставить multipart-заголовок
   const headers: Record<string, string> = { Accept: "application/json" };
   if (method !== "GET") {
     await ensureCsrf();
     headers["X-CSRFToken"] = csrfToken();
-    headers["Content-Type"] = "application/json";
+    if (!isForm) headers["Content-Type"] = "application/json";
   }
   const res = await fetch(`/api/${path.replace(/^\/|\/$/g, "")}`, {
     method,
     headers,
     credentials: "same-origin",
-    body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    body: init.body === undefined ? undefined : isForm ? (init.body as FormData) : JSON.stringify(init.body),
   });
   const text = await res.text();
   const data = text ? JSON.parse(text) : null;

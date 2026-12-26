@@ -30,3 +30,15 @@ def validate_ua_iban(value: str) -> None:
         raise ValidationError("IBAN має виглядати так: UA і 27 цифр, без пробілів.")
     if not iban_is_valid(value):
         raise ValidationError("IBAN містить помилку: не збігається контрольна сума.")
+
+
+MAX_SCAN_MB = 10
+
+
+def validate_scan(file) -> None:
+    """Скан-копія документа: PDF, JPG або PNG, до 10 МБ."""
+    name = (getattr(file, "name", "") or "").lower()
+    if not name.endswith((".pdf", ".jpg", ".jpeg", ".png")):
+        raise ValidationError("Завантажте файл PDF, JPG або PNG.")
+    if getattr(file, "size", 0) > MAX_SCAN_MB * 1024 * 1024:
+        raise ValidationError(f"Файл більший за {MAX_SCAN_MB} МБ.")

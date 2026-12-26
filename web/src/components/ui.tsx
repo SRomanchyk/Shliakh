@@ -28,6 +28,9 @@ const TONE: Record<string, string> = {
   reserved: "bg-sky-100 text-sky-900",
   paid: "bg-emerald-100 text-emerald-900",
   refund: "bg-neutral-200 text-neutral-700",
+  // документи компанії
+  approved: "bg-emerald-100 text-emerald-900",
+  expired: "bg-red-100 text-red-800",
 };
 
 export function Badge({ code, children }: { code: string; children: React.ReactNode }) {

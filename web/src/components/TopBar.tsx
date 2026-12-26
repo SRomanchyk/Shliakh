@@ -23,6 +23,7 @@ export const NAV: Item[] = [
   { label: "Фінанси", href: "/cabinet/finance", ready: true, show: (c) => customer(c) || carrier(c) },
   { label: "Автопарк", href: "/cabinet/fleet", ready: true, show: carrier },
   { label: "Точки", href: "/cabinet/points", ready: true, show: site },
+  { label: "Компанія", href: "/cabinet/company", ready: true, show: any },
 ];
 
 export default function TopBar() {
