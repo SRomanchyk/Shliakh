@@ -16,7 +16,7 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 
 from companies.models import Company
-from fleet.models import Trailer
+from fleet.models import BodyType, LicenseCategory, Trailer, catalog_entries
 from orders import services as order_services
 from orders.models import Allocation, CargoType, Offer, Order
 from points.models import Point
@@ -59,7 +59,8 @@ def acting_company(user, role: str, wanted=None) -> Company:
 
 @api_view(["GET"])
 def catalog(request):
-    """Вид вантажу, типи кузова, відправники й одержувачі з їхніми точками (З-2)."""
+    """Вид вантажу, типи кузова й категорії посвідчень (довідники оператора, ОП-4),
+    відправники й одержувачі з їхніми точками (З-2). У форми — лише активні значення."""
 
     def companies(role, use):
         points = Point.objects.filter(is_active=True, use__in=[use, Point.Use.BOTH]).order_by("name")
@@ -75,7 +76,10 @@ def catalog(request):
             {"id": c.id, "name": c.name, "needs_temperature": c.needs_temperature, "default_body": c.default_body}
             for c in CargoType.objects.order_by("name")
         ],
-        "bodies": [{"value": v, "label": l} for v, l in Trailer.Body.choices],
+        "bodies": [{"value": c, "label": n} for c, n, active in catalog_entries(BodyType) if active],
+        "license_categories": [
+            {"value": c, "label": n} for c, n, active in catalog_entries(LicenseCategory) if active
+        ],
         "rate_units": [{"value": v, "label": l} for v, l in Order.RateUnit.choices],
         "shippers": companies("shipper", Point.Use.LOADING),
         "consignees": companies("consignee", Point.Use.UNLOADING),
