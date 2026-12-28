@@ -1,0 +1,9 @@
+# Що не копіювати в образ сервера
+.venv/
+**/__pycache__/
+*.pyc
+media/
+db.sqlite3
+.env
+.env.*
+*.dump
