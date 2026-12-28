@@ -116,6 +116,7 @@ export default function FinanceView() {
                   {asCustomer && <th className="num">Комісія</th>}
                   {asCustomer && <th className="num">До сплати</th>}
                   <th>Оплата</th>
+                  <th>Рахунки</th>
                   {asCustomer && <th></th>}
                 </tr>
               </thead>
@@ -146,6 +147,17 @@ export default function FinanceView() {
                       <Badge code={r.status}>{r.status_display}</Badge>
                       {(r.paid_at || r.reserved_at) && (
                         <div className="text-[11px] text-quiet">{fmtDateTime(r.paid_at ?? r.reserved_at)}</div>
+                      )}
+                    </td>
+                    <td className="whitespace-nowrap">
+                      {/* Рахунки виставляються, щойно рейс доставлено (сума — за вагою на вивантаженні) */}
+                      {r.trip_status === "delivered" ? (
+                        <span className="flex flex-col text-[12px]">
+                          <Link href={`/cabinet/trips/${r.id}/invoice/freight`}>{asCustomer ? "на фрахт" : "рахунок"}</Link>
+                          {asCustomer && <Link href={`/cabinet/trips/${r.id}/invoice/commission`}>на комісію</Link>}
+                        </span>
+                      ) : (
+                        <span className="text-[12px] text-quiet">після доставки</span>
                       )}
                     </td>
                     {asCustomer && (

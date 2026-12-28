@@ -4,6 +4,8 @@ import Link from "next/link";
 import { Fragment, useState } from "react";
 import { useParams } from "next/navigation";
 import AssignTrip from "@/components/AssignTrip";
+import OrderInsurance from "@/components/OrderInsurance";
+import { CarrierReviewsList, RatingBadge } from "@/components/Reviews";
 import TripsTable from "@/components/TripsTable";
 import { Badge, ControlPanel, Empty, Field, Loading, ProgressBar } from "@/components/ui";
 import { useApi } from "@/lib/api";
@@ -23,6 +25,7 @@ export default function OrderView() {
   const [chosenTab, setTab] = useState<Tab | null>(null);
   const [assigning, setAssigning] = useState<number | null>(null);
   const [acceptTrips, setAcceptTrips] = useState<Record<number, string>>({});
+  const [reviewsOf, setReviewsOf] = useState<number | null>(null); // пропозиція, для якої відкрито відгуки
   const refresh = () => {
     reload();
     trips.reload();
@@ -96,6 +99,7 @@ export default function OrderView() {
             </dl>
           </div>
           {o.notes && <p className="mt-3 border-t border-line pt-2 text-[12px] text-neutral-700">{o.notes}</p>}
+          <OrderInsurance order={o} canEdit={isCustomer && o.status !== "cancelled"} onSaved={reload} />
 
           <div className="mt-4 border-t border-line pt-3">
             <div className="mb-1 flex flex-wrap justify-between gap-2 text-[12px]">
@@ -147,7 +151,10 @@ export default function OrderView() {
                     return (
                     <Fragment key={a.id}>
                     <tr>
-                      <td>{a.carrier.title}</td>
+                      <td>
+                        {a.carrier.title}
+                        <div><RatingBadge rating={a.carrier_rating} /></div>
+                      </td>
                       <td className="num">{a.trips}</td>
                       <td className="num">{fmtNum(a.volume_t, 3)}</td>
                       <td className="num whitespace-nowrap">{a.rate == null ? <span className="text-quiet">прихована</span> : `${fmtNum(a.rate)} ${suffix}`}</td>
@@ -212,8 +219,19 @@ export default function OrderView() {
                 </thead>
                 <tbody>
                   {o.offers.map((f) => (
-                    <tr key={f.id}>
-                      <td>{f.carrier.title}</td>
+                    <Fragment key={f.id}>
+                    <tr>
+                      <td>
+                        {f.carrier.title}
+                        <div className="flex items-center gap-2">
+                          <RatingBadge rating={f.carrier_rating} />
+                          {isCustomer && f.carrier_rating.count > 0 && (
+                            <button className="text-[12px] text-teal underline" onClick={() => setReviewsOf(reviewsOf === f.id ? null : f.id)}>
+                              {reviewsOf === f.id ? "сховати" : "відгуки"}
+                            </button>
+                          )}
+                        </div>
+                      </td>
                       <td className="num whitespace-nowrap">{fmtNum(f.rate)} {suffix}</td>
                       <td className="num">{f.trips}</td>
                       <td>{f.comment}</td>
@@ -244,6 +262,14 @@ export default function OrderView() {
                         </td>
                       )}
                     </tr>
+                    {reviewsOf === f.id && (
+                      <tr>
+                        <td colSpan={7} className="bg-neutral-50">
+                          <CarrierReviewsList carrierId={f.carrier.id} limit={10} />
+                        </td>
+                      </tr>
+                    )}
+                    </Fragment>
                   ))}
                 </tbody>
               </table>

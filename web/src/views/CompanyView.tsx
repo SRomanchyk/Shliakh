@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import CompanyForm from "@/components/CompanyForm";
+import { CarrierReviewsList } from "@/components/Reviews";
 import { Badge, ControlPanel, Empty, Field, Loading } from "@/components/ui";
 import { api, ApiError, useApi } from "@/lib/api";
 import { fmtDate, fmtDateTime } from "@/lib/format";
@@ -166,6 +167,15 @@ export default function CompanyView() {
             </CanDo>
           )}
         </section>
+        {company.is_carrier && (
+          <section className="sheet p-4 lg:col-span-2">
+            <h2 className="mb-1 font-semibold">Відгуки замовників</h2>
+            <p className="mb-3 text-[12px] text-quiet">
+              Після доставки рейсу замовник ставить оцінку 1–5. Рейтинг бачать замовники, коли обирають серед пропозицій.
+            </p>
+            <CarrierReviewsList carrierId={company.id} />
+          </section>
+        )}
       </div>
       {editing && (
         <CompanyForm company={company} onClose={() => setEditing(false)}

@@ -112,6 +112,16 @@ class Order(models.Model):
     distance_km = models.PositiveIntegerField("відстань, км", null=True, blank=True)
     notes = models.TextField("примітки", blank=True)
 
+    # Страхування вантажу (розділ 8). Поки заповнює замовник вручну; згодом — поліс через
+    # integrations.insurance. Один поліс на весь обсяг замовлення діє для кожного його рейсу.
+    insured = models.BooleanField("вантаж застраховано", default=False)
+    insured_sum = models.DecimalField(
+        "страхова сума, грн", max_digits=12, decimal_places=2, null=True, blank=True,
+        validators=[MinValueValidator(Decimal("1"))],
+    )
+    insurer = models.CharField("страховик", max_length=200, blank=True)
+    policy_number = models.CharField("№ поліса", max_length=50, blank=True)
+
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
         editable=False, verbose_name="створив",

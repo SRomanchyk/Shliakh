@@ -2,7 +2,8 @@ from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
 from . import (
-    actions, auth_views, company_views, dispute_views, driver_views, finance_views, media_views, registration_views,
+    actions, auth_views, company_views, dispute_views, driver_views, finance_views, insurance_views, invoice_views,
+    media_views, registration_views, review_views,
     share_views,
     team_views, views, write_views,
 )
@@ -46,6 +47,12 @@ urlpatterns = [
     path("company-documents/<int:pk>/file/", company_views.document_file, name="company-document-file"),
     path("finance/", finance_views.finance, name="finance"),
     path("trips/<int:pk>/reserve/", finance_views.reserve, name="trip-reserve"),
+    # Рахунки, відгуки, страхування (агент 1, хвиля Б)
+    path("trips/<int:pk>/invoices/", invoice_views.trip_invoices, name="trip-invoices"),
+    path("trips/<int:pk>/invoices/<slug:kind>/", invoice_views.trip_invoice, name="trip-invoice"),
+    path("trips/<int:pk>/review/", review_views.trip_review, name="trip-review"),
+    path("companies/<int:pk>/reviews/", review_views.carrier_reviews, name="carrier-reviews"),
+    path("orders/<int:pk>/insurance/", insurance_views.order_insurance, name="order-insurance"),
     path("orders/new/", actions.create_order, name="order-create"),
     path("orders/<int:pk>/publish/", actions.publish_order, name="order-publish"),
     path("offers/<int:pk>/accept/", actions.accept_offer, name="offer-accept"),

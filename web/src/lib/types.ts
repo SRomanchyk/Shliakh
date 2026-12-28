@@ -56,6 +56,17 @@ export type Progress = {
 
 export type Role = "customer" | "carrier" | "shipper" | "consignee";
 
+/** Рейтинг перевізника: середня оцінка відгуків (1–5, до десятих) і кількість відгуків. */
+export type CarrierRating = { average: number | null; count: number };
+
+/** Страхування вантажу замовлення (поки вручну; справжнє — через integrations.insurance). */
+export type Insurance = {
+  insured: boolean;
+  insured_sum: number | null;
+  insurer: string;
+  policy_number: string;
+};
+
 export type Order = {
   id: number;
   number: number;
@@ -87,11 +98,12 @@ export type Order = {
   progress: Progress;
   my_roles: Role[];
   carriers: string[];
-};
+} & Insurance;
 
 export type Allocation = {
   id: number;
   carrier: CompanyBrief;
+  carrier_rating: CarrierRating;
   trips: number;
   volume_t: number;
   rate: number | null;
@@ -105,6 +117,7 @@ export type Allocation = {
 export type Offer = {
   id: number;
   carrier: CompanyBrief;
+  carrier_rating: CarrierRating;
   rate: number;
   trips: number;
   comment: string;
@@ -206,7 +219,82 @@ export type TripDetail = Trip & {
   signed_consignee_at: string | null;
   disputes: Dispute[];
   can_open_dispute: boolean;
+  insurance: Insurance;
 };
+
+/** Реквізити сторони рахунку. configured=false — не заповнено IBAN чи банк (для платформи — щось із реквізитів). */
+export type InvoiceParty = {
+  name: string;
+  code: string;
+  address: string;
+  iban: string;
+  bank: string;
+  vat_number: string;
+  vat_payer: boolean;
+  configured: boolean;
+};
+
+export type InvoiceKind = "freight" | "commission";
+
+export type InvoiceBrief = {
+  id: number;
+  kind: InvoiceKind;
+  kind_display: string;
+  number: string;
+  date: string;
+  total: number;
+  issuer: string;
+};
+
+/** Рахунки рейсу, які бачить користувач. available=false — рейс ще не доставлено. */
+export type TripInvoices = { available: boolean; kinds: InvoiceKind[]; invoices: InvoiceBrief[] };
+
+export type InvoiceDoc = {
+  id: number;
+  kind: InvoiceKind;
+  kind_display: string;
+  number: string;
+  date: string;
+  issuer: InvoiceParty;
+  issuer_is_platform: boolean;
+  payer: InvoiceParty;
+  trip: { id: number; ttn_number: string; order_id: number; order_number: number };
+  contract_number: string;
+  description: string;
+  quantity: number;
+  unit: string;
+  price: number;
+  total: number;
+  vat: number;
+  vat_payer: boolean;
+  total_in_words: string;
+  vat_in_words: string;
+  created_at: string;
+};
+
+export type Review = {
+  id: number;
+  rating: number;
+  comment: string;
+  created_at: string;
+  updated_at: string;
+  editable_until: string;
+  cargo_name: string;
+  // лише замовнику-автору й самому перевізнику
+  customer?: string;
+  ttn_number?: string;
+  trip_id?: number;
+};
+
+export type TripReviewState = {
+  review: Review | null;
+  can_write: boolean;
+  can_edit: boolean;
+  is_customer: boolean;
+  rating: CarrierRating;
+};
+
+export type CarrierReviews = { carrier: { id: number; title: string }; rating: CarrierRating; reviews: Review[] };
 
 type VehicleBase = {
   id: number;
