@@ -146,6 +146,7 @@ export type TripEvent = {
   at: string;
   note: string;
   delay_min: number | null;
+  has_photo: boolean;
 };
 
 type TtnCompany = { name: string; code: string; address: string };

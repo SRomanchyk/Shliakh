@@ -240,6 +240,11 @@ export default function TripView() {
                       <span>{fmtDateTime(e.at)}</span>
                     </div>
                     <div>{e.note || e.kind_display}</div>
+                    {e.has_photo && (
+                      <a href={`/api/trip-events/${e.id}/photo/`} target="_blank" rel="noreferrer" className="text-[12px] text-teal underline">
+                        фото
+                      </a>
+                    )}
                   </li>
                 ))}
               </ul>
