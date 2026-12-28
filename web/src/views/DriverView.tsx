@@ -3,8 +3,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import Logo from "@/components/Logo";
+import DriverIncidentForm, { type IncidentInput } from "@/components/DriverIncidentForm";
 import { Badge } from "@/components/ui";
-import { api, ApiError, useApi } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
+import { forgetHome, loadHome, saveHome, useDriverQueue, type QueuedAction } from "@/lib/driverOffline";
 import { fmtDate, fmtDateTime, fmtNum } from "@/lib/format";
 
 type DPoint = {
@@ -17,12 +19,84 @@ type DTrip = {
   from: DPoint; to: DPoint; eta: string | null; distance_km: number | null; customer: string; consignee: string;
   signed_driver_at: string | null; ttn_fixed: boolean;
 };
-type Home = { driver: { name: string; carrier: string; carrier_phone: string }; trips: DTrip[]; recent: DTrip[] };
+type Home = {
+  driver: { name: string; carrier: string; carrier_phone: string };
+  dispatcher: { name: string; phone: string } | null;
+  trips: DTrip[];
+  recent: DTrip[];
+};
 
 const MOVING = ["loading", "in_transit", "unloading"];
 const GPS_EVERY_MS = 2 * 60 * 1000;
+const STATUS_LABEL: Record<string, string> = {
+  planned: "Заплановано", loading: "Завантаження", in_transit: "В дорозі", unloading: "Розвантаження", delivered: "Доставлено",
+};
+const INCIDENT_LABEL: Record<string, string> = {
+  accident: "ДТП", breakdown: "Поломка", loading_issue: "Проблема на завантаженні",
+  unloading_issue: "Проблема на вивантаженні", incident: "Проблема",
+};
 
 const navUrl = (p: DPoint) => `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}`;
+const hhmm = (iso: string) => fmtDateTime(iso).slice(-5);
+
+function parseWeight(v: string): number | null {
+  const n = Number(v.trim().replace(",", "."));
+  return Number.isFinite(n) && n > 0 && n <= 100 ? n : null;
+}
+
+/** Що водій уже зробив на телефоні, але сервер ще не отримав: показуємо рейс «наперед». */
+function withPending(t: DTrip, pending: QueuedAction[]): DTrip {
+  let r = t;
+  for (const a of pending) {
+    if (a.tripId !== t.id) continue;
+    const w = typeof a.body.weight === "string" ? parseWeight(a.body.weight) : null;
+    if (a.step === "arrive_loading" && r.status === "planned") r = { ...r, status: "loading" };
+    else if (a.step === "load" && r.status === "loading") r = { ...r, status: "in_transit", loaded_t: w };
+    else if (a.step === "arrive_unloading" && r.status === "in_transit") r = { ...r, status: "unloading" };
+    else if (a.step === "deliver" && r.status === "unloading") r = { ...r, status: "delivered", unloaded_t: w };
+  }
+  return r === t ? t : { ...r, status_display: `${STATUS_LABEL[r.status]} · не надіслано` };
+}
+
+/** Дані сторінки: з сервера, а без мережі — останні збережені на телефоні. */
+function useDriverHome(token: string) {
+  const [tick, setTick] = useState(0);
+  const [state, setState] = useState<{ data: Home | null; error: ApiError | null; savedAt: string | null }>({
+    data: null, error: null, savedAt: null,
+  });
+  useEffect(() => {
+    let alive = true;
+    api<Home>(`driver/${token}`)
+      .then((data) => {
+        saveHome(token, data);
+        if (alive) setState({ data, error: null, savedAt: null });
+      })
+      .catch((e) => {
+        if (!alive) return;
+        if (e instanceof ApiError && e.status === 404) {
+          forgetHome(token);
+          setState({ data: null, error: e, savedAt: null });
+          return;
+        }
+        const cached = loadHome<Home>(token);
+        setState((s) => {
+          if (s.data) return { ...s, savedAt: s.savedAt ?? new Date().toISOString() };
+          if (cached) return { data: cached.data, error: null, savedAt: cached.savedAt };
+          return { data: null, error: e instanceof ApiError ? e : new ApiError(0, "Немає зв’язку із сервером."), savedAt: null };
+        });
+      });
+    return () => {
+      alive = false;
+    };
+  }, [token, tick]);
+  const reload = useCallback(() => setTick((t) => t + 1), []);
+  // Зв'язок повернувся — оновити дані з сервера
+  useEffect(() => {
+    window.addEventListener("online", reload);
+    return () => window.removeEventListener("online", reload);
+  }, [reload]);
+  return { ...state, reload };
+}
 
 function PlaceCard({ title, p }: { title: string; p: DPoint }) {
   return (
@@ -48,45 +122,55 @@ function PlaceCard({ title, p }: { title: string; p: DPoint }) {
   );
 }
 
-/** Д-1…Д-4. Мобільна сторінка водія за особистим посиланням. */
+/** Д-1…Д-4. Мобільна сторінка водія за особистим посиланням. Працює й без мережі (див. lib/driverOffline). */
 export default function DriverView() {
   const { token } = useParams<{ token: string }>();
-  const { data, error, reload } = useApi<Home>(`driver/${token}`);
+  const { data, error, savedAt, reload } = useDriverHome(token);
+  const queue = useDriverQueue(token, reload);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [weight, setWeight] = useState("");
   const [ticket, setTicket] = useState("");
-  const [delayOpen, setDelayOpen] = useState(false);
+  const [panel, setPanel] = useState<"delay" | "incident" | null>(null);
   const [delay, setDelay] = useState({ minutes: "30", reason: "" });
   const [gps, setGps] = useState<string>("");
   const [notice, setNotice] = useState<string | null>(null);
   const lastSent = useRef(0);
   const photoInput = useRef<HTMLInputElement>(null);
 
-  const trip = data?.trips[0];
+  const serverTrip = data?.trips[0];
+  const trip = serverTrip ? withPending(serverTrip, queue.pending) : undefined;
+  const waiting = queue.pending.filter((a) => a.step !== "position");
+  const waitingGps = queue.pending.length - waiting.length;
+  const tripWaiting = trip ? waiting.some((a) => a.tripId === trip.id) : false;
 
-  const step = useCallback(
-    async (name: string, body: object = {}) => {
-      if (!trip) return false;
+  /** Дія водія: у чергу на телефоні й одразу на сервер, якщо є мережа.
+   *  Повертає "sent" (дійшло), "queued" (збережено, надішлемо пізніше) або false (сервер не прийняв). */
+  const act = useCallback(
+    async (step: string, body: Record<string, string | number | null>, label: string, photo?: File | null) => {
+      if (!trip) return false as const;
       setBusy(true);
       setProblem(null);
       try {
-        await api(`driver/${token}/trips/${trip.id}/${name}`, { method: "POST", body });
-        reload();
-        return true;
-      } catch (e) {
-        setProblem(e instanceof ApiError ? e.message : "Немає зв’язку. Спробуйте ще раз.");
-        return false;
+        const r = await queue.enqueue({ tripId: trip.id, step, body, label, photo: photo ?? undefined, photoName: photo?.name });
+        if (r.state === "rejected") {
+          setProblem(r.message);
+          return false as const;
+        }
+        if (r.state === "queued") setNotice("Немає зв’язку. Збережено на телефоні — надішлемо, щойно з’явиться мережа.");
+        else setNotice(null);
+        return r.state;
       } finally {
         setBusy(false);
       }
     },
-    [token, trip, reload],
+    [trip, queue],
   );
 
   // GPS з телефона, поки рейс у русі й сторінка відкрита (Д-2). Потрібен https або localhost.
   const tripId = trip?.id;
   const moving = trip ? MOVING.includes(trip.status) : false;
+  const enqueue = queue.enqueue;
   useEffect(() => {
     if (!tripId || !moving) return;
     if (!("geolocation" in navigator)) return;
@@ -96,37 +180,31 @@ export default function DriverView() {
         if (now - lastSent.current < GPS_EVERY_MS) return;
         lastSent.current = now;
         const speed = pos.coords.speed != null ? pos.coords.speed * 3.6 : null; // м/с → км/год
-        api(`driver/${token}/trips/${tripId}/position`, {
-          method: "POST",
+        const at = new Date(pos.timestamp || now).toISOString();
+        enqueue({
+          tripId, step: "position", label: "GPS", at,
           body: { lat: pos.coords.latitude, lng: pos.coords.longitude, speed_kmh: speed },
-        })
-          .then(() => setGps(`GPS надіслано о ${fmtDateTime(new Date().toISOString()).slice(-5)}`))
-          .catch((e) => setGps(e instanceof ApiError ? `GPS: ${e.message}` : "GPS: немає зв’язку"));
+        }).then((r) =>
+          setGps(r.state === "sent" ? `GPS надіслано о ${hhmm(at)}` : r.state === "queued" ? `GPS збережено о ${hhmm(at)}, надішлемо пізніше` : `GPS: ${r.message}`),
+        );
       },
       (err) =>
         setGps(err.code === err.PERMISSION_DENIED ? "Дозвольте доступ до геолокації, щоб замовник бачив машину" : "GPS недоступний"),
       { enableHighAccuracy: true, maximumAge: 60_000, timeout: 30_000 },
     );
     return () => navigator.geolocation.clearWatch(watch);
-  }, [tripId, moving, token]);
+  }, [tripId, moving, enqueue]);
 
-  async function sendPhoto(file: File) {
+  async function sign() {
     if (!trip) return;
     setBusy(true);
     setProblem(null);
     try {
-      const form = new FormData();
-      form.append("photo", file);
-      form.append("note", trip.status === "unloading" || trip.status === "delivered" ? "Талон на вивантаженні" : "Талон на завантаженні");
-      const res = await fetch(`/api/driver/${token}/trips/${trip.id}/photo`, { method: "POST", body: form });
-      if (!res.ok) {
-        const d = await res.json().catch(() => ({}));
-        throw new ApiError(res.status, d.detail ?? "Не вдалося надіслати фото.");
-      }
-      setNotice("Фото надіслано");
+      await api(`driver/${token}/trips/${trip.id}/sign`, { method: "POST", body: {} });
+      setNotice("Е-ТТН підписано");
       reload();
     } catch (e) {
-      setProblem(e instanceof ApiError ? e.message : "Немає зв’язку. Спробуйте ще раз.");
+      setProblem(e instanceof ApiError ? e.message : "Для підпису потрібен зв’язок. Спробуйте, коли з’явиться мережа.");
     } finally {
       setBusy(false);
     }
@@ -139,13 +217,15 @@ export default function DriverView() {
         <p className="mt-6 rounded-lg border border-red-200 bg-red-50 p-3 text-red-800">
           {error.status === 404 ? "Посилання недійсне або відкликане. Попросіть диспетчера надіслати нове." : error.message}
         </p>
+        <button className="mt-3 h-12 w-full rounded-lg border border-edge bg-white font-semibold" onClick={reload}>Спробувати ще</button>
       </main>
     );
   }
   if (!data) return <main className="p-4 text-quiet">Завантаження…</main>;
 
   const big = "flex h-14 w-full items-center justify-center rounded-lg text-[17px] font-semibold disabled:opacity-50";
-  const target = trip && ["in_transit", "unloading"].includes(trip.status) ? "to" : "from";
+  const target = trip && ["in_transit", "unloading", "delivered"].includes(trip.status) ? "to" : "from";
+  const dispatcher = data.dispatcher ?? null;
 
   return (
     <main className="mx-auto flex min-h-screen max-w-md flex-col bg-page text-[15px]">
@@ -158,6 +238,36 @@ export default function DriverView() {
       </header>
 
       <div className="flex flex-col gap-3 p-3">
+        {(!queue.online || savedAt || waiting.length > 0) && (
+          <div role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-amber-950">
+            <div className="font-semibold">{queue.online && !savedAt ? "Надсилаємо…" : "Немає зв’язку"}</div>
+            {savedAt && <div className="text-[13px]">Показано дані, збережені о {hhmm(savedAt)}.</div>}
+            {waiting.length > 0 && (
+              <>
+                <div className="text-[14px]">
+                  Чекають надсилання: <b>{waiting.length}</b>
+                  {waitingGps > 0 && ` (і ${waitingGps} GPS-точок)`}. Збережено на телефоні — не загубляться.
+                </div>
+                <ul className="mt-1 text-[13px]">
+                  {waiting.map((a) => <li key={a.id}>{hhmm(a.at)} · {a.label}</li>)}
+                </ul>
+                <button className="mt-2 h-11 w-full rounded-lg border border-amber-400 bg-white font-semibold" onClick={() => queue.flush()}>
+                  Надіслати зараз
+                </button>
+              </>
+            )}
+          </div>
+        )}
+        {queue.rejected.length > 0 && (
+          <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-red-800">
+            <div className="font-semibold">Сервер не прийняв:</div>
+            <ul className="text-[14px]">
+              {queue.rejected.map((r) => <li key={r.id}>{hhmm(r.at)} · {r.label}: {r.message}</li>)}
+            </ul>
+            <div className="text-[13px]">Подзвоніть диспетчеру, якщо це важливо.</div>
+            <button className="mt-2 h-10 w-full rounded-lg border border-red-300 bg-white font-semibold" onClick={queue.dismissRejected}>Зрозуміло</button>
+          </div>
+        )}
         {problem && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-red-800">{problem}</p>}
         {notice && <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-emerald-900" onClick={() => setNotice(null)}>{notice}</p>}
 
@@ -184,12 +294,12 @@ export default function DriverView() {
 
             <section className="flex flex-col gap-2">
               {trip.status === "planned" && (
-                <button className={`${big} bg-plum text-white`} disabled={busy} onClick={() => step("arrive_loading")}>
+                <button className={`${big} bg-plum text-white`} disabled={busy} onClick={() => act("arrive_loading", {}, "Я на місці (завантаження)")}>
                   Я на місці (завантаження)
                 </button>
               )}
               {trip.status === "in_transit" && (
-                <button className={`${big} bg-plum text-white`} disabled={busy} onClick={() => step("arrive_unloading")}>
+                <button className={`${big} bg-plum text-white`} disabled={busy} onClick={() => act("arrive_unloading", {}, "Я на місці (вивантаження)")}>
                   Я на місці (вивантаження)
                 </button>
               )}
@@ -198,8 +308,13 @@ export default function DriverView() {
                   className="flex flex-col gap-2 rounded-lg border border-line bg-white p-3"
                   onSubmit={async (e) => {
                     e.preventDefault();
-                    const ok = await step(trip.status === "loading" ? "load" : "deliver", { weight, ticket });
-                    if (ok) {
+                    if (parseWeight(weight) == null) {
+                      setProblem("Вкажіть вагу числом від 0 до 100 т, напр. 24,78.");
+                      return;
+                    }
+                    const loading = trip.status === "loading";
+                    const label = `${loading ? "Завантажено" : "Вивантажено"} ${weight.trim()} т`;
+                    if (await act(loading ? "load" : "deliver", { weight: weight.trim(), ticket: ticket.trim() }, label)) {
                       setWeight("");
                       setTicket("");
                     }
@@ -219,43 +334,56 @@ export default function DriverView() {
                   </button>
                 </form>
               )}
+              {trip.status === "delivered" && (
+                <p className="rounded-lg border border-line bg-white p-3 text-center">Вивантаження записано. Надішлемо, щойно з’явиться зв’язок.</p>
+              )}
 
-              {["in_transit", "unloading"].includes(trip.status) && !trip.signed_driver_at && (
-                <button className={`${big} border border-plum bg-white text-plum`} disabled={busy}
-                  onClick={async () => (await step("sign")) && setNotice("Е-ТТН підписано")}>
-                  Підписати е-ТТН
+              {["in_transit", "unloading"].includes(trip.status) && !trip.signed_driver_at && !tripWaiting && (
+                <button className={`${big} border border-plum bg-white text-plum`} disabled={busy || !queue.online} onClick={sign}>
+                  {queue.online ? "Підписати е-ТТН" : "Підпис е-ТТН — коли буде зв’язок"}
                 </button>
               )}
-              <div className="grid grid-cols-2 gap-2">
-                <button className={`${big} border border-edge bg-white text-neutral-900`} disabled={busy} onClick={() => photoInput.current?.click()}>
-                  Фото талону
-                </button>
-                <button className={`${big} border border-amber-300 bg-amber-50 text-amber-900`} disabled={busy} onClick={() => setDelayOpen((v) => !v)}>
-                  Затримка
-                </button>
-              </div>
+
+              {trip.status !== "delivered" && (
+                <>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button className={`${big} border border-edge bg-white text-neutral-900`} disabled={busy} onClick={() => photoInput.current?.click()}>
+                      Фото талону
+                    </button>
+                    <button className={`${big} border border-amber-300 bg-amber-50 text-amber-900`} disabled={busy}
+                      onClick={() => setPanel((p) => (p === "delay" ? null : "delay"))}>
+                      Затримка
+                    </button>
+                  </div>
+                  <button className={`${big} border border-red-300 bg-red-50 text-red-800`} disabled={busy}
+                    onClick={() => setPanel((p) => (p === "incident" ? null : "incident"))}>
+                    Проблема: ДТП, поломка, черга…
+                  </button>
+                </>
+              )}
               <input
                 ref={photoInput}
                 type="file"
                 accept="image/*"
                 capture="environment"
                 className="hidden"
-                onChange={(e) => {
+                onChange={async (e) => {
                   const file = e.target.files?.[0];
-                  if (file) sendPhoto(file);
                   e.target.value = "";
+                  if (!file) return;
+                  const note = ["unloading", "in_transit"].includes(trip.status) ? "Талон на вивантаженні" : "Талон на завантаженні";
+                  if ((await act("photo", { note }, "Фото талону", file)) === "sent") setNotice("Фото надіслано");
                 }}
               />
 
-              {delayOpen && (
+              {panel === "delay" && (
                 <form
                   className="flex flex-col gap-2 rounded-lg border border-amber-200 bg-white p-3"
                   onSubmit={async (e) => {
                     e.preventDefault();
-                    if (await step("delay", delay)) {
-                      setDelayOpen(false);
-                      setNotice(`Затримку на ${delay.minutes} хв записано в журнал рейсу: її бачать замовник і одержувач`);
-                    }
+                    const r = await act("delay", { minutes: Number(delay.minutes), reason: delay.reason }, `Затримка ${delay.minutes} хв`);
+                    if (r) setPanel(null);
+                    if (r === "sent") setNotice(`Затримку на ${delay.minutes} хв записано в журнал рейсу: її бачать замовник і одержувач`);
                   }}
                 >
                   <div className="grid grid-cols-4 gap-2">
@@ -272,26 +400,43 @@ export default function DriverView() {
                 </form>
               )}
 
-              {moving && <p className="text-center text-[12px] text-quiet">{gps || "Геолокація вмикається…"}</p>}
-              {data.driver.carrier_phone && (
-                <a href={`tel:${data.driver.carrier_phone}`} className="text-center text-[14px]">Подзвонити диспетчеру</a>
+              {panel === "incident" && (
+                <DriverIncidentForm
+                  status={trip.status}
+                  busy={busy}
+                  onSubmit={async (v: IncidentInput) => {
+                    const r = await act("incident", { kind: v.kind, note: v.note }, INCIDENT_LABEL[v.kind] ?? "Проблема", v.photo);
+                    if (r) setPanel(null);
+                    if (r === "sent") setNotice("Записано в журнал рейсу. Диспетчер, замовник і одержувач це бачать.");
+                    return Boolean(r);
+                  }}
+                />
               )}
-            </section>
 
-            {data.trips.length > 1 && (
-              <section>
-                <h2 className="mb-1 px-1 text-[13px] font-semibold text-plum uppercase">Наступні рейси</h2>
-                <ul className="flex flex-col gap-2">
-                  {data.trips.slice(1).map((t) => (
-                    <li key={t.id} className="rounded-lg border border-line bg-white p-3 text-[14px]">
-                      <div className="flex justify-between"><b>{fmtDate(t.date)}</b><span className="text-quiet">ТТН {t.ttn_number}</span></div>
-                      {t.from.name} → {t.to.name}
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            )}
+              {moving && <p className="text-center text-[12px] text-quiet">{gps || "Геолокація вмикається…"}</p>}
+            </section>
           </>
+        )}
+
+        {dispatcher && (
+          <a href={`tel:${dispatcher.phone}`} className={`${big} flex-col border border-plum bg-white leading-tight text-plum`}>
+            <span>Подзвонити диспетчеру</span>
+            <span className="text-[12px] font-normal">{dispatcher.name}</span>
+          </a>
+        )}
+
+        {data.trips.length > 1 && (
+          <section>
+            <h2 className="mb-1 px-1 text-[13px] font-semibold text-plum uppercase">Наступні рейси</h2>
+            <ul className="flex flex-col gap-2">
+              {data.trips.slice(1).map((t) => (
+                <li key={t.id} className="rounded-lg border border-line bg-white p-3 text-[14px]">
+                  <div className="flex justify-between"><b>{fmtDate(t.date)}</b><span className="text-quiet">ТТН {t.ttn_number}</span></div>
+                  {t.from.name} → {t.to.name}
+                </li>
+              ))}
+            </ul>
+          </section>
         )}
 
         {data.recent.length > 0 && (
