@@ -12,7 +12,7 @@ from decimal import Decimal
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 
-from trips.models import Trip
+from trips.models import Trip, TripEvent
 
 from .models import Position, ShareLink
 
@@ -94,7 +94,20 @@ def public_snapshot(trip: Trip) -> dict:
         "eta": timezone.localtime(eta).strftime("%d.%m.%Y %H:%M") if eta else None,
         "remaining_km": remaining_km(trip) if visible else None,
         "events": [
-            {"at": timezone.localtime(e.at).strftime("%d.%m %H:%M"), "text": e.note or e.get_kind_display()}
-            for e in trip.events.order_by("at")
+            {"at": timezone.localtime(e.at).strftime("%d.%m %H:%M"), "text": text}
+            for e in trip.events.order_by("at") if (text := _public_event_text(e))
         ],
     }
+
+
+def _public_event_text(event) -> str:
+    """Подія для сторонньої людини за посиланням (аудит безпеки). Вільний текст водія чи диспетчера (причина
+    затримки, опис інциденту, примітки, фото) туди не йде: у ньому бувають імена, телефони, подробиці ДТП.
+    Статуси — як є (текст формує сервер), затримка — лише хвилини, інцидент — лише вид."""
+    if event.kind == TripEvent.Kind.STATUS:
+        return event.note or event.get_kind_display()
+    if event.kind == TripEvent.Kind.DELAY:
+        return f"Затримка ≈{event.delay_min} хв" if event.delay_min else "Затримка"
+    if event.kind in TripEvent.INCIDENT_KINDS:
+        return event.get_kind_display()
+    return ""

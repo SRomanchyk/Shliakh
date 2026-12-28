@@ -137,6 +137,19 @@ class DriverAppTests(DriverTestBase):
         text = SimpleUploadedFile("notes.txt", b"hello", content_type="text/plain")
         self.assertEqual(self.step(token, "photo", {"photo": text}).status_code, 400)
 
+    def test_photo_with_html_or_svg_name_is_stored_as_jpg(self):
+        """Аудит безпеки: тип image/* каже телефон, назву — відвідувач; HTML/SVG-розширення на диск не потрапляє."""
+        token = self.token()
+        for name in ("evil.html", "evil.svg", "noext"):
+            photo = SimpleUploadedFile(name, PNG, content_type="image/png")
+            r = self.step(token, "photo", {"photo": photo, "note": name})
+            self.assertEqual(r.status_code, 200, r.content)
+            event = TripEvent.objects.get(trip=self.trip, kind="photo", note=name)
+            self.assertTrue(event.photo.name.endswith(".jpg"), event.photo.name)
+        photo = SimpleUploadedFile("IMG_0001.HEIC", PNG, content_type="image/heic")
+        self.assertEqual(self.step(token, "photo", {"photo": photo, "note": "heic"}).status_code, 200)
+        self.assertTrue(TripEvent.objects.get(trip=self.trip, note="heic").photo.name.endswith(".HEIC"))
+
     def test_carrier_sees_access_status(self):
         self.token()
         self.client.force_login(get_user_model().objects.get(email=ZL))
