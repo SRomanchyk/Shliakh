@@ -13,3 +13,6 @@ media/
 # Службові файли
 .DS_Store
 Thumbs.db
+
+# Копії коду агентів (git worktree)
+.claude/worktrees/
