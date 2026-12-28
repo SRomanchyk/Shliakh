@@ -9,7 +9,7 @@ import TripActions from "@/components/TripActions";
 import { Badge, ControlPanel, Field, Loading } from "@/components/ui";
 import { useApi } from "@/lib/api";
 import { fmtDate, fmtDateTime, fmtNum, fmtT } from "@/lib/format";
-import { useSession } from "@/lib/session";
+import { CanDo, useSession } from "@/lib/session";
 import type { Dispute, TripDetail } from "@/lib/types";
 import { useAction } from "@/lib/useAction";
 
@@ -100,13 +100,15 @@ export default function TripView() {
         <Link className="btn-secondary" href={`/cabinet/trips/${t.id}/ttn`}>ТТН для друку</Link>
         {t.status === "delivered" && <Link className="btn-secondary" href={`/cabinet/trips/${t.id}/act`}>Акт приймання</Link>}
         {t.status === "planned" && me.memberships.some((m) => m.company.id === t.carrier.id) && (
-          <button
-            className="btn-secondary"
-            disabled={cancel.busy}
-            onClick={() => window.confirm(`Скасувати рейс ${t.ttn_number}?`) && cancel.run(`trips/${t.id}/cancel`)}
-          >
-            Скасувати рейс
-          </button>
+          <CanDo hide>
+            <button
+              className="btn-secondary"
+              disabled={cancel.busy}
+              onClick={() => window.confirm(`Скасувати рейс ${t.ttn_number}?`) && cancel.run(`trips/${t.id}/cancel`)}
+            >
+              Скасувати рейс
+            </button>
+          </CanDo>
         )}
       </ControlPanel>
       {cancel.error && <p role="alert" className="border-b border-red-200 bg-red-50 px-4 py-2 text-red-800">{cancel.error}</p>}
