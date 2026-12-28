@@ -86,7 +86,7 @@ jobs:
           DJANGO_ADMINS: ops@example.invalid
 
       - name: Tests
-        run: python manage.py test accounts companies fleet points orders trips tracking billing audit api integrations --noinput
+        run: python manage.py test accounts companies fleet points orders trips tracking billing audit api integrations notifications --noinput
 
   web:
     name: Кабінети (Next.js)

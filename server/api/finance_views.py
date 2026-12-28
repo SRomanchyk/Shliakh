@@ -11,6 +11,7 @@ from rest_framework.response import Response
 
 from audit.services import log
 from billing import services as billing
+from notifications import events as notify
 from trips.models import Trip
 
 from . import access
@@ -99,6 +100,7 @@ def reserve(request, pk):
             log(request.user, "payment_reserved", trip,
                 f"Зарезервовано оплату рейсу ТТН {trip.ttn_number}: {payment.reserved_amount} грн "
                 f"(фрахт і комісія {payment.commission_percent} %)", company=trip.allocation.order.customer)
+            notify.payment_reserved(trip, payment, billing.amounts(trip)["freight"], request.user)
     except DjangoValidationError as e:
         raise ValidationError({"detail": e.messages[0]}) from e
     trip = TRIPS.get(pk=pk)

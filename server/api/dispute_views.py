@@ -4,11 +4,13 @@
 відкриває: замовник, перевізник, вантажовідправник або вантажоодержувач саме цього рейсу.
 """
 
+from django.db import transaction
 from django.shortcuts import get_object_or_404
 from rest_framework.decorators import api_view
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 
+from notifications import events as notify
 from trips import services as trip_services
 
 from . import access, serializers as s
@@ -33,9 +35,11 @@ def open_dispute(request, pk):
         access.CUSTOMER: o.customer, access.SHIPPER: o.shipper,
         access.CONSIGNEE: o.consignee, access.CARRIER: trip.allocation.carrier,
     }[role]
-    trip_services.open_dispute(
-        trip, company, role, str(request.data.get("reason") or ""),
-        str(request.data.get("description") or ""), request.user,
-    )
+    with transaction.atomic():
+        dispute = trip_services.open_dispute(
+            trip, company, role, str(request.data.get("reason") or ""),
+            str(request.data.get("description") or ""), request.user,
+        )
+        notify.dispute_opened(dispute, request.user)
     trip.refresh_from_db()
     return Response(s.TripDetailSerializer(trip, context={"request": request}).data)
