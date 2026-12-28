@@ -1,5 +1,7 @@
 """Резерв оплати рейсу (ескроу; поки банку немає — кнопка-імітація) і рахунки за рейсом."""
 
+from decimal import Decimal
+
 from django.conf import settings
 from django.db import models
 
@@ -29,6 +31,9 @@ class Invoice(models.Model):
     """Рахунок за рейсом. Два види: на фрахт (від перевізника замовнику) і на комісію платформи
     (від платформи замовнику). Виставляється, коли рейс доставлено й відома фактична вага.
 
+    Рахунок на фрахт має другий рядок — простій понад норму (поля idle_*), якщо він оплачується;
+    комісія платформи на простій не нараховується.
+
     Номер — послідовний у межах виставника й календарного року; разом із датою й сумами
     фіксується при створенні й більше не змінюється. Реквізити сторін беруться з профілів
     компаній (і налаштувань платформи) на момент друку.
@@ -55,6 +60,16 @@ class Invoice(models.Model):
     quantity = models.DecimalField("кількість", max_digits=10, decimal_places=3, editable=False)
     unit = models.CharField("од.", max_length=10, editable=False)
     price = models.DecimalField("ціна, грн", max_digits=12, decimal_places=2, editable=False)
+    # Другий рядок рахунку на фрахт — оплата простою понад норму (години × ставка з замовлення).
+    # 0 — простою немає або він не оплачується; тоді рахунок має один рядок.
+    idle_description = models.CharField("рядок 2: найменування (простій)", max_length=300, blank=True,
+                                        editable=False)
+    idle_hours = models.DecimalField("рядок 2: простій, год", max_digits=7, decimal_places=2,
+                                     default=Decimal("0"), editable=False)
+    idle_price = models.DecimalField("рядок 2: ставка простою, грн/год", max_digits=10, decimal_places=2,
+                                     default=Decimal("0"), editable=False)
+    idle_total = models.DecimalField("рядок 2: сума простою, грн", max_digits=12, decimal_places=2,
+                                     default=Decimal("0"), editable=False)
     total = models.DecimalField("разом до сплати, грн", max_digits=12, decimal_places=2, editable=False)
     vat = models.DecimalField("у т. ч. ПДВ, грн", max_digits=12, decimal_places=2, editable=False,
                               help_text="0 — виставник не платник ПДВ")

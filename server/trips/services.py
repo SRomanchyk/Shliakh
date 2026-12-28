@@ -104,6 +104,56 @@ def complete_order_if_done(order: Order) -> bool:
     return False
 
 
+# --- Простої на точках (розділ 5 структури) ---------------------------------------------------
+
+IDLE_STEP_MIN = 15  # понаднормовий час рахуємо повними чвертями години
+_CENT = Decimal("0.01")
+
+
+def _idle_point(arrived, departed, free_hours: Decimal, rate: Decimal, now=None) -> dict:
+    """Простій на одній точці. Час на точці = виїзд − прибуття; понад норму — округлено вниз до 15 хв.
+
+    Поки машина ще на точці (виїзду немає), понаднормовий час не остаточний: over_hours = None,
+    а elapsed_min показує, скільки вона стоїть зараз.
+    """
+    result = {"arrived_at": arrived, "departed_at": departed, "stay_min": None, "elapsed_min": None,
+              "over_hours": None, "amount": None}
+    if arrived is None:
+        return result
+    if departed is None:
+        result["elapsed_min"] = max(int(((now or timezone.now()) - arrived).total_seconds() // 60), 0)
+        return result
+    stay_min = max(int((departed - arrived).total_seconds() // 60), 0)
+    over_min = max(stay_min - int(free_hours * 60), 0)
+    over_hours = Decimal(over_min // IDLE_STEP_MIN * IDLE_STEP_MIN) / 60  # 0, 0.25, 0.5 …
+    result |= {"stay_min": stay_min, "over_hours": over_hours,
+               "amount": (over_hours * rate).quantize(_CENT)}
+    return result
+
+
+def idle_time(trip: Trip, now=None) -> dict:
+    """Простої рейсу на завантаженні й вивантаженні за умовами замовлення.
+
+    Час — з кроків рейсу: завантаження — від «прибув» до «завантажено/виїхав», вивантаження — від
+    «прибув на вивантаження» до «вивантажено» (приймання). final=True, коли обидва простої відомі
+    (рейс доставлено) — тоді сума йде окремим рядком у рахунок на фрахт.
+    """
+    order = trip.order
+    free, rate = order.free_hours, order.idle_rate
+    loading = _idle_point(trip.arrived_loading_at, trip.departed_loading_at, free, rate, now)
+    unloading = _idle_point(trip.arrived_unloading_at, trip.delivered_at, free, rate, now)
+    parts = [p for p in (loading, unloading) if p["over_hours"] is not None]
+    return {
+        "free_hours": free,
+        "rate": rate,
+        "loading": loading,
+        "unloading": unloading,
+        "over_hours": sum((p["over_hours"] for p in parts), Decimal(0)),
+        "amount": sum((p["amount"] for p in parts), Decimal("0.00")),
+        "final": loading["over_hours"] is not None and unloading["over_hours"] is not None,
+    }
+
+
 def report_delay(trip: Trip, minutes: int, reason: str, user=None, at=None, client_id: str = "") -> TripEvent:
     if trip.status not in Trip.ACTIVE + [S.PLANNED]:
         raise ValidationError("Затримку можна повідомити лише для рейсу, що ще не завершено.")

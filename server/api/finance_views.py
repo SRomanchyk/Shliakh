@@ -1,4 +1,7 @@
-"""Фінанси: замовник (З-5) — фрахт, комісія, резерви; перевізник (Р-4) — виплати й резерв."""
+"""Фінанси: замовник (З-5) — фрахт, комісія, резерви; перевізник (Р-4) — виплати й резерв.
+
+Простій понад норму показується окремо: він не входить у резерв (резерв робиться до рейсу)
+і доплачується замовником понад резерв за рахунком на фрахт, без комісії платформи."""
 
 from decimal import Decimal
 
@@ -39,6 +42,9 @@ def _row(trip: Trip, as_customer: bool) -> dict:
         "rate": trip.allocation.rate,
         "rate_suffix": order.rate_suffix,
         "freight": a["freight"],
+        "idle": a["idle"],  # простій понад норму: доплата понад резерв
+        "idle_hours": a["idle_hours"],
+        "idle_final": a["idle_final"],
         "status": code,
         "status_display": billing.STATUS_DISPLAY[code],
         "reserved_at": payment.reserved_at if payment else None,
@@ -53,6 +59,10 @@ def _row(trip: Trip, as_customer: bool) -> dict:
             "can_reserve": billing.can_reserve(trip),
         }
     return row
+
+
+# Рейси, що не скасовані: їхній простій доплачується за рахунком на фрахт
+LIVE = {billing.AWAITING, billing.RESERVED, billing.DISPUTE, billing.PAID}
 
 
 def _sum(rows, key, statuses):
@@ -73,6 +83,7 @@ def finance(request):
             "reserved": _sum(rows, "reserved_amount", {billing.RESERVED, billing.DISPUTE}),  # спір: заморожено в резерві
             "paid": _sum(rows, "total", {billing.PAID}),
             "commission": _sum(rows, "commission", {billing.RESERVED, billing.DISPUTE, billing.PAID}),
+            "idle": _sum(rows, "idle", LIVE),
         }}
 
     trips = [t for t in TRIPS.filter(allocation__carrier_id__in=ids)
@@ -83,6 +94,7 @@ def finance(request):
             "awaiting": _sum(rows, "freight", {billing.AWAITING}),
             "reserved": _sum(rows, "freight", {billing.RESERVED, billing.DISPUTE}),
             "paid": _sum(rows, "freight", {billing.PAID}),
+            "idle": _sum(rows, "idle", LIVE),
         }}
     return Response(data)
 
