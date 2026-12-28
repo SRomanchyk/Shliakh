@@ -158,6 +158,8 @@ class Order(models.Model):
         verbose_name = "замовлення"
         verbose_name_plural = "замовлення"
         ordering = ["-number"]
+        # Вкладки списку замовлень і ринок (лише опубліковані) фільтрують за статусом.
+        indexes = [models.Index(fields=["status"], name="order_status_idx")]
 
     def __str__(self):
         return f"№{self.number} {self.cargo_name}, {num(self.total_t)} т"

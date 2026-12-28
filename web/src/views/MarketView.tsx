@@ -2,8 +2,8 @@
 
 import { Fragment, useState } from "react";
 import { idleTerms } from "@/components/IdleTime";
-import { Badge, ControlPanel, Empty, Loading } from "@/components/ui";
-import { useApi } from "@/lib/api";
+import { Badge, ControlPanel, DateRange, Empty, LoadMore, Loading } from "@/components/ui";
+import { useDebounced, usePagedList, withParams } from "@/lib/api";
 import { fmtNum, fmtPeriod, fmtUah } from "@/lib/format";
 import { CanDo } from "@/lib/session";
 import { useAction } from "@/lib/useAction";
@@ -51,7 +51,13 @@ function OfferForm({ order, onDone }: { order: MarketOrder; onDone: () => void }
 
 /** Р-1. Доступні замовлення: опубліковані, з вільними рейсами, під мій тип кузова. */
 export default function MarketView() {
-  const { data, error, loading, reload } = useApi<MarketOrder[]>("market");
+  const [query, setQuery] = useState("");
+  const [range, setRange] = useState({ from: "", to: "" });
+  const q = useDebounced(query.trim());
+  const list = usePagedList<MarketOrder>(withParams("market", { q, date_from: range.from, date_to: range.to }));
+  const { error, loading, reload } = list;
+  const data = list.data ? list.rows : null;
+  const filtered = !!(q || range.from || range.to);
   const [open, setOpen] = useState<number | null>(null);
   const withdraw = useAction(reload);
 
@@ -59,12 +65,21 @@ export default function MarketView() {
     <>
       <ControlPanel title="Доступні замовлення">
         <span className="text-[12px] text-quiet">лише замовлення під кузови вашого автопарку</span>
+        <input
+          type="search"
+          placeholder="Пошук: номер, вантаж, точка, замовник…"
+          aria-label="Пошук замовлень"
+          className="field w-full sm:w-64"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        <DateRange label="Період" from={range.from} to={range.to} onChange={(from, to) => setRange({ from, to })} />
       </ControlPanel>
       {withdraw.error && <p role="alert" className="border-b border-red-200 bg-red-50 px-4 py-2 text-red-800">{withdraw.error}</p>}
       <Loading error={error} loading={loading && !data} />
       {data &&
         (data.length === 0 ? (
-          <Empty>Зараз немає відкритих замовлень під ваш автопарк.</Empty>
+          <Empty>{filtered ? "Нічого не знайдено за цим пошуком." : "Зараз немає відкритих замовлень під ваш автопарк."}</Empty>
         ) : (
           <div className="overflow-x-auto">
             <table className="list min-w-[1050px]">
@@ -130,6 +145,7 @@ export default function MarketView() {
                 })}
               </tbody>
             </table>
+            <LoadMore shown={data.length} total={list.count} hasMore={list.hasMore} loading={loading} onMore={list.more} />
           </div>
         ))}
     </>

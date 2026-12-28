@@ -87,6 +87,11 @@ class Trip(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["allocation", "seq"], name="unique_trip_seq"),
         ]
+        # Списки рейсів у кабінетах фільтрують за статусом (вкладки) і за датою (від–до, сортування).
+        indexes = [
+            models.Index(fields=["status"], name="trip_status_idx"),
+            models.Index(fields=["date"], name="trip_date_idx"),
+        ]
 
     def __str__(self):
         return f"ТТН № {self.ttn_number}"

@@ -31,7 +31,7 @@ from billing.models import Invoice
 from trips.models import Trip
 from trips.services import idle_time
 
-from . import access
+from . import access, filters
 
 BOM = "\ufeff"
 CHUNK = 500
@@ -83,41 +83,31 @@ def _response(name: str, header: list[str], rows) -> StreamingHttpResponse:
 
 
 # --- Фільтри --------------------------------------------------------------------------------------
-# Той самий набір параметрів, що в списках (агент 3 виносить їх у api/filters.py; при злитті
-# filter_trips варто замінити спільною функцією).
+# Рядки — рівно ті самі, що в списку рейсів кабінету (api/filters.py): той самий пошук, дати, роль.
+# Звіт додатково перевіряє параметри й пояснює помилку (400), а не мовчки ігнорує її, як список:
+# бухгалтер має знати, що період не застосувався.
 
 def _date(params, key):
     raw = (params.get(key) or "").strip()
     if not raw:
         return None
-    value = parse_date(raw) if len(raw) == 10 else None
+    try:
+        value = parse_date(raw) if len(raw) == 10 else None
+    except ValueError:  # правильна форма, але неіснуюча дата, напр. 2027-02-30
+        value = None
     if value is None:
         raise ValidationError({"detail": f"Дата {key} має бути у форматі РРРР-ММ-ДД."})
     return value
 
 
-def filter_trips(qs, params):
-    """Рейси за статусом, періодом (дата рейсу) і пошуком."""
-    statuses = [s for s in (params.get("status") or "").split(",") if s]
-    if statuses:
-        unknown = set(statuses) - set(Trip.Status.values)
-        if unknown:
-            raise ValidationError({"detail": f"Невідомий статус рейсу: {', '.join(sorted(unknown))}."})
-        qs = qs.filter(status__in=statuses)
-    date_from, date_to = _date(params, "date_from"), _date(params, "date_to")
-    if date_from:
-        qs = qs.filter(date__gte=date_from)
-    if date_to:
-        qs = qs.filter(date__lte=date_to)
-    q = " ".join((params.get("q") or "").split())[:100]
-    if q:
-        cond = (Q(ttn_number__icontains=q) | Q(tractor__plate__icontains=q) | Q(trailer__plate__icontains=q)
-                | Q(driver__last_name__icontains=q) | Q(allocation__order__cargo_name__icontains=q)
-                | Q(allocation__carrier__name__icontains=q))
-        if q.isdigit():
-            cond |= Q(allocation__order__number=int(q))
-        qs = qs.filter(cond)
-    return qs
+def filter_trips(qs, params, user=None):
+    """Рейси за статусом, періодом (дата рейсу), пошуком і роллю — спільною функцією списків."""
+    unknown = set(filters.statuses(params)) - set(Trip.Status.values)
+    if unknown:
+        raise ValidationError({"detail": f"Невідомий статус рейсу: {', '.join(sorted(unknown))}."})
+    _date(params, "date_from")
+    _date(params, "date_to")
+    return filters.filter_trips(qs, params, user)
 
 
 TRIP_RELATED = (
@@ -136,7 +126,7 @@ def _sees_money(user) -> bool:
 
 def trips_report(request):
     user = request.user
-    qs = filter_trips(access.trips(user), request.query_params).select_related(*TRIP_RELATED)
+    qs = filter_trips(access.trips(user), request.query_params, user).select_related(*TRIP_RELATED)
     qs = qs.order_by("-date", "ttn_number")
     money = _sees_money(user)
     header = [
@@ -173,7 +163,7 @@ def finance_report(request):
     user = request.user
     ids = access.company_ids(user)
     qs = Trip.objects.filter(Q(allocation__order__customer_id__in=ids) | Q(allocation__carrier_id__in=ids))
-    qs = filter_trips(qs, request.query_params).select_related(*TRIP_RELATED)
+    qs = filter_trips(qs, request.query_params, request.user).select_related(*TRIP_RELATED)
     qs = qs.prefetch_related("invoices").order_by("-date", "ttn_number")
     payments = [s for s in (request.query_params.get("payment") or "").split(",") if s]
     if set(payments) - set(billing.STATUS_DISPLAY):

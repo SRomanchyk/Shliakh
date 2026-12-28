@@ -3,8 +3,8 @@
 import Link from "next/link";
 import { useState } from "react";
 import { fmtHours } from "@/components/IdleTime";
-import { Badge, ControlPanel, Empty, Loading } from "@/components/ui";
-import { useApi } from "@/lib/api";
+import { Badge, ControlPanel, DateRange, Empty, LoadMore, Loading } from "@/components/ui";
+import { useDebounced, usePagedList, withParams } from "@/lib/api";
 import { fmtDate, fmtDateTime, fmtNum, fmtUah } from "@/lib/format";
 import { CanDo, useSession } from "@/lib/session";
 import { useAction } from "@/lib/useAction";
@@ -37,8 +37,14 @@ type Row = {
   reserved_amount?: number | null;
   can_reserve?: boolean;
 };
-type Section = { rows: Row[]; totals: Record<string, number> };
+/** Розділ однієї сторони. totals і counts — по всіх рейсах фільтра (дати, пошук), а не лише по сторінці. */
+type Section = { rows: Row[]; totals: Record<string, number>; counts: Record<string, number>; count: number };
 type Finance = { commission_percent: number; customer: Section | null; carrier: Section | null };
+
+const pickSection = (d: Finance) => {
+  const s = d.customer ?? d.carrier;
+  return { rows: s?.rows ?? [], count: s?.count ?? 0 };
+};
 
 function Tile({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
@@ -51,22 +57,38 @@ function Tile({ label, value, hint }: { label: string; value: string; hint?: str
 }
 
 const FILTERS = { all: "Усі", awaiting: "Очікують резерву", reserved: "У резерві", paid: "Виплачено" } as const;
+// «У резерві» показує й заморожені спором
+const PAY: Record<keyof typeof FILTERS, string[] | null> = {
+  all: null,
+  awaiting: ["awaiting"],
+  reserved: ["reserved", "dispute"],
+  paid: ["paid"],
+};
 
 /** З-5 (замовник): фрахт, комісія, резерви. Р-4 (перевізник): виплати й резерв. */
 export default function FinanceView() {
   const { company } = useSession();
-  const { data, error, loading, reload } = useApi<Finance>("finance");
-  const action = useAction(reload);
   const [filter, setFilter] = useState<keyof typeof FILTERS>("all");
-  if (!data) return <Loading error={error} loading={loading} />;
+  const [query, setQuery] = useState("");
+  const [range, setRange] = useState({ from: "", to: "" });
+  const q = useDebounced(query.trim());
+  // Лише потрібна сторона; компанія-замовник і перевізник водночас отримує обидві (як раніше).
+  const side = company.is_customer && company.is_carrier ? null : company.is_customer ? "customer" : "carrier";
+  const list = usePagedList<Row, Finance>(
+    withParams("finance", { side, pay: PAY[filter]?.join(","), q, date_from: range.from, date_to: range.to }),
+    pickSection,
+  );
+  const action = useAction(list.reload);
+  const data = list.data;
+  if (!data) return <Loading error={list.error} loading={list.loading} />;
 
   const asCustomer = company.is_customer && !!data.customer;
   const section = asCustomer ? data.customer : company.is_carrier ? data.carrier : null;
   const t = section?.totals ?? {};
-  // «У резерві» показує й заморожені спором
-  const rows = (section?.rows ?? []).filter(
-    (r) => filter === "all" || r.status === filter || (filter === "reserved" && r.status === "dispute"),
-  );
+  const c = section?.counts ?? {};
+  const tabCount = (k: keyof typeof FILTERS) =>
+    Object.entries(c).reduce((sum, [code, n]) => (!PAY[k] || PAY[k]!.includes(code) ? sum + n : sum), 0);
+  const rows = list.rows;
   const pct = fmtNum(data.commission_percent);
 
   return (
@@ -74,17 +96,40 @@ export default function FinanceView() {
       <ControlPanel title={asCustomer ? "Фінанси" : "Виплати"}>
         <div className="flex flex-wrap gap-1" role="group" aria-label="Фільтр оплат">
           {Object.entries(FILTERS).map(([k, label]) => (
-            <button key={k} className={filter === k ? "btn" : "btn-secondary"} onClick={() => setFilter(k as keyof typeof FILTERS)}>
-              {label}
+            <button
+              key={k}
+              aria-pressed={filter === k}
+              className={filter === k ? "btn" : "btn-secondary"}
+              onClick={() => setFilter(k as keyof typeof FILTERS)}
+            >
+              {label} {section && <span className="opacity-75">{tabCount(k as keyof typeof FILTERS)}</span>}
             </button>
           ))}
         </div>
-        {/* Звіти CSV для бухгалтерії: фінанси (з тим самим фільтром оплати) і рахунки */}
-        <a className="btn-secondary whitespace-nowrap" download
-          href={`/api/reports/finance${filter === "all" ? "" : `?payment=${filter === "reserved" ? "reserved,dispute" : filter}`}`}>
+        <input
+          type="search"
+          placeholder="Пошук: ТТН, № замовлення, компанія…"
+          aria-label="Пошук рейсів"
+          className="field w-full sm:w-56"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        <DateRange label="Рейс" from={range.from} to={range.to} onChange={(from, to) => setRange({ from, to })} />
+        {/* Звіти CSV для бухгалтерії — з тими самими фільтрами, що на екрані: стан оплати, пошук, період */}
+        <a
+          className="btn-secondary whitespace-nowrap"
+          download
+          href={withParams("/api/reports/finance/", { payment: PAY[filter]?.join(","), q, date_from: range.from, date_to: range.to })}
+        >
           Вивантажити в Excel (CSV)
         </a>
-        <a className="btn-secondary whitespace-nowrap" download href="/api/reports/invoices">Рахунки (CSV)</a>
+        <a
+          className="btn-secondary whitespace-nowrap"
+          download
+          href={withParams("/api/reports/invoices/", { q, date_from: range.from, date_to: range.to })}
+        >
+          Рахунки (CSV)
+        </a>
       </ControlPanel>
       {action.error && <p role="alert" className="border-b border-red-200 bg-red-50 px-4 py-2 text-red-800">{action.error}</p>}
 
@@ -206,8 +251,9 @@ export default function FinanceView() {
               </tbody>
             </table>
           ) : (
-            <Empty>{section ? "Немає рейсів із таким станом оплати." : "Тут з’являться гроші за рейсами, щойно буде перший рейс."}</Empty>
+            <Empty>{section ? "Немає рейсів за цим фільтром." : "Тут з’являться гроші за рейсами, щойно буде перший рейс."}</Empty>
           )}
+          <LoadMore shown={rows.length} total={list.count} hasMore={list.hasMore} loading={list.loading} onMore={list.more} />
         </div>
       </div>
     </>
