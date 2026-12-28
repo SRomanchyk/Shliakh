@@ -9,7 +9,8 @@ from decimal import Decimal, InvalidOperation
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import F, IntegerField, OuterRef, Q, Subquery, Sum, Value, prefetch_related_objects
+from django.db.models.functions import Ceil, Coalesce
 from django.shortcuts import get_object_or_404
 from rest_framework import status
 from rest_framework.decorators import api_view
@@ -26,7 +27,8 @@ from points.models import Point
 from trips import services as trip_services
 from trips.models import Trip
 
-from . import access, serializers as s
+from . import access, bulk, filters, serializers as s
+from .pagination import paginated
 
 
 def validation_errors(view):
@@ -151,6 +153,34 @@ def publish_order(request, pk):
 
 @api_view(["POST"])
 @validation_errors
+def complete_order(request, pk):
+    """Замовник завершує замовлення вручну з причиною: вага не добрана, але нових рейсів не буде.
+    Коли обсяг доставлено, замовлення завершується само (trips.services.complete_order_if_done)."""
+    order = _own_order(request, pk)
+    access.require_writable(request.user)
+    with transaction.atomic():
+        order = trip_services.complete_order(order, request.data.get("reason") or "", request.user)
+        notify.order_closed(order, trip_services.order_carriers(order), request.user)
+    return Response({"ok": True, "status": order.status})
+
+
+@api_view(["POST"])
+@validation_errors
+def cancel_order(request, pk):
+    """Замовник скасовує замовлення з причиною, доки не призначено жодного рейсу. Перевізники з
+    договорами й пропозиціями отримують сповіщення."""
+    order = _own_order(request, pk)
+    access.require_writable(request.user)
+    with transaction.atomic():
+        was_draft = order.status == Order.Status.DRAFT
+        order = trip_services.cancel_order(order, request.data.get("reason") or "", request.user)
+        if not was_draft:
+            notify.order_closed(order, trip_services.order_carriers(order, with_offers=True), request.user)
+    return Response({"ok": True, "status": order.status})
+
+
+@api_view(["POST"])
+@validation_errors
 def accept_offer(request, pk):
     """Замовник приймає пропозицію повністю або на частину рейсів."""
     offer = get_object_or_404(Offer.objects.select_related("order"), pk=pk)
@@ -216,13 +246,32 @@ def market_orders(user):
     )
 
 
+def with_free_trips(qs):
+    """Лише замовлення з вільними рейсами — умова в базі, а не перебором кожного замовлення."""
+    allocated = (
+        Allocation.objects.filter(order=OuterRef("pk")).order_by().values("order")
+        .annotate(n=Sum("trips")).values("n")
+    )
+    return (
+        qs.filter(total_t__gt=0, trip_t__gt=0)
+        .annotate(_allocated=Coalesce(Subquery(allocated, output_field=IntegerField()), Value(0)),
+                  _planned=Ceil(F("total_t") / F("trip_t")))
+        .filter(_planned__gt=F("_allocated"))
+    )
+
+
 @api_view(["GET"])
 def market(request):
-    rows = [o for o in market_orders(request.user) if o.free_trips > 0]
-    ctx = {"request": request}
-    return Response([
-        {**s.MarketOrderSerializer(o, context=ctx).data} for o in rows
-    ])
+    """Р-1. Пошук і дати — `filters.filter_orders`; сторінки — з ?limit= (див. pagination.py)."""
+    qs = filters.filter_orders(with_free_trips(market_orders(request.user)), request.query_params,
+                               with_status=False).order_by("date_from", "id")
+
+    def serialize(rows):
+        prefetch_related_objects(rows, bulk.ALLOCATIONS)
+        ctx = {"request": request, "bulk": bulk.orders_context(request.user, rows, my_offers=True)}
+        return s.MarketOrderSerializer(rows, many=True, context=ctx).data
+
+    return paginated(request, qs, serialize)
 
 
 @api_view(["POST"])
@@ -299,6 +348,8 @@ def cancel_trip(request, pk):
         trip.save(update_fields=["status"])
         log(request.user, "trip_cancelled", trip, f"Скасовано запланований рейс ТТН {trip.ttn_number}",
             company=trip.allocation.carrier)
+        # останній незавершений рейс скасовано, а обсяг уже доставлено — замовлення завершується
+        trip_services.complete_order_if_done(trip.order)
     return Response({"ok": True})
 
 

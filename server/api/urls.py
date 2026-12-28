@@ -11,6 +11,7 @@ from . import notification_views  # сповіщення (С-4) — окреми
 from . import counterparty_views  # контрагенти (С-5)
 from tracking import views as tracking_views  # П-6: дані публічної сторінки трекінгу
 from . import registry_views  # автозаповнення з ЄДР (агент 6) — окремим рядком
+from . import report_views  # звіти CSV (агент 1, хвиля В) — окремим рядком
 
 app_name = "api"
 
@@ -65,6 +66,10 @@ urlpatterns = [
     path("orders/<int:pk>/insurance/", insurance_views.order_insurance, name="order-insurance"),
     path("orders/new/", actions.create_order, name="order-create"),
     path("orders/<int:pk>/publish/", actions.publish_order, name="order-publish"),
+    # Завершення й скасування замовлення, звіти CSV (агент 1, хвиля В)
+    path("orders/<int:pk>/complete/", actions.complete_order, name="order-complete"),
+    path("orders/<int:pk>/cancel/", actions.cancel_order, name="order-cancel"),
+    path("reports/<slug:kind>/", report_views.report, name="report"),
     path("offers/<int:pk>/accept/", actions.accept_offer, name="offer-accept"),
     path("offers/<int:pk>/withdraw/", actions.withdraw_offer, name="offer-withdraw"),
     path("allocations/<int:pk>/sign/", actions.sign_contract, name="allocation-sign"),

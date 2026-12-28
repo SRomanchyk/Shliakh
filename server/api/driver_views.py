@@ -10,6 +10,7 @@
 """
 
 import datetime
+import os
 import re
 
 from django.core.exceptions import ValidationError
@@ -76,11 +77,20 @@ def _client_id(data) -> str:
     return cid
 
 
+PHOTO_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic", ".heif"}
+
+
 def _check_photo(photo):
     if not (photo.content_type or "").startswith("image/"):
         raise ValidationError("Потрібне зображення (фото талону, пломби чи вантажу).")
     if photo.size > PHOTO_MAX_MB * 1024 * 1024:
         raise ValidationError(f"Фото більше {PHOTO_MAX_MB} МБ.")
+    # Тип файлу телефон називає сам (content_type), а назву дає відвідувач. Файл «x.html» чи «x.svg» з
+    # типом image/png інакше ліг би на диск із цим розширенням. Чуже розширення замінюємо на .jpg
+    # (аудит безпеки): фото не відкидаємо, але й HTML/SVG під адресою платформи не з'явиться.
+    base, ext = os.path.splitext(os.path.basename(photo.name or "photo"))
+    if ext.lower() not in PHOTO_EXTENSIONS:
+        photo.name = f"{base[:80] or 'photo'}.jpg"
 
 
 def _dispatcher(acc: DriverAccess):

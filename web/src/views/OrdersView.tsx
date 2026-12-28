@@ -3,8 +3,8 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Badge, ControlPanel, Empty, Loading, ProgressBar } from "@/components/ui";
-import { useApi } from "@/lib/api";
+import { Badge, ControlPanel, DateRange, Empty, LoadMore, Loading, ProgressBar } from "@/components/ui";
+import { type Page, useDebounced, usePagedList, withParams } from "@/lib/api";
 import { fmtNum, fmtPeriod } from "@/lib/format";
 import { CanDo, useSession } from "@/lib/session";
 import type { Order, Role } from "@/lib/types";
@@ -28,33 +28,41 @@ const ROLE_LABEL: Record<Role, string> = {
 export default function OrdersView() {
   const router = useRouter();
   const { company } = useSession();
-  const { data, error, loading } = useApi<Order[]>("orders");
   const [filter, setFilter] = useState<FilterKey>("active");
   const [query, setQuery] = useState("");
-
-  const orders = (data ?? []).filter((o) => {
-    const statuses = FILTERS[filter].statuses as readonly string[] | null;
-    if (statuses && !statuses.includes(o.status)) return false;
-    const q = query.trim().toLowerCase();
-    return !q || `${o.number} ${o.cargo_name} ${o.loading_point.name} ${o.unloading_point.name}`.toLowerCase().includes(q);
-  });
+  const [range, setRange] = useState({ from: "", to: "" });
+  const q = useDebounced(query.trim());
+  // Пошук, вкладки й сторінки — на сервері: у сезон у замовника сотні замовлень.
+  const list = usePagedList<Order, Page<Order, { status_counts: Record<string, number> }>>(
+    withParams("orders", {
+      status: (FILTERS[filter].statuses as readonly string[] | null)?.join(","),
+      q,
+      date_from: range.from,
+      date_to: range.to,
+    }),
+  );
+  const { error, loading } = list;
+  const data = list.data;
+  const orders = list.rows;
   const count = (k: FilterKey) => {
     const s = FILTERS[k].statuses as readonly string[] | null;
-    return (data ?? []).filter((o) => !s || s.includes(o.status)).length;
+    const counts = data?.status_counts;
+    return counts ? Object.entries(counts).reduce((sum, [code, n]) => (!s || s.includes(code) ? sum + n : sum), 0) : "";
   };
-  const showRole = new Set((data ?? []).flatMap((o) => o.my_roles)).size > 1;
+  const showRole = new Set(orders.flatMap((o) => o.my_roles)).size > 1;
 
   return (
     <>
       <ControlPanel title={company.is_carrier && !company.is_customer ? "Мої замовлення" : "Замовлення"}>
         <input
           type="search"
-          placeholder="Пошук: номер, вантаж, точка…"
+          placeholder="Пошук: номер, вантаж, точка, компанія…"
           aria-label="Пошук замовлень"
           className="field w-full sm:w-64"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
+        <DateRange label="Період" from={range.from} to={range.to} onChange={(from, to) => setRange({ from, to })} />
         {company.is_customer && (
           <CanDo>
             <Link href="/cabinet/orders/new" className="btn hover:text-white">Нове замовлення</Link>
@@ -148,7 +156,8 @@ export default function OrdersView() {
               ))}
             </tbody>
           </table>
-          {orders.length === 0 && <Empty>Немає замовлень за цим фільтром.</Empty>}
+          {orders.length === 0 && <Empty>{loading ? "Завантаження…" : "Немає замовлень за цим фільтром."}</Empty>}
+          <LoadMore shown={orders.length} total={list.count} hasMore={list.hasMore} loading={loading} onMore={list.more} />
         </div>
       )}
     </>

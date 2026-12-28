@@ -3,8 +3,8 @@
 import Link from "next/link";
 import { useState } from "react";
 import { RatingBadge } from "@/components/Reviews";
-import { ControlPanel, Empty, Loading } from "@/components/ui";
-import { useApi } from "@/lib/api";
+import { ControlPanel, Empty, LoadMore, Loading } from "@/components/ui";
+import { type Page, useDebounced, usePagedList, withParams } from "@/lib/api";
 import { fmtDate } from "@/lib/format";
 import type { Counterparty, Role } from "@/lib/types";
 
@@ -17,18 +17,18 @@ const FILTERS: { key: Role | "all"; label: string }[] = [
 ];
 type FilterKey = (typeof FILTERS)[number]["key"];
 
-const has = (c: Counterparty, k: FilterKey) => k === "all" || c.roles.some((r) => r.code === k);
-
 /** С-5. Компанії, з якими моя компанія вже працювала або працює. */
 export default function CounterpartiesView() {
-  const { data, error, loading } = useApi<Counterparty[]>("counterparties");
   const [filter, setFilter] = useState<FilterKey>("all");
   const [query, setQuery] = useState("");
-
-  const q = query.trim().toLowerCase();
-  const rows = (data ?? []).filter(
-    (c) => has(c, filter) && (!q || `${c.title} ${c.code} ${c.phone}`.toLowerCase().includes(q)),
+  const q = useDebounced(query.trim());
+  const list = usePagedList<Counterparty, Page<Counterparty, { role_counts: Record<FilterKey, number> }>>(
+    withParams("counterparties", { role: filter === "all" ? null : filter, q }),
   );
+  const { error, loading } = list;
+  const data = list.data;
+  const rows = list.rows;
+  const tabCount = (k: FilterKey) => data?.role_counts[k] ?? "";
 
   return (
     <>
@@ -50,16 +50,16 @@ export default function CounterpartiesView() {
             onClick={() => setFilter(f.key)}
             className={`-mb-px shrink-0 border-b-2 px-3 py-1.5 text-[13px] whitespace-nowrap pointer-coarse:py-2.5 ${filter === f.key ? "border-teal font-semibold text-teal" : "border-transparent text-neutral-600 hover:text-neutral-900"}`}
           >
-            {f.label} <span className="text-quiet">{(data ?? []).filter((c) => has(c, f.key)).length}</span>
+            {f.label} <span className="text-quiet">{tabCount(f.key)}</span>
           </button>
         ))}
       </div>
       <Loading error={error} loading={loading && !data} />
       {data &&
-        (data.length === 0 ? (
+        (rows.length === 0 && !q && filter === "all" && !loading ? (
           <Empty>Контрагентів ще немає. Тут з’являться компанії, з якими ви працюєте в замовленнях і рейсах.</Empty>
         ) : rows.length === 0 ? (
-          <Empty>Нікого не знайдено за цим фільтром.</Empty>
+          <Empty>{loading ? "Завантаження…" : "Нікого не знайдено за цим фільтром."}</Empty>
         ) : (
           <div className="overflow-x-auto">
             <table className="list min-w-[900px]">
@@ -89,6 +89,7 @@ export default function CounterpartiesView() {
                 ))}
               </tbody>
             </table>
+            <LoadMore shown={rows.length} total={list.count} hasMore={list.hasMore} loading={loading} onMore={list.more} />
           </div>
         ))}
     </>

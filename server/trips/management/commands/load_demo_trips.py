@@ -114,7 +114,8 @@ class Command(BaseCommand):
                 if step >= 3:
                     services.arrive_unloading(trip, at=unl)
                 if step >= 4:
-                    services.deliver(trip, Decimal(ut), ticket=f"В-{trip.seq:04d}", at=unl + unl_min * M)
+                    services.deliver(trip, Decimal(ut), ticket=f"В-{trip.seq:04d}", at=unl + unl_min * M,
+                                     notify_parties=False)
             order.refresh_from_db()
             count = Trip.objects.filter(allocation__order=order).count()
             self.stdout.write(f"  №{number}: {count} рейсів, {order.get_status_display()}")

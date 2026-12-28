@@ -51,6 +51,8 @@ class Order(models.Model):
         COMPLETED = "completed", "Виконано"
         CANCELLED = "cancelled", "Скасовано"
 
+    CLOSED = (Status.COMPLETED, Status.CANCELLED)
+
     class RateUnit(models.TextChoices):
         PER_T = "per_t", "за тонну"
         PER_TRIP = "per_trip", "за рейс"
@@ -136,6 +138,15 @@ class Order(models.Model):
     insurer = models.CharField("страховик", max_length=200, blank=True)
     policy_number = models.CharField("№ поліса", max_length=50, blank=True)
 
+    # Закриття замовлення (хвиля В): виконано (само або вручну замовником) чи скасовано.
+    # closed_by порожнє при «виконано» — замовлення завершилося автоматично.
+    closed_at = models.DateTimeField("закрито", null=True, blank=True, editable=False)
+    closed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+",
+        editable=False, verbose_name="хто закрив",
+    )
+    close_reason = models.CharField("причина закриття", max_length=500, blank=True, editable=False)
+
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
         editable=False, verbose_name="створив",
@@ -147,6 +158,8 @@ class Order(models.Model):
         verbose_name = "замовлення"
         verbose_name_plural = "замовлення"
         ordering = ["-number"]
+        # Вкладки списку замовлень і ринок (лише опубліковані) фільтрують за статусом.
+        indexes = [models.Index(fields=["status"], name="order_status_idx")]
 
     def __str__(self):
         return f"№{self.number} {self.cargo_name}, {num(self.total_t)} т"

@@ -2,17 +2,18 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { ControlPanel, Empty, Loading } from "@/components/ui";
-import { api, ApiError, useApi } from "@/lib/api";
+import { ControlPanel, Empty, LoadMore, Loading } from "@/components/ui";
+import { api, ApiError, useApi, usePagedList } from "@/lib/api";
 import { fmtDateTime } from "@/lib/format";
-import { markAllRead, markRead, NOTICES_CHANGED, type Notice, type NoticeList } from "@/lib/notifications";
+import { markAllRead, markRead, NOTICES_CHANGED, safeLink, type Notice, type NoticeList } from "@/lib/notifications";
 
 type Settings = { email: boolean; address: string };
+const pickItems = (d: NoticeList & { count: number }) => ({ rows: d.items, count: d.count });
 
-/** С-4. Усі мої сповіщення (останні 50) і перемикач «надсилати на e-mail». */
+/** С-4. Усі мої сповіщення (по 50, «Показати ще» — давніші) і перемикач «надсилати на e-mail». */
 export default function NotificationsView() {
   const router = useRouter();
-  const list = useApi<NoticeList>("notifications");
+  const list = usePagedList<Notice, NoticeList & { count: number }>("notifications", pickItems);
   const settings = useApi<Settings>("notifications/settings");
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -39,10 +40,11 @@ export default function NotificationsView() {
 
   async function open(n: Notice) {
     if (!n.read_at) await markRead(n.id).catch(() => {});
-    if (n.link) router.push(n.link);
+    const link = safeLink(n.link || "");
+    if (link) router.push(link);
   }
 
-  const data = list.data;
+  const data = list.data && { unread: list.data.unread, items: list.rows };
   return (
     <div>
       <ControlPanel title="Сповіщення">
@@ -130,6 +132,7 @@ export default function NotificationsView() {
                 ))}
               </tbody>
             </table>
+            <LoadMore shown={data.items.length} total={list.count} hasMore={list.hasMore} loading={list.loading} onMore={list.more} />
             </>
           )}
         </section>

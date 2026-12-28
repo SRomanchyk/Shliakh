@@ -7,14 +7,17 @@
 import datetime
 from decimal import Decimal
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 
 from audit.services import log
+from companies.models import Company
 from integrations.base import IntegrationError
 from integrations.signature import SignatureRequest, get_signer
-from orders.models import Order
+from notifications import events as notify
+from orders.models import Offer, Order, num
 
 from .models import Dispute, Trip, TripEvent, order_progress
 
@@ -71,7 +74,8 @@ def arrive_unloading(trip: Trip, user=None, at=None) -> Trip:
 
 
 @transaction.atomic
-def deliver(trip: Trip, unloaded_t: Decimal, ticket: str = "", user=None, at=None, damage_note: str = "") -> Trip:
+def deliver(trip: Trip, unloaded_t: Decimal, ticket: str = "", user=None, at=None, damage_note: str = "",
+            notify_parties: bool = True) -> Trip:
     """Одержувач: приймання за вагою (і, за потреби, зауваження до акта). Може завершити все замовлення."""
     at = at or timezone.now()
     if not unloaded_t or unloaded_t <= 0:
@@ -86,22 +90,136 @@ def deliver(trip: Trip, unloaded_t: Decimal, ticket: str = "", user=None, at=Non
     trip.unloaded_t, trip.unloading_ticket, trip.delivered_at = unloaded_t, ticket, at
     trip.damage_note = damage_note
     trip.save(update_fields=["status", "unloaded_t", "unloading_ticket", "delivered_at", "damage_note"])
-    complete_order_if_done(trip.order)
+    complete_order_if_done(trip.order, at=at, notify_parties=notify_parties)
     return trip
 
 
-def complete_order_if_done(order: Order) -> bool:
-    """Замовлення виконано, коли доставлено весь обсяг з урахуванням норми недостачі
-    або всі розподілені рейси доставлено."""
-    if order.status != Order.Status.IN_PROGRESS:
-        return False
+# --- Завершення й скасування замовлення (хвиля В) ---------------------------------------------
+
+def completion_tolerance() -> Decimal:
+    """Допуск недобору ваги для автоматичного завершення: 2 % обсягу (налаштування
+    ORDER_COMPLETION_TOLERANCE_PERCENT). Вантажівки ніколи не беруть рівно план: 12 × 25 т дають
+    295–305 т, і замовлення не має «висіти» через 3 т недобору."""
+    return Decimal(str(getattr(settings, "ORDER_COMPLETION_TOLERANCE_PERCENT", 2))) / 100
+
+
+OPEN_TRIP = [S.PLANNED, *Trip.ACTIVE, S.DISPUTE]  # рейси, що ще можуть змінити підсумок
+
+
+def completion_state(order: Order) -> dict:
+    """Чи можна закрити замовлення і що заважає.
+
+    auto — умова автоматичного завершення: усі рейси в кінцевих станах (доставлено або скасовано),
+    немає відкритих спорів, і або доставлено ≥ обсяг × (1 − допуск), або доставлено стільки рейсів,
+    скільки заплановано за всіма договорами-заявками.
+    can_complete — замовник може завершити вручну (з причиною): рейси закінчено, спорів немає,
+    хоч один рейс доставлено, але вага не добрана — нових рейсів не буде.
+    can_cancel — замовник може скасувати: на замовлення ще не призначено жодного рейсу.
+    """
+    trips = Trip.objects.filter(allocation__order=order)
     p = order_progress(order)
-    all_trips_done = p["delivered_trips"] >= order.allocated_trips > 0
-    if p["delivered_t"] >= order.total_t * (1 - SHORTAGE_NORM) or all_trips_done:
-        order.status = Order.Status.COMPLETED
-        order.save(update_fields=["status", "updated_at"])
-        return True
-    return False
+    open_trips = trips.filter(status__in=OPEN_TRIP).count()
+    open_disputes = Dispute.objects.filter(trip__allocation__order=order, state__in=Dispute.ACTIVE).count()
+    live_trips = trips.exclude(status=S.CANCELLED).count()
+    allocated = order.allocated_trips
+    by_weight = p["delivered_t"] >= order.total_t * (1 - completion_tolerance())
+    by_trips = allocated > 0 and p["delivered_trips"] >= allocated
+    finished = open_trips == 0 and open_disputes == 0
+    active = order.status in (Order.Status.CONTRACTING, Order.Status.IN_PROGRESS)
+    blockers = []
+    if open_trips:
+        blockers.append(f"незавершених рейсів: {open_trips}")
+    if open_disputes:
+        blockers.append(f"відкритих спорів: {open_disputes}")
+    return {
+        "auto": order.status == Order.Status.IN_PROGRESS and finished and p["delivered_trips"] > 0
+        and (by_weight or by_trips),
+        "can_complete": active and finished and p["delivered_trips"] > 0,
+        "can_cancel": order.status not in Order.CLOSED and live_trips == 0,
+        "blockers": blockers,
+        "delivered_t": p["delivered_t"],
+        "delivered_trips": p["delivered_trips"],
+        "allocated_trips": allocated,
+        "tolerance_percent": completion_tolerance() * 100,
+    }
+
+
+def _close(order: Order, status: str, reason: str, user=None, at=None) -> Order:
+    order.status = status
+    order.closed_at = at or timezone.now()
+    order.closed_by = user if getattr(user, "is_authenticated", False) else None
+    order.close_reason = reason[:500]
+    order.save(update_fields=["status", "closed_at", "closed_by", "close_reason", "updated_at"])
+    return order
+
+
+def order_carriers(order: Order, with_offers: bool = False):
+    """Перевізники з частиною замовлення (договором); with_offers — ще й ті, хто подав пропозицію
+    (крім відкликаних). Без повторів."""
+    ids = set(order.allocations.values_list("carrier_id", flat=True))
+    if with_offers:
+        ids |= set(order.offers.exclude(status=Offer.Status.WITHDRAWN).values_list("carrier_id", flat=True))
+    return list(Company.objects.filter(pk__in=ids).order_by("name"))
+
+
+def complete_order_if_done(order: Order, at=None, notify_parties: bool = True) -> bool:
+    """Автоматичне завершення (див. completion_state). Викликається, коли рейс доставлено, скасовано
+    або вирішено спір. Пише журнал і сповіщає замовника й перевізників."""
+    with transaction.atomic():
+        order = Order.objects.select_for_update().get(pk=order.pk)
+        state = completion_state(order)
+        if not state["auto"]:
+            return False
+        reason = (f"Автоматично: доставлено {num(state['delivered_t'])} т з {num(order.total_t)} т, "
+                  f"{state['delivered_trips']} з {state['allocated_trips']} рейсів")
+        _close(order, Order.Status.COMPLETED, reason, at=at)
+        log(None, "order_completed", order, reason, company=order.customer)
+        if notify_parties:  # демо-дані (load_demo_trips) сповіщень не шлють
+            notify.order_closed(order, order_carriers(order), actor=None)
+    return True
+
+
+@transaction.atomic
+def complete_order(order: Order, reason: str, user=None) -> Order:
+    """Замовник завершує замовлення вручну: вага не добрана, але нових рейсів не буде.
+    Причина обов'язкова й іде в журнал."""
+    order = Order.objects.select_for_update().get(pk=order.pk)
+    reason = " ".join((reason or "").split())
+    if len(reason) < 5:
+        raise ValidationError("Напишіть причину: чому замовлення завершується без повного обсягу.")
+    if order.status in Order.CLOSED:
+        raise ValidationError(f"Замовлення №{order.number} вже {order.get_status_display().lower()}.")
+    state = completion_state(order)
+    if not state["can_complete"]:
+        if state["blockers"]:
+            raise ValidationError("Завершити поки не можна: " + "; ".join(state["blockers"]) + ".")
+        raise ValidationError("Завершити можна замовлення, за яким уже доставлено хоч один рейс. "
+                              "Якщо рейсів не було — скасуйте замовлення.")
+    _close(order, Order.Status.COMPLETED, reason, user)
+    log(user, "order_completed", order,
+        f"Замовлення №{order.number} завершено вручну: доставлено {num(state['delivered_t'])} т з "
+        f"{num(order.total_t)} т. Причина: {reason}", company=order.customer)
+    return order
+
+
+@transaction.atomic
+def cancel_order(order: Order, reason: str, user=None) -> Order:
+    """Замовник скасовує замовлення, доки на нього не призначено жодного рейсу.
+    Нові пропозиції відхиляються; причина обов'язкова й іде в журнал."""
+    order = Order.objects.select_for_update().get(pk=order.pk)
+    reason = " ".join((reason or "").split())
+    if len(reason) < 5:
+        raise ValidationError("Напишіть причину скасування.")
+    if order.status in Order.CLOSED:
+        raise ValidationError(f"Замовлення №{order.number} вже {order.get_status_display().lower()}.")
+    if not completion_state(order)["can_cancel"]:
+        raise ValidationError("На замовлення вже призначено рейси: скасувати його не можна. Перевізник "
+                              "скасовує заплановані рейси, після цього замовлення можна завершити.")
+    order.offers.filter(status=Offer.Status.PENDING).update(status=Offer.Status.REJECTED)
+    _close(order, Order.Status.CANCELLED, reason, user)
+    log(user, "order_cancelled", order, f"Замовлення №{order.number} скасовано. Причина: {reason}",
+        company=order.customer)
+    return order
 
 
 # --- Простої на точках (розділ 5 структури) ---------------------------------------------------

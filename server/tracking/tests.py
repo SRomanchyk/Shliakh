@@ -74,6 +74,24 @@ class TrackingTests(TestCase):
         self.assertNotIn(trip.driver.last_name, text)  # ПІБ водія немає
         self.assertNotIn("rate", text)
 
+    def test_public_events_hide_free_text(self):
+        """Аудит безпеки: причина затримки, опис інциденту, примітки й фото — не для сторонніх за посиланням."""
+        from trips.models import TripEvent
+        from django.utils import timezone
+        link = ShareLink.objects.get(trip__tractor__plate="BH2731EK", trip__status="in_transit")
+        trip = link.trip
+        now = timezone.now()
+        TripEvent.objects.create(trip=trip, kind=TripEvent.Kind.DELAY, at=now, delay_min=30,
+                                 note="Іваненко, тел. 067 111 22 33, чекаю шиномонтаж")
+        TripEvent.objects.create(trip=trip, kind=TripEvent.Kind.ACCIDENT, at=now, note="Постраждалий водій Петренко")
+        TripEvent.objects.create(trip=trip, kind=TripEvent.Kind.NOTE, at=now, note="Внутрішня примітка диспетчера")
+        texts = [e["text"] for e in self.client.get(f"/api/tracking/{link.token}/").json()["events"]]
+        joined = " ".join(texts)
+        for secret in ("Іваненко", "067", "Петренко", "Внутрішня"):
+            self.assertNotIn(secret, joined)
+        self.assertIn("Затримка ≈30 хв", texts)
+        self.assertIn(TripEvent.Kind.ACCIDENT.label, texts)
+
     def test_old_server_address_redirects_to_cabinet_page(self):
         link = ShareLink.objects.get(trip__tractor__plate="BH2731EK", trip__status="in_transit")
         with self.settings(SITE_URL="https://shliakh.example/"):

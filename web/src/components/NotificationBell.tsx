@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
 import { fmtDateTime } from "@/lib/format";
-import { markAllRead, markRead, NOTICES_CHANGED, type Notice, type NoticeList } from "@/lib/notifications";
+import { markAllRead, markRead, NOTICES_CHANGED, safeLink, type Notice, type NoticeList } from "@/lib/notifications";
 
 const REFRESH_MS = 60_000;
 
@@ -73,7 +73,8 @@ export default function NotificationBell() {
       setUnread((u) => Math.max(u - 1, 0));
       markRead(n.id).catch(() => {});
     }
-    if (n.link) router.push(n.link);
+    const link = safeLink(n.link || "");
+    if (link) router.push(link);
   }
 
   async function readAll() {
