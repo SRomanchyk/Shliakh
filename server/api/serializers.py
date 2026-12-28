@@ -10,6 +10,7 @@ from orders.models import Allocation, Offer, Order
 from points.models import Point
 from tracking.services import VISIBLE, estimate_eta, last_position, remaining_km
 from trips.models import Dispute, Trip, TripEvent, carrier_rating, order_progress
+from trips.services import idle_time
 
 from . import access
 
@@ -229,6 +230,13 @@ class OrderListSerializer(serializers.ModelSerializer):
     my_roles = serializers.SerializerMethodField()
     budget_rate = serializers.SerializerMethodField()
     carriers = serializers.SerializerMethodField()
+    idle_rate = serializers.SerializerMethodField()
+
+    def get_idle_rate(self, obj):
+        # Ставка простою — умова угоди між замовником і перевізником; відправник і одержувач бачать
+        # лише норму безкоштовного часу (free_hours).
+        roles = access.roles_in_order(_user(self.context), obj)
+        return obj.idle_rate if roles & {access.CUSTOMER, access.CARRIER} else None
 
     def get_carriers(self, obj):
         return [str(a.carrier) for a in access.visible_allocations(_user(self.context), obj)]
@@ -250,7 +258,7 @@ class OrderListSerializer(serializers.ModelSerializer):
             "packaging", "accompanying_docs", "total_t", "trip_t", "body", "body_display",
             "temperature", "date_from", "date_to", "rate_unit", "rate_unit_display", "budget_rate",
             "distance_km", "planned_trips", "allocated_trips", "progress", "my_roles", "carriers",
-            "insured", "insured_sum", "insurer", "policy_number",
+            "insured", "insured_sum", "insurer", "policy_number", "free_hours", "idle_rate",
         ]
 
 
@@ -378,6 +386,17 @@ class TripDetailSerializer(TripListSerializer):
     disputes = DisputeSerializer(many=True, read_only=True)
     can_open_dispute = serializers.SerializerMethodField()
     insurance = serializers.SerializerMethodField()
+    idle = serializers.SerializerMethodField()
+
+    def get_idle(self, obj):
+        """Простої на завантаженні й вивантаженні. Години бачать усі учасники рейсу; ставку й суму —
+        лише ті, хто бачить ціну фрахту (замовник і перевізник рейсу)."""
+        data = idle_time(obj)
+        if not access.sees_freight_price(_user(self.context), obj.order, obj.allocation):
+            data["rate"] = data["amount"] = None
+            for key in ("loading", "unloading"):
+                data[key] = {**data[key], "amount": None}
+        return data
 
     def get_insurance(self, obj):
         """Страхування вантажу — з замовлення: поліс замовлення діє для кожного рейсу."""
@@ -423,7 +442,7 @@ class TripDetailSerializer(TripListSerializer):
             "loading_ticket", "unloading_ticket", "shortage_t", "ttn", "ttn_fixed", "events",
             "track", "remaining_km", "route", "my_roles", "damage_note",
             "signed_shipper_at", "signed_driver_at", "signed_consignee_at", "disputes", "can_open_dispute",
-            "insurance",
+            "insurance", "idle",
         ]
 
 
@@ -431,6 +450,7 @@ class MarketOrderSerializer(OrderListSerializer):
     """Р-1. Відкрите замовлення для перевізника: бюджет як орієнтир, лише власна пропозиція."""
 
     budget_rate = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True)
+    idle_rate = serializers.DecimalField(max_digits=8, decimal_places=2, read_only=True)  # умова для пропозиції
     free_trips = serializers.IntegerField(read_only=True)
     my_offers = serializers.SerializerMethodField()
 

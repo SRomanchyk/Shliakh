@@ -4,6 +4,9 @@
 (фактична на вивантаженні, до того — планова) або ставка за рейс. Комісію сплачує
 замовник понад фрахт; перевізник отримує фрахт повністю.
 Виплата перевізнику настає, коли гроші в резерві й одержувач підписав приймання.
+Простій понад норму (trips.services.idle_time) у резерв не входить: резерв робиться до рейсу, коли
+простій невідомий. Замовник доплачує його понад резерв за рахунком на фрахт (окремий рядок);
+комісія платформи на простій не нараховується.
 Поки за рейсом відкрито спір, резерв заморожено: виплати немає до рішення оператора.
 Точка підключення банку (ескроу) — функція reserve().
 """
@@ -18,6 +21,7 @@ from integrations.bank import get_gateway
 from integrations.base import IntegrationError
 from orders.models import Allocation, Order
 from trips.models import Trip
+from trips.services import idle_time
 
 from .models import TripPayment
 
@@ -40,7 +44,9 @@ def payment_of(trip: Trip):
 
 
 def amounts(trip: Trip) -> dict:
-    """Фрахт, комісія й до сплати; final — чи за фактичною вагою."""
+    """Фрахт, комісія й до сплати (total — те, що резервується); final — чи за фактичною вагою.
+    idle — оплата простою понад норму, відома на зараз (idle_final — обидва простої вже відомі);
+    її сплачують понад total, без комісії."""
     allocation = trip.allocation
     final = trip.unloaded_t is not None
     weight = trip.unloaded_t if final else trip.planned_t
@@ -52,8 +58,10 @@ def amounts(trip: Trip) -> dict:
     payment = payment_of(trip)
     percent = payment.commission_percent if payment else current_percent()
     commission = money(freight * percent / 100)
+    idle = idle_time(trip)
     return {"weight_t": weight, "final": final, "freight": freight, "percent": percent,
-            "commission": commission, "total": freight + commission}
+            "commission": commission, "total": freight + commission,
+            "idle_hours": idle["over_hours"], "idle": idle["amount"], "idle_final": idle["final"]}
 
 
 AWAITING, RESERVED, PAID, REFUND, NOT_NEEDED = "awaiting", "reserved", "paid", "refund", "not_needed"

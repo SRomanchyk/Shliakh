@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
+import { TripIdle } from "@/components/IdleTime";
 import MapView, { type MapMarker } from "@/components/MapView";
 import { TripReview } from "@/components/Reviews";
 import ShareTracking from "@/components/ShareTracking";
@@ -150,6 +151,8 @@ export default function TripView() {
               </div>
             </div>
           </section>
+
+          <TripIdle idle={t.idle} />
 
           <section className="sheet">
             <div className="mb-2 flex items-center gap-3">

@@ -47,6 +47,11 @@ DEMO = [
 ]
 
 
+# Умови простою (безкоштовний час на точці, год; ставка, грн/год). Інші замовлення — значення за
+# замовчуванням: 3 год і 0 (простій фіксується, але не оплачується).
+IDLE_TERMS = {1036: (3, 300), 1042: (3, 350), 1048: (4, 400)}
+
+
 class Command(BaseCommand):
     help = "Завантажує демо-замовлення з пропозиціями й розподілом між перевізниками"
 
@@ -75,6 +80,8 @@ class Command(BaseCommand):
                 total_t=Decimal(total), trip_t=Decimal(25), body="grain",
                 date_from=c.offset(start), date_to=c.offset(end), distance_km=km,
             )
+            if number in IDLE_TERMS:
+                order.free_hours, order.idle_rate = (Decimal(v) for v in IDLE_TERMS[number])
             order.full_clean()
             order.save()
             services.publish(order)

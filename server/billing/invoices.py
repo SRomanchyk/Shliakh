@@ -3,8 +3,10 @@
 Рахунок виставляється один раз, коли рейс доставлено: тоді відома фактична вага, і сума
 більше не зміниться. Номер послідовний у межах виставника й року (для платформи — свій ряд).
 
-Сума рахунку = сума, яку замовник платить за рейс (та сама, що в резерві): ставка договору
-вже включає ПДВ, якщо виставник — платник ПДВ; ПДВ виділяється з суми (20/120).
+Сума рахунку на фрахт = фрахт (той самий, що в резерві) + простій понад норму окремим рядком
+(при доставці обидва простої вже відомі). Простій у резерв не входить — замовник доплачує його
+понад резерв; комісія платформи на простій не нараховується. Ставки договору вже включають ПДВ,
+якщо виставник — платник ПДВ; ПДВ виділяється з суми (20/120).
 
 Реквізити платформи — налаштування (змінні середовища), див. PLATFORM_FIELDS.
 """
@@ -19,6 +21,7 @@ from django.utils import timezone
 
 from orders.models import Order, num
 from trips.models import Trip
+from trips.services import idle_time
 
 from . import services
 from .models import Invoice
@@ -102,6 +105,27 @@ def _create(trip: Trip, kind: str, issuer, payer, **fields) -> Invoice:
     raise IntegrityError("Не вдалося підібрати номер рахунку, спробуйте ще раз.")
 
 
+def _hours(h: Decimal) -> str:
+    return num(h).replace(".", ",")
+
+
+def idle_line(trip: Trip) -> dict:
+    """Другий рядок рахунку на фрахт: простій понад норму на завантаженні й вивантаженні.
+    Порожній (нулі), якщо простою немає або ставка простою 0."""
+    idle = idle_time(trip)
+    if not idle["amount"]:
+        return {"idle_description": "", "idle_hours": Decimal(0), "idle_price": Decimal(0),
+                "idle_total": Decimal(0)}
+    parts = [f"{label} {_hours(idle[key]['over_hours'])} год"
+             for key, label in (("loading", "завантаження"), ("unloading", "вивантаження"))
+             if idle[key]["over_hours"]]
+    return {
+        "idle_description": (f"Простій понад норму ({_hours(idle['free_hours'])} год безкоштовно на точці): "
+                             f"{', '.join(parts)}, ТТН № {trip.ttn_number}")[:300],
+        "idle_hours": idle["over_hours"], "idle_price": idle["rate"], "idle_total": idle["amount"],
+    }
+
+
 def issue_invoices(trip: Trip) -> list[Invoice]:
     """Виставляє обидва рахунки рейсу, якщо їх ще немає. Повторний виклик нічого не дублює."""
     if not can_issue(trip):
@@ -116,6 +140,7 @@ def issue_invoices(trip: Trip) -> list[Invoice]:
     ttn = f"ТТН № {trip.ttn_number} від {trip.date:%d.%m.%Y}"
 
     if Invoice.Kind.FREIGHT not in existing:
+        idle = idle_line(trip)
         if order.rate_unit == Order.RateUnit.PER_T:
             quantity, unit, price = a["weight_t"], "т", trip.allocation.rate
         else:
@@ -126,8 +151,8 @@ def issue_invoices(trip: Trip) -> list[Invoice]:
                          f"за маршрутом {route}, {ttn}"
                          + (f", договір-заявка № {trip.allocation.contract_number}"
                             if trip.allocation.contract_number else ""))[:500],
-            quantity=quantity, unit=unit, price=price, total=a["freight"],
-            vat=vat_of(a["freight"], carrier.is_vat_payer), vat_payer=carrier.is_vat_payer,
+            quantity=quantity, unit=unit, price=price, **idle, total=a["freight"] + idle["idle_total"],
+            vat=vat_of(a["freight"] + idle["idle_total"], carrier.is_vat_payer), vat_payer=carrier.is_vat_payer,
         )
     if Invoice.Kind.COMMISSION not in existing:
         vat_payer = platform_is_vat_payer()
@@ -153,6 +178,17 @@ def visible_kinds(trip: Trip, company_ids: set[int]) -> list[str]:
     return kinds
 
 
+def lines(invoice: Invoice) -> list[dict]:
+    """Рядки рахунку: послуга (фрахт чи комісія) і, якщо є, простій понад норму."""
+    first = invoice.total - invoice.idle_total
+    result = [{"description": invoice.description, "quantity": invoice.quantity, "unit": invoice.unit,
+               "price": invoice.price, "total": first}]
+    if invoice.idle_total:
+        result.append({"description": invoice.idle_description, "quantity": invoice.idle_hours, "unit": "год",
+                       "price": invoice.idle_price, "total": invoice.idle_total})
+    return result
+
+
 def document(invoice: Invoice) -> dict:
     """Усе для друкованої форми рахунку."""
     trip = invoice.trip
@@ -173,6 +209,7 @@ def document(invoice: Invoice) -> dict:
         "quantity": invoice.quantity,
         "unit": invoice.unit,
         "price": invoice.price,
+        "lines": lines(invoice),
         "total": invoice.total,
         "vat": invoice.vat,
         "vat_payer": invoice.vat_payer,

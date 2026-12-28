@@ -10,7 +10,7 @@ from decimal import Decimal
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.core.validators import MinValueValidator
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.db.models import Max, Q, Sum
 
@@ -111,6 +111,20 @@ class Order(models.Model):
     )
     distance_km = models.PositiveIntegerField("відстань, км", null=True, blank=True)
     notes = models.TextField("примітки", blank=True)
+
+    # Простої (розділ 5 структури) — умова угоди: замовник задає в замовленні, перевізник погоджується
+    # пропозицією, умова переходить у договір-заявку. Норма діє на кожній точці окремо (завантаження й
+    # вивантаження). Ставка 0 — простій фіксується в ТТН, але не оплачується.
+    free_hours = models.DecimalField(
+        "безкоштовний час на точці, год", max_digits=4, decimal_places=1, default=Decimal("3"),
+        validators=[MinValueValidator(Decimal("0")), MaxValueValidator(Decimal("72"))],
+        help_text="Скільки годин машина стоїть на завантаженні чи вивантаженні без оплати",
+    )
+    idle_rate = models.DecimalField(
+        "ставка простою, грн/год", max_digits=8, decimal_places=2, default=Decimal("0"),
+        validators=[MinValueValidator(Decimal("0"))],
+        help_text="Оплата кожної години понад безкоштовний час; 0 — простій не оплачується",
+    )
 
     # Страхування вантажу (розділ 8). Поки заповнює замовник вручну; згодом — поліс через
     # integrations.insurance. Один поліс на весь обсяг замовлення діє для кожного його рейсу.
