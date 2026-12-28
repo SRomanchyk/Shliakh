@@ -4,6 +4,7 @@
 (фактична на вивантаженні, до того — планова) або ставка за рейс. Комісію сплачує
 замовник понад фрахт; перевізник отримує фрахт повністю.
 Виплата перевізнику настає, коли гроші в резерві й одержувач підписав приймання.
+Поки за рейсом відкрито спір, резерв заморожено: виплати немає до рішення оператора.
 Точка підключення банку (ескроу) — функція reserve().
 """
 
@@ -54,9 +55,11 @@ def amounts(trip: Trip) -> dict:
 
 
 AWAITING, RESERVED, PAID, REFUND, NOT_NEEDED = "awaiting", "reserved", "paid", "refund", "not_needed"
+DISPUTE = "dispute"
 STATUS_DISPLAY = {
     AWAITING: "Очікує резерву",
     RESERVED: "У резерві",
+    DISPUTE: "Спір — резерв заморожено",
     PAID: "Виплачено перевізнику",
     REFUND: "Повертається замовнику",
     NOT_NEEDED: "Рейс скасовано",
@@ -70,6 +73,8 @@ def status(trip: Trip) -> tuple[str, object]:
         return (REFUND if payment else NOT_NEEDED), None
     if not payment:
         return AWAITING, None
+    if trip.status == Trip.Status.DISPUTE:  # статус «Спір» = є відкритий спір; виплати немає до рішення
+        return DISPUTE, None
     if trip.signed_consignee_at:
         return PAID, max(payment.reserved_at, trip.signed_consignee_at)
     return RESERVED, None

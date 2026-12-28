@@ -172,6 +172,22 @@ export type Ttn = {
   };
 };
 
+/** Спір за рейсом (ОП-3). resolution — порожньо, доки оператор не ухвалив рішення. */
+export type Dispute = {
+  id: number;
+  reason: "shortage" | "damage" | "delay" | "documents" | "other";
+  reason_display: string;
+  description: string;
+  state: "open" | "review" | "resolved" | "rejected";
+  state_display: string;
+  opened_role: Role;
+  opened_role_display: string;
+  opened_company: CompanyBrief;
+  created_at: string;
+  resolution: string;
+  resolved_at: string | null;
+};
+
 export type TripDetail = Trip & {
   loading_ticket: string;
   unloading_ticket: string;
@@ -187,6 +203,8 @@ export type TripDetail = Trip & {
   signed_shipper_at: string | null;
   signed_driver_at: string | null;
   signed_consignee_at: string | null;
+  disputes: Dispute[];
+  can_open_dispute: boolean;
 };
 
 type VehicleBase = {

@@ -9,7 +9,7 @@ import { Badge, ControlPanel, Field, Loading } from "@/components/ui";
 import { useApi } from "@/lib/api";
 import { fmtDate, fmtDateTime, fmtNum, fmtT } from "@/lib/format";
 import { useSession } from "@/lib/session";
-import type { TripDetail } from "@/lib/types";
+import type { Dispute, TripDetail } from "@/lib/types";
 import { useAction } from "@/lib/useAction";
 
 const STEPS: { status: string; label: string; at: keyof TripDetail }[] = [
@@ -25,6 +25,41 @@ function Company({ c }: { c: { name: string; code: string; address: string } }) 
       {c.name}
       <div className="text-[12px] text-quiet">код {c.code} · {c.address}</div>
     </>
+  );
+}
+
+/** Спори за рейсом (ОП-3): останній зверху. Видно всім учасникам рейсу. */
+function Disputes({ items }: { items: Dispute[] }) {
+  const active = items.some((d) => d.state === "open" || d.state === "review");
+  return (
+    <section className={`sheet ${active ? "border-red-300" : ""}`}>
+      <h2 className="mb-2 text-[13px] font-semibold text-plum">Спір</h2>
+      <ul className="flex flex-col divide-y divide-line">
+        {items.map((d) => (
+          <li key={d.id} className="flex flex-col gap-1 py-2 first:pt-0 last:pb-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge code={d.state}>{d.state_display}</Badge>
+              <span className="font-semibold">{d.reason_display}</span>
+              <span className="ml-auto text-[12px] text-quiet">{fmtDateTime(d.created_at)}</span>
+            </div>
+            <div className="text-[12px] text-quiet">
+              Відкрив: {d.opened_role_display.toLowerCase()}, {d.opened_company.title}
+            </div>
+            <div className="whitespace-pre-line">{d.description}</div>
+            {d.resolution ? (
+              <div className="mt-1 rounded border border-line bg-neutral-50 px-2 py-1.5">
+                <div className="label">Рішення оператора · {fmtDateTime(d.resolved_at)}</div>
+                <div className="whitespace-pre-line">{d.resolution}</div>
+              </div>
+            ) : (
+              <div className="text-[12px] text-quiet">
+                Чекає рішення оператора платформи. Поки спір відкрито, резерв оплати заморожено й виплати немає.
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -173,6 +208,7 @@ export default function TripView() {
         </div>
 
         <aside className="flex flex-col gap-4">
+          {t.disputes.length > 0 && <Disputes items={t.disputes} />}
           <TripActions t={t} onDone={reload} />
           <section className="sheet">
             <h2 className="mb-2 text-[13px] font-semibold text-plum">Етапи</h2>

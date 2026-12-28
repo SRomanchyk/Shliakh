@@ -245,6 +245,76 @@ class TripEvent(models.Model):
         return f"{self.trip}: {self.get_kind_display()} {self.at:%d.%m %H:%M}"
 
 
+class Dispute(models.Model):
+    """Спір за рейсом (ОП-3). Відкриває учасник рейсу після завантаження; рейс переходить у
+    статус «Спір». Оператор платформи розглядає його в адмінці й ухвалює рішення — тоді рейс
+    повертається в той статус, з якого перейшов у спір. Розподіл грошей за рішенням — пізніше."""
+
+    class Reason(models.TextChoices):
+        SHORTAGE = "shortage", "Недостача"
+        DAMAGE = "damage", "Пошкодження вантажу"
+        DELAY = "delay", "Простій або запізнення"
+        DOCUMENTS = "documents", "Документи"
+        OTHER = "other", "Інше"
+
+    class State(models.TextChoices):
+        OPEN = "open", "Відкрито"
+        REVIEW = "review", "Розглядається"
+        RESOLVED = "resolved", "Вирішено"
+        REJECTED = "rejected", "Відхилено"
+
+    class Role(models.TextChoices):
+        CUSTOMER = "customer", "Замовник"
+        CARRIER = "carrier", "Перевізник"
+        SHIPPER = "shipper", "Вантажовідправник"
+        CONSIGNEE = "consignee", "Вантажоодержувач"
+
+    ACTIVE = [State.OPEN, State.REVIEW]
+    # Відкрити спір можна лише після завантаження
+    ALLOWED_TRIP_STATUSES = [Trip.Status.IN_TRANSIT, Trip.Status.UNLOADING, Trip.Status.DELIVERED]
+
+    trip = models.ForeignKey(Trip, on_delete=models.CASCADE, related_name="disputes", verbose_name="рейс")
+    opened_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="+", verbose_name="хто відкрив",
+    )
+    opened_company = models.ForeignKey(
+        "companies.Company", on_delete=models.PROTECT, related_name="+", verbose_name="компанія, що відкрила",
+    )
+    opened_role = models.CharField("роль у рейсі", max_length=10, choices=Role.choices)
+    reason = models.CharField("причина", max_length=10, choices=Reason.choices)
+    description = models.TextField("опис")
+    state = models.CharField("стан", max_length=10, choices=State.choices, default=State.OPEN)
+    previous_status = models.CharField(
+        "статус рейсу до спору", max_length=12, choices=Trip.Status.choices, editable=False,
+    )
+    resolution = models.TextField("рішення оператора", blank=True)
+    resolved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="+", verbose_name="хто вирішив",
+    )
+    resolved_at = models.DateTimeField("коли вирішено", null=True, blank=True)
+    created_at = models.DateTimeField("відкрито", auto_now_add=True)
+
+    class Meta:
+        verbose_name = "спір"
+        verbose_name_plural = "спори"
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["trip"], condition=models.Q(state__in=["open", "review"]),
+                name="one_active_dispute_per_trip",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Спір за {self.trip}: {self.get_reason_display().lower()}"
+
+    @property
+    def is_active(self) -> bool:
+        return self.state in self.ACTIVE
+
+
 def order_progress(order) -> dict:
     """Прогрес замовлення за фактичною вагою на вивантаженні."""
     trips = Trip.objects.filter(allocation__order=order).exclude(status=Trip.Status.CANCELLED)

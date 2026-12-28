@@ -5,12 +5,32 @@ import { fmtNum } from "@/lib/format";
 import { useAction } from "@/lib/useAction";
 import type { TripDetail } from "@/lib/types";
 
-/** В-3 / О-3. Що може зробити з рейсом саме ця сторона: відвантаження, приймання, підпис е-ТТН. */
+/** Причини спору — як Dispute.Reason на сервері (server/trips/models.py). */
+const DISPUTE_REASONS: [string, string][] = [
+  ["shortage", "Недостача"],
+  ["damage", "Пошкодження вантажу"],
+  ["delay", "Простій або запізнення"],
+  ["documents", "Документи"],
+  ["other", "Інше"],
+];
+
+const ROLE_LABELS: Record<string, string> = {
+  customer: "Замовник",
+  carrier: "Перевізник",
+  shipper: "Вантажовідправник",
+  consignee: "Вантажоодержувач",
+};
+
+/** В-3 / О-3. Що може зробити з рейсом саме ця сторона: відвантаження, приймання, підпис е-ТТН, спір (ОП-3). */
 export default function TripActions({ t, onDone }: { t: TripDetail; onDone: () => void }) {
   const { run, busy, error } = useAction(onDone);
   const [weight, setWeight] = useState("");
   const [ticket, setTicket] = useState("");
   const [damage, setDamage] = useState("");
+  const [disputeOpen, setDisputeOpen] = useState(false);
+  const [reason, setReason] = useState("");
+  const [description, setDescription] = useState("");
+  const [disputeRole, setDisputeRole] = useState<string>(t.my_roles[0] ?? "");
   const roles = new Set(t.my_roles);
   const atLoading = roles.has("shipper") || roles.has("carrier");
   const atUnloading = roles.has("consignee") || roles.has("carrier");
@@ -71,6 +91,49 @@ export default function TripActions({ t, onDone }: { t: TripDetail; onDone: () =
   }
   if (roles.has("consignee") && t.status === "delivered" && !t.signed_consignee_at) {
     items.push(<button key="sc" className="btn-secondary w-full justify-center" disabled={busy} onClick={() => step("sign")}>Підписати е-ТТН і акт приймання</button>);
+  }
+
+  if (t.can_open_dispute) {
+    items.push(
+      disputeOpen ? (
+        <form
+          key="dispute"
+          className="flex flex-col gap-2 border-t border-line pt-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            run(`trips/${t.id}/dispute`, { reason, description, role: disputeRole });
+          }}
+        >
+          <div className="text-[12px] font-semibold text-red-800">Відкрити спір</div>
+          {t.my_roles.length > 1 && (
+            <label className="flex flex-col gap-0.5">
+              <span className="label">Від імені</span>
+              <select className="field" value={disputeRole} onChange={(e) => setDisputeRole(e.target.value)}>
+                {t.my_roles.map((r) => <option key={r} value={r}>{ROLE_LABELS[r] ?? r}</option>)}
+              </select>
+            </label>
+          )}
+          <label className="flex flex-col gap-0.5">
+            <span className="label">Причина</span>
+            <select className="field" required value={reason} onChange={(e) => setReason(e.target.value)}>
+              <option value="">— оберіть —</option>
+              {DISPUTE_REASONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </select>
+          </label>
+          <label className="flex flex-col gap-0.5">
+            <span className="label">Що сталося</span>
+            <textarea className="field h-16 py-1" required minLength={5} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Напр. недостача 0,4 т понад норму, талон В-0006" />
+          </label>
+          <p className="text-[11px] text-quiet">Рейс перейде в статус «Спір», резерв оплати заморозиться до рішення оператора платформи.</p>
+          <div className="flex gap-2">
+            <button className="btn justify-center" disabled={busy}>Відкрити спір</button>
+            <button type="button" className="btn-secondary justify-center" onClick={() => setDisputeOpen(false)}>Скасувати</button>
+          </div>
+        </form>
+      ) : (
+        <button key="dispute" className="btn-secondary w-full justify-center" onClick={() => setDisputeOpen(true)}>Відкрити спір</button>
+      ),
+    );
   }
 
   if (items.length === 0) return null;

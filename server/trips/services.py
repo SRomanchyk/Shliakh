@@ -11,9 +11,10 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 
+from audit.services import log
 from orders.models import Order
 
-from .models import Trip, TripEvent, order_progress
+from .models import Dispute, Trip, TripEvent, order_progress
 
 # Норма природної втрати (недостачі) зерна при перевезенні — 0,5 % від обсягу
 SHORTAGE_NORM = Decimal("0.005")
@@ -135,3 +136,91 @@ def sign_ttn(trip: Trip, side: str, user=None) -> Trip:
     trip.save(update_fields=[field])
     TripEvent.objects.create(trip=trip, kind=TripEvent.Kind.NOTE, at=at, note=label, created_by=user)
     return trip
+
+
+# --- Спори (ОП-3) ----------------------------------------------------------------------------
+
+def _short(text: str, limit: int = 300) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+@transaction.atomic
+def open_dispute(trip: Trip, company, role: str, reason: str, description: str, user=None) -> Dispute:
+    """Учасник рейсу відкриває спір. Рейс переходить у «Спір»; попередній статус запам'ятовується,
+    щоб повернути його після рішення оператора. Хто має право (роль у рейсі) — перевіряє виклик."""
+    trip = Trip.objects.select_for_update().get(pk=trip.pk)
+    if trip.status not in Dispute.ALLOWED_TRIP_STATUSES:
+        raise ValidationError(
+            "Спір можна відкрити лише після завантаження: коли рейс у дорозі, на розвантаженні або доставлений."
+            if trip.status != S.DISPUTE else "За цим рейсом уже відкрито спір."
+        )
+    if trip.disputes.filter(state__in=Dispute.ACTIVE).exists():
+        raise ValidationError("За цим рейсом уже відкрито спір.")
+    if reason not in Dispute.Reason.values:
+        raise ValidationError("Оберіть причину спору.")
+    if role not in Dispute.Role.values:
+        raise ValidationError("Невідома роль у рейсі.")
+    description = (description or "").strip()
+    if len(description) < 5:
+        raise ValidationError("Опишіть, що сталося.")
+
+    dispute = Dispute.objects.create(
+        trip=trip, opened_by=user if getattr(user, "is_authenticated", False) else None,
+        opened_company=company, opened_role=role, reason=reason, description=description[:5000],
+        previous_status=trip.status,
+    )
+    trip.status = S.DISPUTE
+    trip.save(update_fields=["status"])
+    label = Dispute.Reason(reason).label
+    TripEvent.objects.create(
+        trip=trip, kind=TripEvent.Kind.STATUS, status=S.DISPUTE, at=timezone.now(),
+        note=_short(f"Відкрито спір ({Dispute.Role(role).label.lower()}, {company}): {label}. {description}"),
+        created_by=dispute.opened_by,
+    )
+    log(user, "dispute_opened", dispute, f"{label}: {_short(description, 200)}", company=company)
+    return dispute
+
+
+@transaction.atomic
+def take_dispute(dispute: Dispute, user=None) -> Dispute:
+    """Оператор узяв спір у розгляд."""
+    dispute = Dispute.objects.select_for_update().get(pk=dispute.pk)
+    if dispute.state != Dispute.State.OPEN:
+        raise ValidationError("У розгляд можна взяти лише відкритий спір.")
+    dispute.state = Dispute.State.REVIEW
+    dispute.save(update_fields=["state"])
+    TripEvent.objects.create(trip=dispute.trip, kind=TripEvent.Kind.NOTE, at=timezone.now(),
+                             note="Оператор платформи взяв спір у розгляд", created_by=user)
+    log(user, "dispute_review", dispute, company=dispute.opened_company)
+    return dispute
+
+
+@transaction.atomic
+def resolve_dispute(dispute: Dispute, resolution: str, user=None, reject: bool = False) -> Dispute:
+    """Рішення оператора (обов'язковий текст). Рейс повертається в статус до спору.
+    Гроші за рішенням поки не розподіляються — лише фіксуємо рішення."""
+    dispute = Dispute.objects.select_for_update().select_related("trip").get(pk=dispute.pk)
+    if not dispute.is_active:
+        raise ValidationError("Рішення за цим спором уже ухвалено.")
+    resolution = (resolution or "").strip()
+    if not resolution:
+        raise ValidationError("Напишіть текст рішення.")
+    now = timezone.now()
+    dispute.state = Dispute.State.REJECTED if reject else Dispute.State.RESOLVED
+    dispute.resolution, dispute.resolved_by, dispute.resolved_at = resolution, user, now
+    dispute.save(update_fields=["state", "resolution", "resolved_by", "resolved_at"])
+
+    trip = Trip.objects.select_for_update().get(pk=dispute.trip_id)
+    verdict = "Спір відхилено" if reject else "Спір вирішено"
+    if trip.status == S.DISPUTE:
+        trip.status = dispute.previous_status
+        trip.save(update_fields=["status"])
+    TripEvent.objects.create(trip=trip, kind=TripEvent.Kind.STATUS, status=trip.status, at=now,
+                             note=_short(f"{verdict}: {resolution}"), created_by=user)
+    log(user, "dispute_rejected" if reject else "dispute_resolved", dispute, _short(resolution, 200),
+        company=dispute.opened_company)
+    if trip.status == S.DELIVERED:
+        # поки рейс був у спорі, замовлення не могло завершитися за ним
+        complete_order_if_done(trip.order)
+    return dispute
