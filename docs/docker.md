@@ -144,6 +144,9 @@ docker compose exec server python manage.py createsuperuser
 | `DJANGO_LOG_LEVEL` | ні | докладність журналу Django | `INFO` |
 | `DJANGO_SILENCED_SYSTEM_CHECKS` | ні | які попередження `check --deploy` не показувати | `security.W021` |
 | `PLATFORM_COMMISSION_PERCENT` | ні | комісія платформи, % | `3` |
+| `INTEGRATION_REGISTRY_BACKEND` | ні | звідки брати дані ЄДР для «Заповнити з ЄДР» і «Перевірити в ЄДР»: `stub` (не підключено) або `youscore` (див. `docs/integrations.md`, розділ 2.1) | `stub` |
+| `YOUSCORE_API_KEY` | для `youscore` — так | ключ YouScore API; без нього реєстр вважається не підключеним, сервер працює далі | порожньо |
+| `YOUSCORE_API_URL`, `YOUSCORE_TIMEOUT` | ні | адреса YouScore API і скільки секунд чекати відповіді | `https://api.youscore.com.ua`, `10` |
 
 ### 6.3. Скани документів і фото (`media/`)
 
