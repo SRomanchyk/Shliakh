@@ -40,9 +40,44 @@ export default function PointsView() {
         (data.length === 0 ? (
           <Empty>{canEdit ? "Точок ще немає. Додайте склад, елеватор чи тік, щоб замовники могли вибрати його в заявці." : "Точки ведуть вантажовідправник і вантажоодержувач."}</Empty>
         ) : (
-          <div className="flex flex-col gap-4 p-4">
+          <div className="flex flex-col gap-3 p-3 sm:gap-4 sm:p-4">
             <MapView markers={markers} height={320} />
-            <div className="overflow-x-auto rounded border border-line">
+            {/* Телефон і планшет — картки точок */}
+            <ul className="grid gap-2 sm:grid-cols-2 lg:hidden">
+              {data.map((p) => (
+                <li key={p.id} className="flex flex-col gap-1 rounded border border-line bg-white p-3">
+                  <div className="flex items-start gap-2">
+                    <div className="min-w-0 flex-1">
+                      <span className="font-semibold">{p.name}</span>
+                      {!p.is_active && <span className="badge ml-1 bg-neutral-200 text-neutral-600">не працює</span>}
+                      <div className="text-[12px] text-quiet">{p.kind_display} · {p.use_display.toLowerCase()}</div>
+                    </div>
+                    {canEdit && (
+                      <CanDo hide>
+                        <button className="btn-secondary shrink-0" onClick={() => setEditing(p)}>Змінити</button>
+                      </CanDo>
+                    )}
+                  </div>
+                  <div>
+                    {p.address}
+                    {p.entrance_note && <div className="text-[12px] text-quiet">{p.entrance_note}</div>}
+                  </div>
+                  <div className="flex flex-wrap gap-x-3 text-[12px]">
+                    {p.hours && <span>{p.hours}</span>}
+                    <span>рамп: {p.ramps}</span>
+                    <span>ваги: {p.has_scales ? `є${p.scales_max_t ? `, до ${p.scales_max_t} т` : ""}` : "немає"}</span>
+                    {p.queue_required && <span>запис у чергу обов’язковий</span>}
+                  </div>
+                  {(p.contact_name || p.contact_phone) && (
+                    <div className="text-[12px]">
+                      {p.contact_name}
+                      {p.contact_phone && <> · <a href={`tel:${p.contact_phone}`}>{p.contact_phone}</a></>}
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+            <div className="hidden overflow-x-auto rounded border border-line lg:block">
               <table className="list min-w-[1000px]">
                 <thead>
                   <tr>
@@ -71,7 +106,7 @@ export default function PointsView() {
                       {canEdit && (
                         <td>
                           <CanDo hide>
-                            <button className="btn-secondary h-6 px-2 text-[12px]" onClick={() => setEditing(p)}>Змінити</button>
+                            <button className="btn-secondary h-6 px-2 text-[12px] pointer-coarse:h-9 pointer-coarse:px-3" onClick={() => setEditing(p)}>Змінити</button>
                           </CanDo>
                         </td>
                       )}

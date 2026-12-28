@@ -52,18 +52,18 @@ export default function TripsView() {
           type="search"
           placeholder="Пошук: ТТН, номер авто, водій…"
           aria-label="Пошук рейсів"
-          className="field w-64"
+          className="field w-full sm:w-64"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
       </ControlPanel>
-      <div className="flex gap-1 border-b border-line bg-white px-4" role="group" aria-label="Фільтр рейсів">
+      <div className="flex gap-1 overflow-x-auto border-b border-line bg-white px-2 sm:px-4" role="group" aria-label="Фільтр рейсів">
         {(Object.keys(FILTERS) as FilterKey[]).map((k) => (
           <button
             key={k}
             aria-pressed={filter === k}
             onClick={() => setFilter(k)}
-            className={`-mb-px border-b-2 px-3 py-1.5 text-[13px] ${filter === k ? "border-teal font-semibold text-teal" : "border-transparent text-neutral-600 hover:text-neutral-900"}`}
+            className={`-mb-px shrink-0 border-b-2 px-3 py-1.5 text-[13px] whitespace-nowrap pointer-coarse:py-2.5 ${filter === k ? "border-teal font-semibold text-teal" : "border-transparent text-neutral-600 hover:text-neutral-900"}`}
           >
             {FILTERS[k].label} <span className="text-quiet">{(data ?? []).filter((t) => inFilter(t, k)).length}</span>
           </button>

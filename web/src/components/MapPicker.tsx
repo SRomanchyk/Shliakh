@@ -79,7 +79,7 @@ export default function MapPicker({
   }, [lat, lng]);
 
   return (
-    <div className="relative overflow-hidden rounded border border-line" style={{ height }}>
+    <div className="relative overflow-hidden rounded border border-line" style={{ height: `clamp(220px, 50dvh, ${height}px)` }}>
       <div ref={box} className="h-full w-full cursor-crosshair" aria-label="Карта: клацніть, щоб вибрати місце" />
       {error && <p className="absolute inset-0 flex items-center justify-center bg-white/80 text-red-700">{error}</p>}
     </div>

@@ -124,7 +124,7 @@ export function TripReview({ tripId, carrierTitle }: { tripId: number; carrierTi
             ))}
           </div>
           <textarea
-            className="field"
+            className="field h-auto py-1"
             rows={3}
             maxLength={500}
             placeholder="Коротко: вчасність, стан вантажу, документи, зв’язок з водієм"

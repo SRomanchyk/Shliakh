@@ -22,7 +22,7 @@ type Editing =
 
 const EditBtn = ({ onClick }: { onClick: () => void }) => (
   <CanDo hide>
-    <button className="btn-secondary h-6 px-2 text-[12px]" onClick={onClick}>Змінити</button>
+    <button className="btn-secondary h-6 px-2 text-[12px] pointer-coarse:h-9 pointer-coarse:px-3" onClick={onClick}>Змінити</button>
   </CanDo>
 );
 
@@ -74,11 +74,11 @@ function DriverApp({ d, onChange }: { d: Driver; onChange: () => void }) {
       </div>
       <CanDo hide>
         <div className="flex gap-2">
-          <button className="btn-secondary h-6 px-2 text-[12px]" onClick={invite} disabled={!d.is_active}>
+          <button className="btn-secondary h-6 px-2 text-[12px] pointer-coarse:h-9 pointer-coarse:px-3" onClick={invite} disabled={!d.is_active}>
             {d.app_access?.active ? "Нове посилання" : "Запросити"}
           </button>
           {d.app_access?.active && (
-            <button className="btn-secondary h-6 px-2 text-[12px]" disabled={revoke.busy}
+            <button className="btn-secondary h-6 px-2 text-[12px] pointer-coarse:h-9 pointer-coarse:px-3" disabled={revoke.busy}
               onClick={() => window.confirm(`Відкликати доступ ${d.full_name}?`) && revoke.run(`drivers/${d.id}/revoke`)}>
               Відкликати
             </button>
@@ -90,7 +90,7 @@ function DriverApp({ d, onChange }: { d: Driver; onChange: () => void }) {
           <div className="mb-1">Надішліть водію (Viber, SMS). Посилання показується лише зараз:</div>
           <div className="flex items-center gap-2">
             <input className="field h-6 flex-1 text-[12px]" readOnly value={link} onFocus={(e) => e.target.select()} />
-            <button className="btn h-6 px-2 text-[12px]" onClick={() => navigator.clipboard.writeText(link).then(() => setCopied(true))}>
+            <button className="btn h-6 px-2 text-[12px] pointer-coarse:h-9 pointer-coarse:px-3" onClick={() => navigator.clipboard.writeText(link).then(() => setCopied(true))}>
               {copied ? "Скопійовано" : "Копіювати"}
             </button>
           </div>
@@ -158,14 +158,14 @@ export default function FleetView() {
           )}
         </CanDo>
       </ControlPanel>
-      <div className="flex gap-1 border-b border-line bg-white px-4" role="tablist">
+      <div className="flex gap-1 overflow-x-auto border-b border-line bg-white px-2 sm:px-4" role="tablist">
         {tabs.map((t) => (
           <button
             key={t.key}
             role="tab"
             aria-selected={tab === t.key}
             onClick={() => setTab(t.key)}
-            className={`-mb-px border-b-2 px-3 py-1.5 text-[13px] ${tab === t.key ? "border-teal font-semibold text-teal" : "border-transparent text-neutral-600 hover:text-neutral-900"}`}
+            className={`-mb-px shrink-0 border-b-2 px-3 whitespace-nowrap pointer-coarse:py-2.5 py-1.5 text-[13px] ${tab === t.key ? "border-teal font-semibold text-teal" : "border-transparent text-neutral-600 hover:text-neutral-900"}`}
           >
             {t.label} {t.count != null && <span className="text-quiet">{t.count}</span>}
           </button>
@@ -266,11 +266,12 @@ export default function FleetView() {
         ) : <Loading error={drivers.error} loading />)}
 
       {tab === "links" && (
-        <div className="grid gap-4 p-4 lg:grid-cols-2">
+        <div className="grid gap-3 p-3 sm:gap-4 sm:p-4 lg:grid-cols-2">
           <section className="sheet p-0">
             <h2 className="border-b border-line px-3 py-2 text-[13px] font-semibold text-plum">Водій ↔ тягач</h2>
             {assignments.data ? (
-              <table className="list">
+              <div className="overflow-x-auto">
+              <table className="list min-w-[420px]">
                 <thead><tr><th>Тягач</th><th>Водій</th><th>Період</th><th /></tr></thead>
                 <tbody>
                   {sortByFrom(assignments.data).map((a) => (
@@ -283,12 +284,14 @@ export default function FleetView() {
                   ))}
                 </tbody>
               </table>
+              </div>
             ) : <Loading error={assignments.error} loading />}
           </section>
           <section className="sheet p-0">
             <h2 className="border-b border-line px-3 py-2 text-[13px] font-semibold text-plum">Причіп ↔ тягач</h2>
             {couplings.data ? (
-              <table className="list">
+              <div className="overflow-x-auto">
+              <table className="list min-w-[420px]">
                 <thead><tr><th>Тягач</th><th>Причіп</th><th>Період</th><th /></tr></thead>
                 <tbody>
                   {sortByFrom(couplings.data).map((c) => (
@@ -301,6 +304,7 @@ export default function FleetView() {
                   ))}
                 </tbody>
               </table>
+              </div>
             ) : <Loading error={couplings.error} loading />}
           </section>
         </div>

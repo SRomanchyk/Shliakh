@@ -51,7 +51,7 @@ export default function OrdersView() {
           type="search"
           placeholder="Пошук: номер, вантаж, точка…"
           aria-label="Пошук замовлень"
-          className="field w-64"
+          className="field w-full sm:w-64"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
@@ -62,13 +62,13 @@ export default function OrdersView() {
         )}
       </ControlPanel>
 
-      <div className="flex gap-1 border-b border-line bg-white px-4" role="group" aria-label="Фільтр замовлень">
+      <div className="flex gap-1 overflow-x-auto border-b border-line bg-white px-2 sm:px-4" role="group" aria-label="Фільтр замовлень">
         {(Object.keys(FILTERS) as FilterKey[]).map((k) => (
           <button
             key={k}
             aria-pressed={filter === k}
             onClick={() => setFilter(k)}
-            className={`-mb-px border-b-2 px-3 py-1.5 text-[13px] ${filter === k ? "border-teal font-semibold text-teal" : "border-transparent text-neutral-600 hover:text-neutral-900"}`}
+            className={`-mb-px shrink-0 border-b-2 px-3 whitespace-nowrap pointer-coarse:py-2.5 py-1.5 text-[13px] ${filter === k ? "border-teal font-semibold text-teal" : "border-transparent text-neutral-600 hover:text-neutral-900"}`}
           >
             {FILTERS[k].label} <span className="text-quiet">{count(k)}</span>
           </button>
@@ -76,9 +76,36 @@ export default function OrdersView() {
       </div>
 
       <Loading error={error} loading={loading && !data} />
+      {data && orders.length > 0 && (
+        // Телефон і планшет — картки замовлень
+        <ul className="grid gap-2 p-2 sm:grid-cols-2 sm:p-3 lg:hidden">
+          {orders.map((o) => (
+            <li key={o.id} className="flex flex-col gap-1 rounded border border-line bg-white p-3">
+              <div className="flex items-center gap-2">
+                <Link href={`/cabinet/orders/${o.id}`} className="-my-2 py-2 text-[15px] font-semibold">№{o.number}</Link>
+                <span className="min-w-0 truncate">{o.cargo_name}</span>
+                <span className="ml-auto shrink-0"><Badge code={o.status}>{o.status_display}</Badge></span>
+              </div>
+              <div>{o.loading_point.name} → {o.unloading_point.name}</div>
+              <div className="text-[12px] text-quiet">
+                {fmtPeriod(o.date_from, o.date_to)} · {fmtNum(o.total_t, 3)} т · {o.body_display}{o.temperature && `, ${o.temperature}`}
+                {o.distance_km && ` · ${o.distance_km} км`}
+              </div>
+              <ProgressBar percent={o.progress.percent} />
+              <div className="text-[12px] text-quiet">
+                {fmtNum(o.progress.delivered_t, 3)} з {fmtNum(o.total_t, 3)} т · {o.progress.delivered_trips} з {o.planned_trips} рейсів
+              </div>
+              <div className="text-[12px]">
+                {o.carriers.length ? o.carriers.join(", ") : <span className="text-quiet">перевізників ще немає</span>}
+                {showRole && <span className="text-quiet"> · ваша роль: {o.my_roles.map((r) => ROLE_LABEL[r]).join(", ").toLowerCase()}</span>}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
       {data && (
         <div className="overflow-x-auto">
-          <table className="list min-w-[1000px]">
+          <table className="list hidden min-w-[1000px] lg:table">
             <thead>
               <tr>
                 <th>№</th>

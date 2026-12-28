@@ -40,7 +40,7 @@ export default function MapPageView() {
       </ControlPanel>
       <Loading error={error} loading={loading && !data} />
       {data && (
-        <div className="grid gap-4 p-4 lg:grid-cols-[1fr_360px]">
+        <div className="grid gap-4 p-3 sm:p-4 lg:grid-cols-[minmax(0,1fr)_360px]">
           <MapView markers={markers} height={560} />
           <section className="sheet p-0">
             <h2 className="border-b border-line px-3 py-2 text-[13px] font-semibold text-plum">У роботі: {trips.length}</h2>
@@ -49,7 +49,7 @@ export default function MapPageView() {
             ) : (
               <ul className="divide-y divide-line">
                 {trips.map((t) => (
-                  <li key={t.id} className="px-3 py-2">
+                  <li key={t.id} className="px-3 py-2 pointer-coarse:py-3">
                     <div className="flex items-center justify-between gap-2">
                       <Link href={`/cabinet/trips/${t.id}`} className="font-semibold">{t.ttn_number}</Link>
                       <Badge code={t.status}>{t.status_display}</Badge>

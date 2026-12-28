@@ -66,7 +66,7 @@ export default function OrderView() {
       </ControlPanel>
       {action.error && <p role="alert" className="border-b border-red-200 bg-red-50 px-4 py-2 text-red-800">{action.error}</p>}
 
-      <div className="flex flex-col gap-4 p-4">
+      <div className="flex flex-col gap-3 p-3 sm:gap-4 sm:p-4">
         <section className="sheet">
           <div className="mb-3 flex flex-wrap items-baseline gap-x-6 gap-y-1">
             <h2 className="text-[17px] font-semibold">{o.cargo_name}</h2>
@@ -116,14 +116,14 @@ export default function OrderView() {
         </section>
 
         <section className="sheet p-0">
-          <div className="flex gap-1 border-b border-line px-3" role="tablist">
+          <div className="flex gap-1 overflow-x-auto border-b border-line px-1 sm:px-3" role="tablist">
             {tabs.filter((t) => t.show).map((t) => (
               <button
                 key={t.key}
                 role="tab"
                 aria-selected={tab === t.key}
                 onClick={() => setTab(t.key)}
-                className={`-mb-px border-b-2 px-3 py-2 text-[13px] ${tab === t.key ? "border-teal font-semibold text-teal" : "border-transparent text-neutral-600 hover:text-neutral-900"}`}
+                className={`-mb-px shrink-0 border-b-2 px-3 whitespace-nowrap pointer-coarse:py-2.5 py-2 text-[13px] ${tab === t.key ? "border-teal font-semibold text-teal" : "border-transparent text-neutral-600 hover:text-neutral-900"}`}
               >
                 {t.label} <span className="text-quiet">{t.count}</span>
               </button>
@@ -132,7 +132,8 @@ export default function OrderView() {
 
           {tab === "allocations" &&
             (o.allocations.length ? (
-              <table className="list">
+              <div className="overflow-x-auto">
+              <table className="list min-w-[640px]">
                 <thead>
                   <tr>
                     <th>Перевізник</th>
@@ -201,6 +202,7 @@ export default function OrderView() {
                   })}
                 </tbody>
               </table>
+              </div>
             ) : (
               <Empty>Обсяг ще не розподілено між перевізниками.</Empty>
             ))}
@@ -212,7 +214,8 @@ export default function OrderView() {
           )}
           {tab === "offers" &&
             (o.offers.length ? (
-              <table className="list">
+              <div className="overflow-x-auto">
+              <table className="list min-w-[720px]">
                 <thead>
                   <tr>
                     <th>Перевізник</th>
@@ -280,6 +283,7 @@ export default function OrderView() {
                   ))}
                 </tbody>
               </table>
+              </div>
             ) : (
               <Empty>Пропозицій ще немає.</Empty>
             ))}

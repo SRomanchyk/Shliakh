@@ -42,7 +42,7 @@ type Finance = { commission_percent: number; customer: Section | null; carrier: 
 
 function Tile({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
-    <div className="sheet min-w-44 flex-1 p-3">
+    <div className="sheet min-w-40 flex-1 p-3">
       <div className="text-[12px] text-quiet">{label}</div>
       <div className="text-[18px] font-semibold">{value}</div>
       {hint && <div className="text-[11px] text-quiet">{hint}</div>}
@@ -72,7 +72,7 @@ export default function FinanceView() {
   return (
     <>
       <ControlPanel title={asCustomer ? "Фінанси" : "Виплати"}>
-        <div className="flex gap-1" role="group" aria-label="Фільтр оплат">
+        <div className="flex flex-wrap gap-1" role="group" aria-label="Фільтр оплат">
           {Object.entries(FILTERS).map(([k, label]) => (
             <button key={k} className={filter === k ? "btn" : "btn-secondary"} onClick={() => setFilter(k as keyof typeof FILTERS)}>
               {label}
@@ -82,7 +82,7 @@ export default function FinanceView() {
       </ControlPanel>
       {action.error && <p role="alert" className="border-b border-red-200 bg-red-50 px-4 py-2 text-red-800">{action.error}</p>}
 
-      <div className="space-y-3 p-4">
+      <div className="space-y-3 p-3 sm:p-4">
         {asCustomer ? (
           <div className="flex flex-wrap gap-3">
             <Tile label="Потрібно зарезервувати" value={fmtUah(t.awaiting ?? 0)} hint="фрахт + комісія за планом" />
@@ -111,7 +111,7 @@ export default function FinanceView() {
 
         <div className="sheet overflow-x-auto">
           {rows.length ? (
-            <table className="list">
+            <table className="list min-w-[1000px]">
               <thead>
                 <tr>
                   <th>ТТН</th>
