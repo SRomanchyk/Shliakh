@@ -2,18 +2,30 @@
 
 Водій не має облікового запису: він входить за особистим посиланням /d/<токен>.
 Токен — єдиний ключ, тому сесія Django тут не потрібна. Водій бачить і змінює лише свої рейси.
+
+Поганий зв'язок. Телефон складає дії водія в чергу й надсилає їх, коли з'являється мережа. Тому кожна дія
+несе «client_id» (ідентифікатор, який телефон дав дії) і «at» (коли водій натиснув кнопку). Повторне
+надсилання тієї самої дії нічого не змінює й відповідає як на успішну («duplicate»: true).
 """
 
+import datetime
+import re
+
 from django.core.exceptions import ValidationError
+from django.db import IntegrityError, transaction
+from django.db.models import Max
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from rest_framework import status
 from rest_framework.decorators import api_view, authentication_classes, parser_classes, permission_classes
 from rest_framework.parsers import JSONParser, MultiPartParser
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
+from accounts import throttle
+from companies.models import Membership
 from fleet.models import DriverAccess
 from tracking.models import Position
 from tracking.services import estimate_eta, record_position
@@ -26,10 +38,73 @@ from .actions import parse_weight, validation_errors
 ACTIVE = [Trip.Status.PLANNED, Trip.Status.LOADING, Trip.Status.IN_TRANSIT, Trip.Status.UNLOADING]
 PHOTO_MAX_MB = 10
 
+CLIENT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,40}$")
+# Годинник телефона може трохи поспішати — до 5 хв вважаємо «щойно».
+CLOCK_SKEW = datetime.timedelta(minutes=5)
+# Дію, що пролежала в телефоні понад 3 доби, не приймаємо: рейс за цей час уже мав змінитися.
+MAX_ACTION_AGE = datetime.timedelta(hours=72)
+STATUS_STEPS = {"arrive_loading", "load", "arrive_unloading", "deliver"}
 
-def _access(token: str) -> DriverAccess:
+
+def client_time(value, now=None) -> datetime.datetime:
+    """Час дії з телефона: коли водій натиснув кнопку. Без часу — зараз."""
+    now = now or timezone.now()
+    if value in (None, ""):
+        return now
+    try:
+        at = parse_datetime(str(value))
+    except ValueError:
+        at = None
+    if at is None:
+        raise ValidationError("Некоректний час дії.")
+    if timezone.is_naive(at):
+        at = timezone.make_aware(at)
+    if at > now + CLOCK_SKEW:
+        raise ValidationError("Час дії в майбутньому: перевірте дату й час на телефоні.")
+    if at < now - MAX_ACTION_AGE:
+        raise ValidationError("Дію записано на телефоні понад 3 доби тому — її не прийнято. Повідомте диспетчера.")
+    return min(at, now)
+
+
+def _client_id(data) -> str:
+    cid = str(data.get("client_id") or "").strip()
+    if cid and not CLIENT_ID_RE.match(cid):
+        raise ValidationError("Некоректний ідентифікатор дії.")
+    return cid
+
+
+def _check_photo(photo):
+    if not (photo.content_type or "").startswith("image/"):
+        raise ValidationError("Потрібне зображення (фото талону, пломби чи вантажу).")
+    if photo.size > PHOTO_MAX_MB * 1024 * 1024:
+        raise ValidationError(f"Фото більше {PHOTO_MAX_MB} МБ.")
+
+
+def _dispatcher(acc: DriverAccess):
+    """Кому дзвонить водій. Спершу — диспетчер перевізника з телефоном (бажано той, хто надіслав водієві
+    посилання: він і веде цього водія), інакше — загальний телефон компанії."""
+    carrier = acc.driver.carrier
+    staff = (Membership.objects.filter(company=carrier, position=Membership.Position.DISPATCHER, is_active=True,
+                                       user__is_active=True)
+             .exclude(user__phone="").select_related("user"))
+    m = (staff.filter(user_id=acc.created_by_id).first() if acc.created_by_id else None) or staff.order_by("id").first()
+    if m:
+        name = " ".join(p for p in (m.user.first_name, m.user.last_name) if p) or "Диспетчер"
+        return {"name": name, "phone": m.user.phone}
+    if carrier.phone:
+        return {"name": str(carrier), "phone": carrier.phone}
+    return None
+
+
+def _access(token: str, request=None) -> DriverAccess:
+    # Захист від перебору посилань: до 20 недійсних з однієї IP за 15 хв, далі 429.
+    ip = throttle.by_ip(request) if request is not None else None
+    if ip:
+        throttle.ensure_allowed((throttle.DRIVER_TOKEN_IP, ip))
     acc = DriverAccess.find(token)
     if acc is None:
+        if ip:
+            throttle.DRIVER_TOKEN_IP.fail(ip)
         raise Http404("Посилання недійсне або відкликане. Попросіть диспетчера надіслати нове.")
     acc.last_seen_at = timezone.now()
     acc.save(update_fields=["last_seen_at"])
@@ -63,7 +138,7 @@ def _trip(t: Trip) -> dict:
 @permission_classes([AllowAny])
 def driver_home(request, token):
     """Д-1. Мої рейси: поточні й заплановані, плюс кілька останніх виконаних."""
-    acc = _access(token)
+    acc = _access(token, request)
     qs = Trip.objects.filter(driver=acc.driver).select_related(
         "allocation__order__loading_point", "allocation__order__unloading_point",
         "allocation__order__customer", "allocation__order__consignee", "tractor", "trailer",
@@ -73,6 +148,7 @@ def driver_home(request, token):
     d = acc.driver
     return Response({
         "driver": {"name": d.full_name, "carrier": str(d.carrier), "carrier_phone": d.carrier.phone},
+        "dispatcher": _dispatcher(acc),
         "trips": [_trip(t) for t in current],
         "recent": [_trip(t) for t in recent],
     })
@@ -84,53 +160,103 @@ def driver_home(request, token):
 @parser_classes([JSONParser, MultiPartParser])
 @validation_errors
 def driver_step(request, token, pk, step):
-    """Д-2…Д-4. Кнопки водія. Перехід між статусами перевіряють функції trips/services.py."""
-    acc = _access(token)
+    """Д-2…Д-4. Кнопки водія. Перехід між статусами перевіряють функції trips/services.py.
+
+    Стійка до повтору: дія з тим самим client_id виконується лише раз (див. опис модуля).
+    """
+    acc = _access(token, request)
     trip = get_object_or_404(Trip.objects.filter(driver=acc.driver), pk=pk)
     data = request.data
+    known = STATUS_STEPS | {"sign", "delay", "incident", "position", "photo"}
+    if step not in known:
+        return Response({"detail": "Невідома дія."}, status=status.HTTP_404_NOT_FOUND)
 
-    if step == "arrive_loading":
-        trip_services.arrive_loading(trip)
-    elif step == "load":
-        trip_services.load(trip, parse_weight(data.get("weight")), (data.get("ticket") or "").strip()[:30])
-    elif step == "arrive_unloading":
-        trip_services.arrive_unloading(trip)
-    elif step == "deliver":
-        trip_services.deliver(trip, parse_weight(data.get("weight")), (data.get("ticket") or "").strip()[:30])
+    cid = _client_id(data)
+    if cid and step != "position" and trip.events.filter(client_id=cid).exists():
+        return _duplicate(trip)
+    at = client_time(data.get("at"))
+
+    try:
+        with transaction.atomic():
+            result = _do_step(trip, step, data, request.FILES, at, cid)
+    except IntegrityError:
+        # Дві копії однієї дії прийшли одночасно: першу записано, друга — повтор
+        if cid and trip.events.filter(client_id=cid).exists():
+            trip.refresh_from_db()
+            return _duplicate(trip)
+        raise
+    if result is not None:
+        return result
+    trip.refresh_from_db()
+    return Response(_trip(trip))
+
+
+def _duplicate(trip: Trip):
+    return Response({**_trip(trip), "duplicate": True})
+
+
+def _not_before_last_status(trip: Trip, at):
+    """Крок рейсу не може бути раніше за попередній (годинник телефона могли перевести)."""
+    last = trip.events.filter(kind=TripEvent.Kind.STATUS).aggregate(m=Max("at"))["m"]
+    return max(at, last) if last else at
+
+
+def _do_step(trip: Trip, step: str, data, files, at, cid: str):
+    if step in STATUS_STEPS:
+        at = _not_before_last_status(trip, at)
+        ticket = (data.get("ticket") or "").strip()[:30]
+        if step == "arrive_loading":
+            trip_services.arrive_loading(trip, at=at)
+        elif step == "load":
+            trip_services.load(trip, parse_weight(data.get("weight")), ticket, at=at)
+        elif step == "arrive_unloading":
+            trip_services.arrive_unloading(trip, at=at)
+        else:
+            trip_services.deliver(trip, parse_weight(data.get("weight")), ticket, at=at)
+        if cid:
+            event = trip.events.filter(kind=TripEvent.Kind.STATUS).order_by("-id").first()
+            event.client_id = cid
+            event.save(update_fields=["client_id"])
     elif step == "sign":
-        trip_services.sign_ttn(trip, "driver")  # Д-5: Дія.Підпис підключимо пізніше
+        trip_services.sign_ttn(trip, "driver")  # Д-5: Дія.Підпис підключимо пізніше; лише з мережею
     elif step == "delay":
-        minutes = int(data.get("minutes") or 0)
+        try:
+            minutes = int(data.get("minutes") or 0)
+        except (TypeError, ValueError):
+            minutes = 0
         if not 5 <= minutes <= 24 * 60:
             raise ValidationError("Затримка — від 5 хвилин до доби.")
-        trip_services.report_delay(trip, minutes, (data.get("reason") or "").strip()[:200] or "Затримка")
+        trip_services.report_delay(trip, minutes, (data.get("reason") or "").strip()[:200] or "Затримка",
+                                   at=at, client_id=cid)
+    elif step == "incident":
+        photo = files.get("photo")
+        if photo:
+            _check_photo(photo)
+        trip_services.report_incident(trip, str(data.get("kind") or ""), (data.get("note") or "")[:300],
+                                      photo=photo, at=at, client_id=cid)
     elif step == "position":
         try:
             # Телефон дає 15+ знаків після коми; у базі — 6 (точність ~10 см)
             lat, lng = round(float(data.get("lat")), 6), round(float(data.get("lng")), 6)
+            speed = data.get("speed_kmh")
+            speed = round(float(speed)) if speed not in (None, "") else None
         except (TypeError, ValueError):
             raise ValidationError("Немає координат.")
-        speed = data.get("speed_kmh")
-        record_position(trip, lat, lng, speed_kmh=round(float(speed)) if speed not in (None, "") else None,
-                        source=Position.Source.APP)
+        # GPS-точка з телефона має свій час; та сама точка вдруге — повтор
+        if data.get("at") and Position.objects.filter(trip=trip, at=at).exists():
+            return Response({"ok": True, "duplicate": True})
+        record_position(trip, lat, lng, at=at, speed_kmh=speed, source=Position.Source.APP)
         return Response({"ok": True})
     elif step == "photo":
-        photo = request.FILES.get("photo")
+        photo = files.get("photo")
         if not photo:
             raise ValidationError("Оберіть фото.")
-        if not (photo.content_type or "").startswith("image/"):
-            raise ValidationError("Потрібне зображення (фото талону, пломби чи вантажу).")
-        if photo.size > PHOTO_MAX_MB * 1024 * 1024:
-            raise ValidationError(f"Фото більше {PHOTO_MAX_MB} МБ.")
+        _check_photo(photo)
         TripEvent.objects.create(
-            trip=trip, kind=TripEvent.Kind.PHOTO, at=timezone.now(), photo=photo,
-            note=(data.get("note") or "Фото").strip()[:300],
+            trip=trip, kind=TripEvent.Kind.PHOTO, at=at, photo=photo,
+            note=(data.get("note") or "Фото").strip()[:300], client_id=cid,
         )
-    else:
-        return Response({"detail": "Невідома дія."}, status=status.HTTP_404_NOT_FOUND)
-
-    trip.refresh_from_db()
-    return Response(_trip(trip))
+    return None
 
 
 # --- Кабінет перевізника: запрошення водія (А-3) -------------------------------------------

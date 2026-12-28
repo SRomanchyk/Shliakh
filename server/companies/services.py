@@ -43,6 +43,37 @@ def set_accreditation(company: Company, level: int, user, reason: str = "") -> C
     return company
 
 
+# --- Блокування компанії оператором (ОП-2) ----------------------------------------------------
+
+def _reason(text: str, what: str) -> str:
+    text = (text or "").strip()
+    if not text:
+        raise ValidationError(f"Вкажіть причину {what}: її побачать працівники компанії й інші оператори.")
+    return text[:300]
+
+
+@transaction.atomic
+def block_company(company: Company, reason: str, user) -> Company:
+    """Заблокувати компанію: працівники входять і бачать кабінет, але нічого не змінюють і не торгують;
+    її відкриті замовлення зникають з ринку. Причину бачать працівники компанії."""
+    reason = _reason(reason, "блокування")
+    company.blocked_at, company.blocked_by, company.block_reason = timezone.now(), user, reason
+    company.save(update_fields=["blocked_at", "blocked_by", "block_reason", "updated_at"])
+    log(user, "company_blocked", company, f"Компанію заблоковано оператором. Причина: {reason}", company=company)
+    return company
+
+
+@transaction.atomic
+def unblock_company(company: Company, reason: str, user) -> Company:
+    reason = _reason(reason, "розблокування")
+    was = company.block_reason
+    company.blocked_at, company.blocked_by, company.block_reason = None, None, ""
+    company.save(update_fields=["blocked_at", "blocked_by", "block_reason", "updated_at"])
+    log(user, "company_unblocked", company,
+        f"Компанію розблоковано. Причина: {reason}{f' (було заблоковано: {was})' if was else ''}", company=company)
+    return company
+
+
 def upload_document(company: Company, user, kind: str, file, number: str = "", valid_to=None) -> CompanyDocument:
     doc = CompanyDocument(company=company, kind=kind, file=file, number=number, valid_to=valid_to, uploaded_by=user)
     doc.full_clean()

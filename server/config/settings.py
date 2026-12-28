@@ -13,6 +13,7 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 from pathlib import Path
 
 import environ
+from django.core.exceptions import ImproperlyConfigured
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -137,35 +138,155 @@ STATICFILES_DIRS = [BASE_DIR / 'static']
 
 # Завантажені файли (скани документів). Папка media/ не потрапляє в Git.
 MEDIA_URL = 'media/'
-MEDIA_ROOT = BASE_DIR / 'media'
+MEDIA_ROOT = env.path('DJANGO_MEDIA_ROOT', default=BASE_DIR / 'media')
+STATIC_ROOT = env.path('DJANGO_STATIC_ROOT', default=BASE_DIR / 'staticfiles')  # для collectstatic на сервері
+
+# Прямих посилань на media/ немає: file.url веде на маршрут лише для оператора (config/storage.py),
+# кабінети віддають файли через свої маршрути з перевіркою прав (api/media_views.py).
+STORAGES = {
+    'default': {'BACKEND': 'config.storage.ProtectedMediaStorage'},
+    'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'},
+}
+
+# Хто фізично віддає файл після перевірки прав:
+#   django — сам Django (розробка, невеликий сервер);
+#   nginx — nginx за заголовком X-Accel-Redirect (internal-локація MEDIA_ACCEL_PREFIX → папка media/);
+#   sendfile — Apache mod_xsendfile / Caddy / lighttpd за заголовком X-Sendfile.
+MEDIA_SERVE = env.str('DJANGO_MEDIA_SERVE', default='django')
+if MEDIA_SERVE not in ('django', 'nginx', 'sendfile'):
+    raise ImproperlyConfigured("DJANGO_MEDIA_SERVE: допустимі значення django, nginx, sendfile.")
+MEDIA_ACCEL_PREFIX = env.str('DJANGO_MEDIA_ACCEL_PREFIX', default='/protected-media/')
 
 
 # Email
 # https://docs.djangoproject.com/en/6.1/topics/email/#topic-email-configuration
 
-MAILERS = {
-    'default': {
-        'BACKEND': 'django.core.mail.backends.console.EmailBackend',
-    },
-}
+# За замовчуванням листи лише друкуються в консоль сервера. Для справжньої пошти (SMTP) — EMAIL_HOST у .env.
+# (Назви змінних у .env звичні — EMAIL_HOST тощо, але в налаштуваннях Django 6.1 вони живуть лише в MAILERS.)
+_email_host = env.str('EMAIL_HOST', default='')
+if _email_host:
+    MAILERS = {
+        'default': {
+            'BACKEND': 'django.core.mail.backends.smtp.EmailBackend',
+            'OPTIONS': {
+                'host': _email_host,
+                'port': env.int('EMAIL_PORT', default=587),
+                'username': env.str('EMAIL_HOST_USER', default=''),
+                'password': env.str('EMAIL_HOST_PASSWORD', default=''),
+                'use_tls': env.bool('EMAIL_USE_TLS', default=True),
+                'use_ssl': env.bool('EMAIL_USE_SSL', default=False),
+                'timeout': env.int('EMAIL_TIMEOUT', default=10),
+            },
+        },
+    }
+else:
+    MAILERS = {
+        'default': {
+            'BACKEND': 'django.core.mail.backends.console.EmailBackend',
+        },
+    }
 
 # Від кого листи платформи (запрошення колег). Адреса — у .env.
 DEFAULT_FROM_EMAIL = env.str('DEFAULT_FROM_EMAIL', default='noreply@localhost')
+SERVER_EMAIL = env.str('SERVER_EMAIL', default=DEFAULT_FROM_EMAIL)  # від кого листи про помилки
+# Кому надсилати листи про помилки сервера (500): адреси через кому. Порожньо — не надсилати.
+ADMINS = env.list('DJANGO_ADMINS', default=[])
+EMAIL_SUBJECT_PREFIX = '[Шлях] '
+
+
+# Журнал (лог) сервера: попередження й помилки — у консоль; якщо задано DJANGO_LOG_FILE — ще й у файл
+# (до 10 МБ, 5 старих копій). Листи про помилки — якщо задано DJANGO_ADMINS.
+LOG_LEVEL = env.str('DJANGO_LOG_LEVEL', default='INFO')
+LOG_FILE = env.str('DJANGO_LOG_FILE', default='')
+LOG_HANDLERS = ['console'] + (['file'] if LOG_FILE else [])
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'formatters': {
+        'plain': {'format': '{asctime} {levelname} {name}: {message}', 'style': '{'},
+    },
+    'filters': {
+        'require_debug_false': {'()': 'django.utils.log.RequireDebugFalse'},
+    },
+    'handlers': {
+        'console': {'class': 'logging.StreamHandler', 'formatter': 'plain'},
+        'mail_admins': {
+            'class': 'django.utils.log.AdminEmailHandler',
+            'level': 'ERROR',
+            'filters': ['require_debug_false'],
+        },
+        **({'file': {
+            'class': 'logging.handlers.RotatingFileHandler',
+            'filename': LOG_FILE,
+            'maxBytes': 10 * 1024 * 1024,
+            'backupCount': 5,
+            'encoding': 'utf-8',
+            'formatter': 'plain',
+        }} if LOG_FILE else {}),
+    },
+    'root': {'handlers': LOG_HANDLERS, 'level': 'WARNING'},
+    'loggers': {
+        'django': {'handlers': LOG_HANDLERS, 'level': LOG_LEVEL, 'propagate': False},
+        'django.request': {'handlers': [*LOG_HANDLERS, 'mail_admins'], 'level': 'ERROR', 'propagate': False},
+        'django.security': {'handlers': [*LOG_HANDLERS, 'mail_admins'], 'level': 'WARNING', 'propagate': False},
+    },
+}
 
 
 # API для кабінетів (Next.js). Кабінети працюють через той самий домен (проксі Next.js),
 # тому вхід — звичайна сесія Django з захистом CSRF.
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': ['rest_framework.authentication.SessionAuthentication'],
-    'DEFAULT_PERMISSION_CLASSES': ['rest_framework.permissions.IsAuthenticated'],
+    # NotBlocked: працівникам заблокованої оператором компанії — лише перегляд (ОП-2).
+    'DEFAULT_PERMISSION_CLASSES': ['rest_framework.permissions.IsAuthenticated', 'api.access.NotBlocked'],
     'DEFAULT_RENDERER_CLASSES': ['rest_framework.renderers.JSONRenderer'],
     'COERCE_DECIMAL_TO_STRING': False,
 }
 
-# Звідки дозволено надсилати форми й запити з токеном CSRF: адреса кабінетів Next.js.
 # Комісія платформи, % від фрахту; сплачує замовник понад фрахт (рішення 26.12.2026)
 PLATFORM_COMMISSION_PERCENT = env.str('PLATFORM_COMMISSION_PERCENT', default='3')
 
+# Звідки дозволено надсилати форми й запити з токеном CSRF: адреса кабінетів Next.js.
 CSRF_TRUSTED_ORIGINS = env.list(
     'CSRF_TRUSTED_ORIGINS', default=['http://localhost:3000', 'http://127.0.0.1:3000']
 )
+
+
+# --- Захист для роботи в інтернеті -----------------------------------------------------------
+# Вмикається сам, коли DJANGO_DEBUG=False; кожне значення можна змінити в .env.
+# Перевірка: python manage.py check --deploy (див. docs/docker.md, «Перед виходом в інтернет»).
+PRODUCTION = not DEBUG
+
+# Перенаправляти http:// на https://. За nginx, який сам приймає HTTPS, потрібен ще
+# DJANGO_SECURE_PROXY_SSL_HEADER, інакше Django не знає, що запит був захищеним, і зациклиться.
+SECURE_SSL_REDIRECT = env.bool('DJANGO_SECURE_SSL_REDIRECT', default=PRODUCTION)
+# Напр. "HTTP_X_FORWARDED_PROTO,https" — лише якщо вебсервер перед Django завжди ставить цей заголовок.
+_proxy_header = env.list('DJANGO_SECURE_PROXY_SSL_HEADER', default=[])
+if _proxy_header:
+    if len(_proxy_header) != 2:
+        raise ImproperlyConfigured('DJANGO_SECURE_PROXY_SSL_HEADER: формат "HTTP_X_FORWARDED_PROTO,https".')
+    SECURE_PROXY_SSL_HEADER = tuple(_proxy_header)
+USE_X_FORWARDED_HOST = env.bool('DJANGO_USE_X_FORWARDED_HOST', default=False)
+
+# Кукі входу й CSRF — лише через HTTPS.
+SESSION_COOKIE_SECURE = env.bool('DJANGO_SESSION_COOKIE_SECURE', default=PRODUCTION)
+CSRF_COOKIE_SECURE = env.bool('DJANGO_CSRF_COOKIE_SECURE', default=PRODUCTION)
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SAMESITE = 'Lax'
+CSRF_COOKIE_SAMESITE = 'Lax'
+
+# HSTS: браузер пам'ятає «цей сайт лише через HTTPS» на вказаний час (рік).
+# Увага: вимкнути назад швидко не вийде — браузери пам'ятатимуть до кінця строку.
+SECURE_HSTS_SECONDS = env.int('DJANGO_SECURE_HSTS_SECONDS', default=31536000 if PRODUCTION else 0)
+SECURE_HSTS_INCLUDE_SUBDOMAINS = env.bool('DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS', default=PRODUCTION)
+# Preload — запис домену в список браузерів «лише HTTPS» назавжди; окреме рішення власника домену.
+SECURE_HSTS_PRELOAD = env.bool('DJANGO_SECURE_HSTS_PRELOAD', default=False)
+
+SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_REFERRER_POLICY = 'same-origin'
+SECURE_CROSS_ORIGIN_OPENER_POLICY = 'same-origin'
+X_FRAME_OPTIONS = 'DENY'
+
+# Попередження check --deploy, які свідомо не вмикаємо за замовчуванням (пояснення — docs/docker.md):
+#   security.W021 — HSTS preload (див. вище).
+SILENCED_SYSTEM_CHECKS = env.list('DJANGO_SILENCED_SYSTEM_CHECKS', default=['security.W021'])

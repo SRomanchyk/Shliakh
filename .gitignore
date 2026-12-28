@@ -9,6 +9,7 @@ __pycache__/
 *.pyc
 db.sqlite3
 media/
+staticfiles/
 
 # Службові файли
 .DS_Store

@@ -13,6 +13,7 @@ from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.db.models import Sum
+from django.utils import timezone
 
 from fleet.models import Driver, Tractor, Trailer
 from orders.models import Allocation, num
@@ -225,9 +226,18 @@ class TripEvent(models.Model):
         PHOTO = "photo", "Фото"
         INCIDENT = "incident", "Інцидент"
         NOTE = "note", "Примітка"
+        # Інциденти від водія (Д-4). ДТП і поломка — термінові: позначені «⚠» у журналі.
+        ACCIDENT = "accident", "⚠ ДТП"
+        BREAKDOWN = "breakdown", "⚠ Поломка"
+        LOADING_ISSUE = "loading_issue", "Проблема на завантаженні"
+        UNLOADING_ISSUE = "unloading_issue", "Проблема на вивантаженні"
+
+    # Що водій може повідомити кнопкою «Проблема»; «Інцидент» — це «Інше»
+    INCIDENT_KINDS = [Kind.ACCIDENT, Kind.BREAKDOWN, Kind.LOADING_ISSUE, Kind.UNLOADING_ISSUE, Kind.INCIDENT]
+    URGENT_KINDS = [Kind.ACCIDENT, Kind.BREAKDOWN]
 
     trip = models.ForeignKey(Trip, on_delete=models.CASCADE, related_name="events", verbose_name="рейс")
-    kind = models.CharField("вид", max_length=10, choices=Kind.choices)
+    kind = models.CharField("вид", max_length=16, choices=Kind.choices)
     status = models.CharField("новий статус", max_length=12, choices=Trip.Status.choices, blank=True)
     at = models.DateTimeField("час")
     note = models.CharField("опис", max_length=300, blank=True)
@@ -238,11 +248,23 @@ class TripEvent(models.Model):
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, verbose_name="хто"
     )
+    # Дії з телефона водія можуть дійти із запізненням (немає зв'язку) і повторно. Телефон дає кожній дії
+    # свій ідентифікатор: друга спроба з тим самим ідентифікатором не створює дубліката.
+    # «at» — коли водій натиснув кнопку, «received_at» — коли подія дійшла на сервер.
+    client_id = models.CharField("ідентифікатор дії з телефона", max_length=40, blank=True, default="",
+                                 editable=False)
+    received_at = models.DateTimeField("отримано сервером", null=True, blank=True, default=timezone.now,
+                                       editable=False)
 
     class Meta:
         verbose_name = "подія рейсу"
         verbose_name_plural = "події рейсів"
         ordering = ["trip", "at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["trip", "client_id"], condition=~models.Q(client_id=""), name="tripevent_client_id_once",
+            ),
+        ]
 
     def __str__(self):
         return f"{self.trip}: {self.get_kind_display()} {self.at:%d.%m %H:%M}"

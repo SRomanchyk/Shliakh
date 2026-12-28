@@ -14,6 +14,8 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
 
+from integrations.bank import get_gateway
+from integrations.base import IntegrationError
 from orders.models import Allocation, Order
 from trips.models import Trip
 
@@ -90,7 +92,11 @@ def can_reserve(trip: Trip) -> bool:
 
 @transaction.atomic
 def reserve(trip: Trip, user=None) -> TripPayment:
-    """Резерв оплати рейсу замовником (імітація банку)."""
+    """Резерв оплати рейсу замовником через адаптер банку (integrations.bank).
+
+    За замовчуванням адаптер — імітація (резерв завжди успішний); справжній банк вмикається
+    налаштуванням INTEGRATION_BANK_BACKEND.
+    """
     trip = Trip.objects.select_for_update().select_related("allocation__order").get(pk=trip.pk)
     if payment_of(trip):
         raise ValidationError("Оплату цього рейсу вже зарезервовано.")
@@ -99,6 +105,10 @@ def reserve(trip: Trip, user=None) -> TripPayment:
     if trip.allocation.contract_status != Allocation.ContractStatus.SIGNED:
         raise ValidationError("Спершу обидві сторони мають підписати договір-заявку.")
     a = amounts(trip)
+    try:
+        get_gateway().reserve(str(trip.ttn_number), a["total"], payer=user)
+    except IntegrationError as exc:
+        raise ValidationError(f"Банк не зарезервував оплату: {exc}") from exc
     return TripPayment.objects.create(
         trip=trip, commission_percent=a["percent"], reserved_amount=a["total"], reserved_by=user,
     )

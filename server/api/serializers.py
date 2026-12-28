@@ -268,10 +268,15 @@ class OrderDetailSerializer(OrderListSerializer):
 
 class TripEventSerializer(serializers.ModelSerializer):
     kind_display = serializers.CharField(source="get_kind_display")
+    has_photo = serializers.SerializerMethodField()
 
     class Meta:
         model = TripEvent
-        fields = ["id", "kind", "kind_display", "status", "at", "note", "delay_min"]
+        fields = ["id", "kind", "kind_display", "status", "at", "note", "delay_min", "has_photo"]
+
+    def get_has_photo(self, obj) -> bool:
+        # Сам файл віддає лише захищений маршрут api:trip-event-photo.
+        return bool(obj.photo)
 
 
 class DisputeSerializer(serializers.ModelSerializer):

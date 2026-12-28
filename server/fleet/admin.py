@@ -1,7 +1,9 @@
 from django.contrib import admin
 from django.utils.timezone import localdate
 
-from .models import Driver, DriverAccess, DriverAssignment, Tractor, Trailer, TrailerCoupling
+from .models import (
+    BodyType, Driver, DriverAccess, DriverAssignment, LicenseCategory, Tractor, Trailer, TrailerCoupling,
+)
 
 VEHICLE_FIELDSETS = [
     ("Свідоцтво про реєстрацію", {"fields": ["reg_cert_number", "reg_cert_scan"]}),
@@ -104,3 +106,29 @@ class DriverAccessAdmin(admin.ModelAdmin):
 
     def has_add_permission(self, request):
         return False
+
+
+class CatalogAdmin(admin.ModelAdmin):
+    """Довідник оператора (ОП-4). Код після створення не змінюється й запис не видаляється:
+    на код посилаються причепи, замовлення й водії. Замість видалення — зняти «активний»."""
+
+    list_display = ["name", "code", "is_active", "sort_order"]
+    list_editable = ["is_active", "sort_order"]
+    list_filter = ["is_active"]
+    search_fields = ["name", "code"]
+
+    def get_readonly_fields(self, request, obj=None):
+        return ["code"] if obj else []
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(BodyType)
+class BodyTypeAdmin(CatalogAdmin):
+    pass
+
+
+@admin.register(LicenseCategory)
+class LicenseCategoryAdmin(CatalogAdmin):
+    pass

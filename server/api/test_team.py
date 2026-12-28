@@ -5,6 +5,7 @@ from datetime import timedelta
 
 from django.contrib.auth import get_user_model
 from django.core import mail
+from django.core.cache import cache
 from django.core.management import call_command
 from django.test import TestCase
 from django.urls import reverse
@@ -33,6 +34,9 @@ class TeamTests(TestCase):
         cls.colleague_m = Membership.objects.create(
             user=cls.colleague, company=cls.agro, position=Membership.Position.ACCOUNTANT
         )
+
+    def setUp(self):
+        cache.clear()  # лічильники захисту від перебору — з чистого аркуша
 
     def login(self, user):
         self.client.force_login(user if isinstance(user, User) else User.objects.get(email=user))

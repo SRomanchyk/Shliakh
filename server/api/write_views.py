@@ -8,11 +8,9 @@
 Кожна зміна пишеться в журнал (ОП-5) з компанією, чиїх даних вона стосується.
 """
 
-import os
-
 from django.core.exceptions import ValidationError
 from django.db import models, transaction
-from django.http import FileResponse, Http404
+from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import status
@@ -30,6 +28,7 @@ from trips.models import Trip
 
 from . import access, serializers as s
 from .actions import acting_company, validation_errors
+from .media_views import serve_file
 
 PARSERS = [JSONParser, MultiPartParser, FormParser]
 TRUE = {"1", "true", "on", "yes", "так"}
@@ -207,10 +206,7 @@ def fleet_scan(request, kind, pk, field):
     if kind not in FLEET or field not in FLEET[kind][3]:
         raise Http404
     obj = get_object_or_404(FLEET[kind][1](request.user), pk=pk)
-    file = getattr(obj, field)
-    if not file:
-        raise Http404
-    return FileResponse(file.open("rb"), filename=os.path.basename(file.name))
+    return serve_file(getattr(obj, field))
 
 
 # --- Прив'язки з періодами (А-4) -----------------------------------------------------------

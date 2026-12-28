@@ -12,6 +12,8 @@ from django.db import transaction
 from django.utils import timezone
 
 from audit.services import log
+from integrations.base import IntegrationError
+from integrations.signature import SignatureRequest, get_signer
 from orders.models import Order
 
 from .models import Dispute, Trip, TripEvent, order_progress
@@ -102,14 +104,46 @@ def complete_order_if_done(order: Order) -> bool:
     return False
 
 
-def report_delay(trip: Trip, minutes: int, reason: str, user=None) -> TripEvent:
+def report_delay(trip: Trip, minutes: int, reason: str, user=None, at=None, client_id: str = "") -> TripEvent:
     if trip.status not in Trip.ACTIVE + [S.PLANNED]:
         raise ValidationError("Затримку можна повідомити лише для рейсу, що ще не завершено.")
     if trip.eta_unloading_at:
         trip.eta_unloading_at += datetime.timedelta(minutes=minutes)
         trip.save(update_fields=["eta_unloading_at"])
-    return TripEvent.objects.create(trip=trip, kind=TripEvent.Kind.DELAY, at=timezone.now(),
-                                    delay_min=minutes, note=reason, created_by=user)
+    return TripEvent.objects.create(trip=trip, kind=TripEvent.Kind.DELAY, at=at or timezone.now(),
+                                    delay_min=minutes, note=reason, created_by=user, client_id=client_id)
+
+
+INCIDENT_DEFAULT_NOTE = {
+    TripEvent.Kind.ACCIDENT: "ДТП",
+    TripEvent.Kind.BREAKDOWN: "Поломка",
+    TripEvent.Kind.LOADING_ISSUE: "Проблема на завантаженні",
+    TripEvent.Kind.UNLOADING_ISSUE: "Проблема на вивантаженні",
+}
+
+
+def report_incident(trip: Trip, kind: str, note: str = "", photo=None, user=None, at=None,
+                    client_id: str = "") -> TripEvent:
+    """Д-4. Інцидент у рейсі: ДТП, поломка, проблема на завантаженні/вивантаженні (черга, відмова) чи інше.
+
+    Пишеться в журнал рейсу — його бачать перевізник, замовник, відправник і одержувач.
+    Статус рейсу не змінюється: що робити далі, вирішують диспетчер і сторони (за потреби — спір).
+    """
+    if kind not in TripEvent.INCIDENT_KINDS:
+        raise ValidationError("Невідомий вид проблеми.")
+    if trip.status not in Trip.ACTIVE + [S.PLANNED]:
+        raise ValidationError("Про проблему можна повідомити лише в рейсі, що ще не завершено.")
+    note = (note or "").strip()
+    if kind == TripEvent.Kind.INCIDENT and not note and not photo:
+        raise ValidationError("Опишіть, що сталося.")
+    event = TripEvent.objects.create(
+        trip=trip, kind=kind, at=at or timezone.now(), note=(note or INCIDENT_DEFAULT_NOTE.get(kind, ""))[:300],
+        photo=photo or "", created_by=user, client_id=client_id,
+    )
+    if kind in TripEvent.URGENT_KINDS:
+        log(user, "trip_incident", trip, f"{event.get_kind_display()}: {event.note}"[:300],
+            company=trip.allocation.carrier)
+    return event
 
 
 SIGN_SIDES = {
@@ -122,7 +156,11 @@ SIGN_SIDES = {
 
 @transaction.atomic
 def sign_ttn(trip: Trip, side: str, user=None) -> Trip:
-    """Підпис е-ТТН стороною (імітація). Точка підключення Вчасно ЕДО / Дія.Підпис — тут."""
+    """Підпис е-ТТН стороною через адаптер підпису (integrations.signature).
+
+    За замовчуванням адаптер — імітація (позначка часу); Дія.Підпис / ID.GOV.UA вмикаються
+    налаштуванням INTEGRATION_SIGNATURE_BACKEND.
+    """
     field, allowed, label = SIGN_SIDES[side]
     if getattr(trip, field):
         raise ValidationError("Ця сторона вже підписала документ.")
@@ -131,7 +169,14 @@ def sign_ttn(trip: Trip, side: str, user=None) -> Trip:
             "Е-ТТН підписують після завантаження." if side != "consignee"
             else "Одержувач підписує після приймання вантажу."
         )
-    at = timezone.now()
+    try:
+        signed = get_signer().sign(SignatureRequest(
+            document_kind="ttn", document_id=str(trip.ttn_number), side=side, signer=user,
+            payload=trip.ttn_data or {},
+        ))
+    except IntegrationError as exc:
+        raise ValidationError(f"Не вдалося підписати е-ТТН: {exc}") from exc
+    at = signed.signed_at
     setattr(trip, field, at)
     trip.save(update_fields=[field])
     TripEvent.objects.create(trip=trip, kind=TripEvent.Kind.NOTE, at=at, note=label, created_by=user)

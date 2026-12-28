@@ -39,6 +39,8 @@ jobs:
     env:
       DJANGO_SECRET_KEY: ci-only-not-secret
       DJANGO_DEBUG: "False"
+      # Тести ходять по http://; перенаправлення на HTTPS перевіряє окремий крок check --deploy.
+      DJANGO_SECURE_SSL_REDIRECT: "False"
       DB_NAME: shliakh
       DB_USER: shliakh
       DB_PASSWORD: ci-only-not-secret
@@ -69,8 +71,22 @@ jobs:
       - name: Django system check
         run: python manage.py check
 
+      # Налаштування робочого сервера (docs/docker.md, «Перед виходом в інтернет»): будь-яке
+      # попередження безпеки — помилка. Значення тестові: адреса й пошта вигадані, ключ не секрет.
+      - name: Production settings (check --deploy)
+        run: python manage.py check --deploy --fail-level WARNING
+        env:
+          DJANGO_SECRET_KEY: ci-only-not-secret-0123456789-abcdefghijklmnopqrstuvwxyz-ABCDEFGH
+          DJANGO_SECURE_SSL_REDIRECT: "True"
+          DJANGO_ALLOWED_HOSTS: shliakh.example.invalid
+          CSRF_TRUSTED_ORIGINS: https://shliakh.example.invalid
+          DJANGO_SECURE_PROXY_SSL_HEADER: HTTP_X_FORWARDED_PROTO,https
+          DJANGO_MEDIA_SERVE: nginx
+          EMAIL_HOST: smtp.example.invalid
+          DJANGO_ADMINS: ops@example.invalid
+
       - name: Tests
-        run: python manage.py test accounts companies fleet points orders trips tracking billing audit api --noinput
+        run: python manage.py test accounts companies fleet points orders trips tracking billing audit api integrations --noinput
 
   web:
     name: Кабінети (Next.js)

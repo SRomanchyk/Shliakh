@@ -15,7 +15,7 @@ from django.db import models
 from django.db.models import Max, Q, Sum
 
 from companies.models import Company
-from fleet.models import Trailer
+from fleet.models import BodyType, Trailer, body_choices, require_active
 from points.models import Point
 
 
@@ -30,7 +30,7 @@ class CargoType(models.Model):
     name = models.CharField("назва", max_length=100, unique=True)
     needs_temperature = models.BooleanField("потрібен температурний режим", default=False)
     default_body = models.CharField(
-        "типовий кузов", max_length=10, choices=Trailer.Body.choices, default=Trailer.Body.GRAIN
+        "типовий кузов", max_length=10, choices=body_choices, default=Trailer.Body.GRAIN
     )
 
     class Meta:
@@ -97,7 +97,7 @@ class Order(models.Model):
         "обсяг рейсу, т", max_digits=5, decimal_places=2, default=Decimal("25"),
         validators=[MinValueValidator(Decimal("1"))],
     )
-    body = models.CharField("тип кузова", max_length=10, choices=Trailer.Body.choices)
+    body = models.CharField("тип кузова", max_length=10, choices=body_choices)
     temperature = models.CharField(
         "температурний режим", max_length=50, blank=True, help_text="Напр. +2…+6 °C"
     )
@@ -140,6 +140,11 @@ class Order(models.Model):
             errors["date_to"] = "Дата «по» не може бути раніше дати «з»."
         if self.total_t and self.trip_t and self.trip_t > self.total_t:
             errors["trip_t"] = "Обсяг рейсу більший за обсяг замовлення."
+        if self.pk is None:
+            try:
+                require_active(BodyType, self.body, "body")  # довідник оператора (ОП-4)
+            except ValidationError as e:
+                errors.update(e.message_dict)
         if self.body == Trailer.Body.REEFER and not self.temperature:
             errors["temperature"] = "Для рефрижератора вкажіть температурний режим."
         if self.loading_point_id and self.shipper_id:

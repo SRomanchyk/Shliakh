@@ -234,12 +234,17 @@ export default function TripView() {
             ) : (
               <ul className="flex flex-col divide-y divide-line">
                 {[...t.events].reverse().map((e) => (
-                  <li key={e.id} className="py-1.5">
+                  <li key={e.id} className={`py-1.5 ${["accident", "breakdown"].includes(e.kind) ? "bg-red-50 px-1 font-semibold text-red-800" : ""}`}>
                     <div className="flex justify-between gap-2 text-[12px] text-quiet">
                       <span>{e.kind_display}{e.delay_min ? ` · +${e.delay_min} хв` : ""}</span>
                       <span>{fmtDateTime(e.at)}</span>
                     </div>
                     <div>{e.note || e.kind_display}</div>
+                    {e.has_photo && (
+                      <a href={`/api/trip-events/${e.id}/photo/`} target="_blank" rel="noreferrer" className="text-[12px] text-teal underline">
+                        фото
+                      </a>
+                    )}
                   </li>
                 ))}
               </ul>

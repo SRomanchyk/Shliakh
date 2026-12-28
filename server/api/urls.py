@@ -2,7 +2,8 @@ from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
 from . import (
-    actions, auth_views, company_views, dispute_views, driver_views, finance_views, registration_views, share_views,
+    actions, auth_views, company_views, dispute_views, driver_views, finance_views, media_views, registration_views,
+    share_views,
     team_views, views, write_views,
 )
 
@@ -46,6 +47,7 @@ urlpatterns = [
     path("trips/<int:pk>/step/<slug:step>/", actions.trip_step, name="trip-step"),
     path("trips/<int:pk>/dispute/", dispute_views.open_dispute, name="trip-dispute"),
     path("trips/<int:pk>/share/", share_views.trip_share, name="trip-share"),
+    path("trip-events/<int:pk>/photo/", media_views.trip_event_photo, name="trip-event-photo"),
     # Водій: запрошення з кабінету перевізника і мобільна сторінка за посиланням
     path("drivers/<int:pk>/invite/", driver_views.invite_driver, name="driver-invite"),
     path("drivers/<int:pk>/revoke/", driver_views.revoke_driver, name="driver-revoke"),

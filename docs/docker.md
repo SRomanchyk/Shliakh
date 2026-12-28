@@ -94,14 +94,115 @@ docker compose exec server python manage.py createsuperuser
 
 ## 6. Перед виходом в інтернет
 
-Поточні налаштування — **лише для розробки на своєму комп'ютері**. Перед тим як показувати платформу через інтернет (staging-сервер для партнера), потрібно окреме рішення Сергія й такі зміни:
+Поточний запуск (`runserver`, `next dev`, ці Dockerfile) — **лише для розробки на своєму комп'ютері**. Вихід в інтернет — окреме рішення Сергія. Нижче — що вже зроблено в коді й що треба налаштувати на сервері.
 
-1. **`DJANGO_DEBUG=False`.** Режим налагодження показує стороннім технічні подробиці помилок і вмикає демо-речі. Без нього Django поводиться як робочий сервер.
-2. **`DJANGO_ALLOWED_HOSTS`** — лише справжня адреса сайту (напр. `demo.example.ua`), без `localhost` і `*`.
-3. **`CSRF_TRUSTED_ORIGINS`** — лише `https://` адреса кабінетів (напр. `https://demo.example.ua`). Це захист від підроблених запитів з чужих сайтів.
-4. **HTTPS обов'язково.** Сертифікат (напр. безкоштовний Let's Encrypt) на вебсервері перед Django/Next.js. Разом з ним у налаштуваннях Django: `SESSION_COOKIE_SECURE`, `CSRF_COOKIE_SECURE`, `SECURE_SSL_REDIRECT`, `SECURE_PROXY_SSL_HEADER`, `SECURE_HSTS_SECONDS`. Перевірка: `python manage.py check --deploy`.
-5. **Захищені скани документів (`media/`).** Зараз у режимі розробки Django віддає будь-який файл з `media/` за прямим посиланням, без входу (`server/config/urls.py`). А там свідоцтва ТЗ, посвідчення водіїв, документи компаній — персональні дані. На сервері файли треба віддавати лише через перевірку прав: користувач бачить лише документи своєї компанії, оператор — усі. Типово — окрема адреса в API, яка перевіряє доступ, а вебсервер (nginx `X-Accel-Redirect`) лише віддає файл. Папку `media/` не можна публікувати напряму.
-6. **Вимкнений демо-вхід.** Кнопки «Увійти як…» дозволяють зайти будь-ким із демо-компаній без пароля. Зараз їх вимикає саме `DEBUG=False` (`server/api/auth_views.py`). Якщо для показу партнеру демо-вхід усе ж потрібен — лише за окремим паролем і лише на демо-базі без справжніх даних.
-7. **Не `runserver` і не `next dev`.** Для інтернету — `gunicorn` (сервер Django) і `next build` + `next start`, статичні файли через `collectstatic`. Ці Dockerfile призначені лише для розробки.
-8. **Окремі секрети.** Новий `DJANGO_SECRET_KEY` і пароль бази на сервері, не ті, що на комп'ютері. База — не відкрита в інтернет (без проброшеного порту 5432/5433).
-9. **Резервні копії бази** (щоденний `pg_dump`) — до появи перших справжніх даних.
+### 6.1. Що вмикається само
+
+Досить у `.env` сервера написати `DJANGO_DEBUG=False` — і Django сам вмикає захист для роботи в інтернеті (`server/config/settings.py`, розділ «Захист для роботи в інтернеті»):
+
+- перенаправлення `http://` → `https://`;
+- кукі входу й CSRF (захист від підроблених запитів) — лише через HTTPS;
+- **HSTS** на рік, з піддоменами: браузер запам'ятовує «цей сайт — лише через HTTPS». Увага: швидко вимкнути не вийде, браузери пам'ятатимуть до кінця строку. Для першого запуску можна поставити менший строк (`DJANGO_SECURE_HSTS_SECONDS=3600`), а коли все працює — повернути рік;
+- демо-вхід «Увійти як…» вимкнено (`server/api/auth_views.py`), `reset_demo` не запускається.
+
+Локальна розробка не змінюється: без `DJANGO_DEBUG` у `.env` діє режим розробки.
+
+**Перевірка:** на сервері `python manage.py check --deploy --fail-level WARNING` має показати `no issues`. Те саме з тестовими значеннями перевіряє CI на кожен пуш (`.github/workflows/ci.yml`, крок «Production settings»).
+
+Одне попередження вимкнено свідомо: **`security.W021` (HSTS preload)** — це запис домену в список браузерів «лише HTTPS» назавжди, окремо подається на hstspreload.org. Рішення власника домену, а не налаштування за замовчуванням. Якщо вирішите — `DJANGO_SECURE_HSTS_PRELOAD=True`.
+
+### 6.2. Змінні середовища для робочого сервера
+
+Пишуться у `.env` на сервері (не в Git). Секрети — нові, не ті, що на комп'ютері розробника.
+
+| Змінна | Обов'язково | Що це | Приклад / за замовчуванням |
+| --- | --- | --- | --- |
+| `DJANGO_DEBUG` | так | `False` — робочий режим | за замовчуванням `True` (розробка) |
+| `DJANGO_SECRET_KEY` | так | новий випадковий ключ, ≥ 50 символів | `python -c "import secrets; print(secrets.token_urlsafe(64))"` |
+| `DJANGO_ALLOWED_HOSTS` | так | адреса сайту, без `localhost` і `*` | `shliakh.example.ua` |
+| `CSRF_TRUSTED_ORIGINS` | так | `https://` адреса кабінетів | `https://shliakh.example.ua` |
+| `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `POSTGRES_HOST`, `POSTGRES_PORT` | так | база даних; новий пароль; база не відкрита в інтернет | `localhost`, `5432` |
+| `DJANGO_SECURE_PROXY_SSL_HEADER` | за nginx — так | звідки Django знає, що запит прийшов по HTTPS | `HTTP_X_FORWARDED_PROTO,https` |
+| `DJANGO_SECURE_SSL_REDIRECT` | ні | перенаправлення на HTTPS | `True` при `DEBUG=False` |
+| `DJANGO_SESSION_COOKIE_SECURE`, `DJANGO_CSRF_COOKIE_SECURE` | ні | кукі лише через HTTPS | `True` при `DEBUG=False` |
+| `DJANGO_SECURE_HSTS_SECONDS` | ні | строк HSTS, секунд | `31536000` (рік) при `DEBUG=False`, інакше `0` |
+| `DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS` | ні | HSTS і для піддоменів | `True` при `DEBUG=False` |
+| `DJANGO_SECURE_HSTS_PRELOAD` | ні | див. 6.1 | `False` |
+| `DJANGO_USE_X_FORWARDED_HOST` | ні | брати адресу сайту із заголовка проксі | `False` |
+| `DJANGO_MEDIA_SERVE` | за nginx — так | хто віддає файли після перевірки прав: `django`, `nginx`, `sendfile` (див. 6.3) | `django` |
+| `DJANGO_MEDIA_ACCEL_PREFIX` | ні | internal-адреса nginx для файлів | `/protected-media/` |
+| `DJANGO_MEDIA_ROOT` | ні | де лежать завантажені файли | `server/media` |
+| `DJANGO_STATIC_ROOT` | ні | куди `collectstatic` складає статичні файли адмінки | `server/staticfiles` |
+| `EMAIL_HOST` | так | SMTP-сервер пошти (запрошення колег, листи про помилки). Порожньо — листи лише друкуються в консоль, і `check --deploy` скаже про це помилкою | `smtp.example.ua` |
+| `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD` | за потреби | порт і вхід на SMTP | `587`, порожньо |
+| `EMAIL_USE_TLS` / `EMAIL_USE_SSL` | ні | шифрування (лише одне з двох) | `True` / `False` |
+| `EMAIL_TIMEOUT` | ні | скільки секунд чекати пошту | `10` |
+| `DEFAULT_FROM_EMAIL` | так | від кого листи платформи | `noreply@shliakh.example.ua` |
+| `SERVER_EMAIL` | ні | від кого листи про помилки | як `DEFAULT_FROM_EMAIL` |
+| `DJANGO_ADMINS` | бажано | кому надсилати листи про помилки сервера (500), через кому | `ops@shliakh.example.ua` |
+| `DJANGO_LOG_FILE` | бажано | файл журналу (до 10 МБ, 5 старих копій) | `/var/log/shliakh/django.log`; порожньо — лише консоль |
+| `DJANGO_LOG_LEVEL` | ні | докладність журналу Django | `INFO` |
+| `DJANGO_SILENCED_SYSTEM_CHECKS` | ні | які попередження `check --deploy` не показувати | `security.W021` |
+| `PLATFORM_COMMISSION_PERCENT` | ні | комісія платформи, % | `3` |
+
+### 6.3. Скани документів і фото (`media/`)
+
+Папка `media/` (свідоцтва ТЗ, посвідчення водіїв, документи компаній, фото з рейсів — персональні дані) **ніколи не віддається напряму**, навіть у розробці. Кожен файл — лише через адресу, яка спершу перевіряє права:
+
+| Хто | Адреса | Правило |
+| --- | --- | --- |
+| Кабінет: документи компанії | `/api/company-documents/<id>/file/` | лише своя компанія |
+| Кабінет: скани автопарку | `/api/tractors/<id>/scan/<поле>/` (так само `trailers`, `drivers`) | лише свій перевізник |
+| Кабінет: фото з журналу рейсу | `/api/trip-events/<id>/photo/` | лише учасники рейсу (замовник, перевізник, відправник, одержувач) |
+| Адмінка | `/admin/files/<шлях>` | лише оператор платформи (`is_staff`) |
+
+Чужому користувачеві відповідь — «не знайдено», ніби файлу немає. В адмінці всі посилання на файли самі ведуть на `/admin/files/…` (сховище `server/config/storage.py`), класи адмінки для цього не змінювали. PDF і картинки відкриваються у вкладці, усе інше (напр. SVG, де може бути скрипт) — лише завантажується файлом.
+
+**Хто віддає сам файл** (`DJANGO_MEDIA_SERVE`):
+
+- `django` (за замовчуванням) — Django читає файл і віддає. Для розробки й невеликого навантаження.
+- `nginx` — Django лише перевіряє права й відповідає заголовком `X-Accel-Redirect`, а файл віддає nginx (швидше, не займає Django). Потрібна internal-локація — ззовні вона недоступна:
+
+  ```nginx
+  server {
+      listen 443 ssl;
+      server_name shliakh.example.ua;
+      # ssl_certificate ... (Let's Encrypt)
+
+      client_max_body_size 12m;            # скани до 10 МБ
+
+      # файли після перевірки прав у Django; ззовні адреса не відкривається
+      location /protected-media/ {
+          internal;
+          alias /srv/shliakh/server/media/;  # = DJANGO_MEDIA_ROOT, зі слешем у кінці
+      }
+      location /static/ { alias /srv/shliakh/server/staticfiles/; }   # collectstatic
+
+      # адмінка — напряму в Django (gunicorn)
+      location /admin/ {
+          proxy_pass http://127.0.0.1:8000;
+          proxy_set_header Host $host;
+          proxy_set_header X-Forwarded-Proto $scheme;   # перезаписати, не додавати
+      }
+      # кабінети й /api — у Next.js (він сам передає /api і /t у Django)
+      location / {
+          proxy_pass http://127.0.0.1:3000;
+          proxy_set_header Host $host;
+          proxy_set_header X-Forwarded-Proto $scheme;
+      }
+      # НЕ додавати location /media/ — прямої роздачі бути не повинно
+  }
+  server { listen 80; server_name shliakh.example.ua; return 301 https://$host$request_uri; }
+  ```
+
+  Заголовок `X-Accel-Redirect` проходить і через Next.js (`/api/...` → Django → Next.js → nginx): nginx обробляє його від будь-якого сервера, на який передав запит.
+- `sendfile` — те саме для Apache (`mod_xsendfile`, `XSendFile On`, `XSendFilePath /srv/shliakh/server/media`), Caddy чи lighttpd: Django ставить заголовок `X-Sendfile` з повним шляхом до файлу.
+
+### 6.4. Що ще зробити на сервері
+
+1. **HTTPS** — сертифікат (безкоштовний Let's Encrypt) на nginx; `DJANGO_SECURE_PROXY_SSL_HEADER=HTTP_X_FORWARDED_PROTO,https`, а nginx має **перезаписувати** заголовок `X-Forwarded-Proto` (як у прикладі), інакше підробити його зможе будь-хто. Без цього заголовка й з `SECURE_SSL_REDIRECT` Django безкінечно перенаправлятиме на https.
+2. **Не `runserver` і не `next dev`.** Django — через `gunicorn config.wsgi` (пакет `gunicorn` ще не додано в `requirements.txt` — окреме погодження), кабінети — `next build` + `next start`. Статичні файли адмінки: `python manage.py collectstatic` (складає в `DJANGO_STATIC_ROOT`, віддає nginx) — або пакет `whitenoise` (теж окреме погодження).
+3. **Демо-вхід** вимкнено при `DEBUG=False`. Якщо для показу партнеру він потрібен — лише на окремій демо-базі без справжніх даних і за окремим паролем (зараз такого режиму немає).
+4. **Окремі секрети**: новий `DJANGO_SECRET_KEY` і пароль бази. База — не відкрита в інтернет (без проброшеного порту 5432/5433).
+5. **Резервні копії бази** (щоденний `pg_dump`) і папки `media/` — до появи перших справжніх даних.
+6. **Журнал**: `DJANGO_LOG_FILE` і `DJANGO_ADMINS` — щоб помилки сервера не губилися.

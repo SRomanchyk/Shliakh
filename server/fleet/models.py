@@ -8,17 +8,21 @@
 import datetime
 import hashlib
 import secrets
+import time
 from decimal import Decimal
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
-from django.db import models, transaction
+from django.db import DatabaseError, models, transaction
 from django.db.models import Q
+from django.db.models.signals import post_delete, post_save
+from django.dispatch import receiver
 
 from companies.models import Company
 
 from .validators import (
+    INITIAL_LICENSE_CATEGORIES,
     normalize_plate,
     parse_categories,
     scan_validator,
@@ -28,6 +32,97 @@ from .validators import (
 )
 
 CARRIERS = {"is_carrier": True}
+
+
+# --- Довідники оператора (ОП-4): типи кузова й категорії посвідчень --------------------------
+#
+# Поля «тип кузова» в причепі, замовленні й довіднику вантажів, як і раніше, зберігають короткий
+# код («grain», «tent»…). Довідник задає, які коди існують, їхні назви й порядок. Тому наявні
+# записи не переносилися: змінився лише перелік допустимих значень — тепер він у базі.
+
+class CatalogEntry(models.Model):
+    code = models.CharField("код", max_length=10, unique=True,
+                            help_text="Короткий латинський код; після створення не змінюється")
+    name = models.CharField("назва", max_length=100)
+    is_active = models.BooleanField(
+        "активний", default=True,
+        help_text="Неактивний не пропонується в нових записах, але наявні записи з ним лишаються",
+    )
+    sort_order = models.PositiveSmallIntegerField("порядок", default=0)
+
+    class Meta:
+        abstract = True
+        ordering = ["sort_order", "name"]
+
+    def __str__(self):
+        return self.name
+
+
+class BodyType(CatalogEntry):
+    """Тип кузова: визначається причепом; замовлення вимагає потрібний тип."""
+
+    class Meta(CatalogEntry.Meta):
+        verbose_name = "тип кузова"
+        verbose_name_plural = "довідник типів кузова"
+
+
+class LicenseCategory(CatalogEntry):
+    """Категорія посвідчення водія."""
+
+    code = models.CharField("код", max_length=5, unique=True, help_text="Напр. C, CE; після створення не змінюється")
+
+    class Meta(CatalogEntry.Meta):
+        verbose_name = "категорія посвідчення"
+        verbose_name_plural = "довідник категорій посвідчень"
+
+
+# Довідники читаються дуже часто (кожна назва кузова в списках), а змінюються рідко:
+# тримаємо їх у пам'яті процесу CACHE_SECONDS і скидаємо одразу після зміни в адмінці.
+CACHE_SECONDS = 30
+_catalog_cache: dict[type, tuple[float, list[tuple[str, str, bool]]]] = {}
+
+
+def catalog_entries(model) -> list[tuple[str, str, bool]]:
+    """[(код, назва, активний)] у порядку довідника. Поки таблиці ще немає (перший migrate) —
+    початкові значення з коду."""
+    hit = _catalog_cache.get(model)
+    if hit and hit[0] > time.monotonic():
+        return hit[1]
+    try:
+        rows = list(model.objects.order_by("sort_order", "name").values_list("code", "name", "is_active"))
+    except DatabaseError:
+        return [(c, n, True) for c, n in INITIAL[model]]
+    _catalog_cache[model] = (time.monotonic() + CACHE_SECONDS, rows)
+    return rows
+
+
+def clear_catalog_cache(*_args, **_kwargs) -> None:
+    _catalog_cache.clear()
+
+
+def body_choices() -> list[tuple[str, str]]:
+    """Варіанти поля «тип кузова»: усі записи довідника (і неактивні — для наявних даних)."""
+    return [(c, n) for c, n, _ in catalog_entries(BodyType)]
+
+
+def active_codes(model) -> set[str]:
+    return {c for c, _, active in catalog_entries(model) if active}
+
+
+def all_codes(model) -> set[str]:
+    return {c for c, _, _ in catalog_entries(model)}
+
+
+def require_active(model, code: str, field: str) -> None:
+    """Новий запис не може взяти неактивне значення довідника."""
+    if code and code in all_codes(model) and code not in active_codes(model):
+        raise ValidationError({field: f"Значення «{code}» вимкнено оператором у довіднику. Оберіть інше."})
+
+
+@receiver([post_save, post_delete], sender=BodyType)
+@receiver([post_save, post_delete], sender=LicenseCategory)
+def _catalog_changed(**kwargs):
+    clear_catalog_cache()
 
 
 class Ownership(models.TextChoices):
@@ -115,6 +210,8 @@ class Trailer(Vehicle):
         TRAILER = "trailer", "Причіп"
 
     class Body(models.TextChoices):
+        """Початкові коди довідника типів кузова. Повний перелік — у таблиці BodyType (адмінка);
+        на ці коди спираються правила (напр. рефрижератору потрібна температура)."""
         GRAIN = "grain", "Зерновоз"
         TENT = "tent", "Тент"
         REEFER = "reefer", "Рефрижератор"
@@ -122,7 +219,7 @@ class Trailer(Vehicle):
         FLATBED = "flatbed", "Бортовий"
 
     kind = models.CharField("вид", max_length=10, choices=Kind.choices, default=Kind.SEMI)
-    body = models.CharField("тип кузова", max_length=10, choices=Body.choices)
+    body = models.CharField("тип кузова", max_length=10, choices=body_choices)
     capacity_t = models.DecimalField(
         "вантажопідйомність, т", max_digits=5, decimal_places=2,
         validators=[MinValueValidator(1), MaxValueValidator(60)],
@@ -133,6 +230,11 @@ class Trailer(Vehicle):
     class Meta(Vehicle.Meta):
         verbose_name = "причіп"
         verbose_name_plural = "причепи"
+
+    def clean(self):
+        super().clean()
+        if self.pk is None:
+            require_active(BodyType, self.body, "body")
 
     def __str__(self):
         capacity = f"{Decimal(self.capacity_t).normalize():f}"  # 25.00 → 25, 26.50 → 26.5
@@ -171,6 +273,10 @@ class Driver(models.Model):
     def clean(self):
         super().clean()
         self.license_categories = ", ".join(parse_categories(self.license_categories))
+        if self.pk is None:
+            off = [c for c in self.categories if c not in active_codes(LicenseCategory)]
+            if off and not set(off) - all_codes(LicenseCategory):  # невідомі вже відхилив валідатор
+                raise ValidationError({"license_categories": f"Категорії вимкнено в довіднику: {', '.join(off)}."})
 
     @property
     def categories(self) -> list[str]:
@@ -182,6 +288,10 @@ class Driver(models.Model):
 
     def __str__(self):
         return f"{self.last_name} {self.first_name}"
+
+
+# Початкові значення довідників: засівають таблиці міграцією й діють, поки таблиць ще немає.
+INITIAL = {BodyType: list(Trailer.Body.choices), LicenseCategory: INITIAL_LICENSE_CATEGORIES}
 
 
 def active_on(day: datetime.date) -> Q:

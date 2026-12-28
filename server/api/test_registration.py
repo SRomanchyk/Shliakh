@@ -3,6 +3,7 @@
 import copy
 
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.test import TestCase
 from django.urls import reverse
 
@@ -46,6 +47,7 @@ def payload(**changes):
 
 class RegistrationTests(TestCase):
     def setUp(self):
+        cache.clear()  # лічильники захисту від перебору — з чистого аркуша
         self.client = self.client_class(enforce_csrf_checks=True)
 
     def csrf(self):
