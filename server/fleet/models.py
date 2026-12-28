@@ -18,6 +18,7 @@ from django.db import DatabaseError, models, transaction
 from django.db.models import Q
 from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
+from django.utils import timezone
 
 from companies.models import Company
 
@@ -426,21 +427,32 @@ class TrailerCoupling(Period):
 
 
 class DriverAccess(models.Model):
-    """Доступ водія до мобільної сторінки (Д-1…Д-4) за особистим посиланням-запрошенням.
+    """Доступ водія до мобільної сторінки (Д-1…Д-4) за особистим посиланням /d/<токен>.
 
-    Вхід за кодом з SMS підключимо пізніше. Саме посилання не зберігаємо — лише його відбиток (SHA-256):
-    навіть із копією бази посилання не відновити. Перевізник бачить посилання один раз, при створенні.
+    Посилання з'являється двома способами: його видає диспетчер з кабінету (запасний спосіб) або водій
+    входить сам на /driver за номером телефону й кодом з SMS (fleet/login.py). Саме посилання не зберігаємо —
+    лише його відбиток (SHA-256): навіть із копією бази посилання не відновити.
+
+    У водія один діючий доступ: новий вхід (новий код чи нове посилання) закриває попередній. Так загублений
+    телефон втрачає доступ, щойно водій увійде з нового.
     """
+
+    class Method(models.TextChoices):
+        LINK = "link", "посилання від диспетчера"
+        SMS = "sms", "код з SMS"
 
     driver = models.OneToOneField(Driver, on_delete=models.CASCADE, related_name="app_access", verbose_name="водій")
     token_hash = models.CharField("відбиток посилання", max_length=64, unique=True, editable=False)
     is_active = models.BooleanField("діє", default=True)
+    method = models.CharField("як увійшов", max_length=4, choices=Method.choices, default=Method.LINK)
     created_at = models.DateTimeField("створено", auto_now_add=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+",
         verbose_name="хто створив",
     )
     last_seen_at = models.DateTimeField("востаннє заходив", null=True, blank=True)
+    # Вхід за SMS діє 30 днів від останнього відвідування (продовжується сам). Посилання диспетчера — без строку.
+    expires_at = models.DateTimeField("діє до", null=True, blank=True)
 
     class Meta:
         verbose_name = "доступ водія до застосунку"
@@ -453,13 +465,19 @@ class DriverAccess(models.Model):
     def hash(token: str) -> str:
         return hashlib.sha256(token.encode()).hexdigest()
 
+    @staticmethod
+    def session_length() -> datetime.timedelta:
+        return datetime.timedelta(days=int(getattr(settings, "DRIVER_SESSION_DAYS", 30)))
+
     @classmethod
-    def issue(cls, driver: Driver, user=None) -> str:
+    def issue(cls, driver: Driver, user=None, method: str = "link") -> str:
         """Нове посилання для водія; попереднє перестає діяти. Повертає секретну частину посилання."""
         token = secrets.token_urlsafe(24)
+        expires = timezone.now() + cls.session_length() if method == cls.Method.SMS else None
         cls.objects.update_or_create(
             driver=driver,
-            defaults={"token_hash": cls.hash(token), "is_active": True, "created_by": user, "last_seen_at": None},
+            defaults={"token_hash": cls.hash(token), "is_active": True, "created_by": user, "last_seen_at": None,
+                      "method": method, "expires_at": expires},
         )
         return token
 
@@ -470,5 +488,40 @@ class DriverAccess(models.Model):
         return (
             cls.objects.select_related("driver__carrier")
             .filter(token_hash=cls.hash(token), is_active=True, driver__is_active=True)
+            .filter(Q(expires_at__isnull=True) | Q(expires_at__gt=timezone.now()))
             .first()
         )
+
+    def touch(self) -> None:
+        """Водій зайшов: запам'ятати час і продовжити вхід за SMS ще на 30 днів."""
+        now = timezone.now()
+        self.last_seen_at = now
+        fields = ["last_seen_at"]
+        if self.expires_at is not None:
+            self.expires_at = now + self.session_length()
+            fields.append("expires_at")
+        self.save(update_fields=fields)
+
+
+class DriverLoginCode(models.Model):
+    """Код з SMS для входу водія (П-5). Зберігаємо лише відбиток коду (HMAC із секретом сервера).
+
+    Запис створюється й для номера, якого немає в автопарку (driver порожній, SMS не надсилається): тоді
+    відповіді сервера однакові, і за ними не з'ясувати, чи є людина водієм.
+    """
+
+    phone = models.CharField("телефон", max_length=13, db_index=True)
+    driver = models.ForeignKey(Driver, on_delete=models.CASCADE, null=True, blank=True, related_name="+",
+                               verbose_name="водій")
+    code_hash = models.CharField("відбиток коду", max_length=64, editable=False)
+    attempts = models.PositiveSmallIntegerField("невдалих спроб", default=0)
+    created_at = models.DateTimeField("створено", auto_now_add=True)
+    expires_at = models.DateTimeField("діє до")
+    used_at = models.DateTimeField("використано", null=True, blank=True)
+
+    class Meta:
+        verbose_name = "код входу водія"
+        verbose_name_plural = "коди входу водіїв"
+
+    def __str__(self):
+        return f"{self.phone} · {self.created_at:%d.%m.%Y %H:%M}"

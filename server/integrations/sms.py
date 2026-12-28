@@ -2,14 +2,19 @@
 
 Налаштування: ``INTEGRATION_SMS_BACKEND`` = ``stub`` (за замовчуванням) | ``turbosms``.
 
-Сьогодні SMS не надсилаються (водій відкриває рейс за посиланням). Заглушка нічого не
-відправляє й не друкує текст повідомлення (у ньому може бути код входу) — лише повертає
-«не надіслано». Продукт її поки не викликає.
+Продукт викликає SMS для входу водія за кодом (fleet/login.py). Доки TurboSMS не підключено, працює
+заглушка: нічого не відправляє, а в режимі розробки пише текст у журнал сервера (див. StubSms).
 """
 
+import logging
+from collections import deque
 from dataclasses import dataclass
 
+from django.conf import settings
+
 from .base import NotConnected, get_backend, require_setting
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -30,9 +35,17 @@ class SmsGateway:
 
 
 class StubSms(SmsGateway):
+    """Нічого не надсилає. У режимі розробки (DEBUG) пише текст SMS у журнал сервера (консоль), щоб код входу
+    водія можна було перевірити вручну; на робочому сервері (DEBUG вимкнено) текст нікуди не пишеться.
+    Останні повідомлення лишаються в пам'яті (``outbox``) — для тестів."""
+
     name = "stub"
+    outbox: deque = deque(maxlen=20)
 
     def send(self, phone: str, text: str) -> SmsResult:
+        StubSms.outbox.append((phone, text))
+        if settings.DEBUG:
+            log.warning("SMS (заглушка, не надіслано) на %s: %s", phone, text)
         return SmsResult(sent=False, provider=self.name, message="SMS-шлюз ще не підключено.")
 
 

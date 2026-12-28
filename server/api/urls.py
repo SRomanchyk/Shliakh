@@ -70,7 +70,10 @@ urlpatterns = [
     # Водій: запрошення з кабінету перевізника і мобільна сторінка за посиланням
     path("drivers/<int:pk>/invite/", driver_views.invite_driver, name="driver-invite"),
     path("drivers/<int:pk>/revoke/", driver_views.revoke_driver, name="driver-revoke"),
+    path("driver-login/request/", driver_views.driver_login_request, name="driver-login-request"),
+    path("driver-login/verify/", driver_views.driver_login_verify, name="driver-login-verify"),
     path("driver/<str:token>/", driver_views.driver_home, name="driver-home"),
+    path("driver/<str:token>/logout/", driver_views.driver_logout, name="driver-logout"),
     path("driver/<str:token>/trips/<int:pk>/<slug:step>/", driver_views.driver_step, name="driver-step"),
     # Колеги компанії (С-2) і прийняття запрошення за посиланням
     path("team/", team_views.team, name="team"),
