@@ -13,10 +13,16 @@ from trips.models import Dispute, Trip, TripEvent, carrier_rating, order_progres
 from trips.services import idle_time
 
 from . import access
+from .bulk import order_progress_from
 
 
 def _user(ctx):
     return ctx["request"].user
+
+
+def _bulk(ctx, key):
+    """Дані, підготовлені списком пачкою (api/bulk.py); None — рахувати для одного запису."""
+    return (ctx.get("bulk") or {}).get(key)
 
 
 # --- Компанії ------------------------------------------------------------------------------
@@ -178,6 +184,9 @@ class OfferSerializer(serializers.ModelSerializer):
     carrier_rating = serializers.SerializerMethodField()
 
     def get_carrier_rating(self, obj):
+        bulk = _bulk(self.context, "ratings")
+        if bulk is not None and obj.carrier_id in bulk:
+            return bulk[obj.carrier_id]
         return carrier_rating(obj.carrier_id)
 
     class Meta:
@@ -225,7 +234,7 @@ class OrderListSerializer(serializers.ModelSerializer):
     body_display = serializers.CharField(source="get_body_display")
     rate_unit_display = serializers.CharField(source="get_rate_unit_display")
     planned_trips = serializers.IntegerField(read_only=True)
-    allocated_trips = serializers.IntegerField(read_only=True)
+    allocated_trips = serializers.SerializerMethodField()
     progress = serializers.SerializerMethodField()
     my_roles = serializers.SerializerMethodField()
     budget_rate = serializers.SerializerMethodField()
@@ -238,10 +247,20 @@ class OrderListSerializer(serializers.ModelSerializer):
         roles = access.roles_in_order(_user(self.context), obj)
         return obj.idle_rate if roles & {access.CUSTOMER, access.CARRIER} else None
 
+    def get_allocated_trips(self, obj) -> int:
+        bulk = _bulk(self.context, "allocated")
+        return bulk[obj.id] if bulk is not None and obj.id in bulk else obj.allocated_trips
+
     def get_carriers(self, obj):
+        bulk = _bulk(self.context, "carriers")
+        if bulk is not None and obj.id in bulk:
+            return bulk[obj.id]
         return [str(a.carrier) for a in access.visible_allocations(_user(self.context), obj)]
 
     def get_progress(self, obj):
+        bulk = _bulk(self.context, "progress")
+        if bulk is not None:
+            return order_progress_from(obj, bulk.get(obj.id))
         return order_progress(obj)
 
     def get_my_roles(self, obj):
@@ -273,7 +292,7 @@ class OrderDetailSerializer(OrderListSerializer):
         ).data
 
     def get_offers(self, obj):
-        return OfferSerializer(access.visible_offers(_user(self.context), obj), many=True).data
+        return OfferSerializer(access.visible_offers(_user(self.context), obj), many=True, context=self.context).data
 
     def get_notes(self, obj):
         return obj.notes if access.CUSTOMER in access.roles_in_order(_user(self.context), obj) else ""
@@ -352,16 +371,21 @@ class TripListSerializer(serializers.ModelSerializer):
             data["phone"] = d.phone
         return data
 
+    def _last_position(self, obj):
+        bulk = _bulk(self.context, "positions")
+        return bulk.get(obj.id) if bulk is not None else last_position(obj)
+
     def get_position(self, obj):
         # Геолокацію видно лише під час рейсу: від завантаження до вивантаження.
         if obj.status not in VISIBLE:
             return None
-        p = last_position(obj)
+        p = self._last_position(obj)
         return {"lat": p.lat, "lng": p.lng, "at": p.at} if p else None
 
     def get_eta(self, obj):
         if obj.status == Trip.Status.IN_TRANSIT:
-            return estimate_eta(obj)
+            p = self._last_position(obj)
+            return estimate_eta(obj, p) if p else obj.eta_unloading_at
         return obj.eta_unloading_at
 
     class Meta:
@@ -451,12 +475,20 @@ class MarketOrderSerializer(OrderListSerializer):
 
     budget_rate = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True)
     idle_rate = serializers.DecimalField(max_digits=8, decimal_places=2, read_only=True)  # умова для пропозиції
-    free_trips = serializers.IntegerField(read_only=True)
+    free_trips = serializers.SerializerMethodField()
     my_offers = serializers.SerializerMethodField()
 
+    def get_free_trips(self, obj) -> int:
+        return max(obj.planned_trips - self.get_allocated_trips(obj), 0)
+
     def get_my_offers(self, obj):
-        ids = access.company_ids(_user(self.context))
-        return OfferSerializer(obj.offers.filter(carrier_id__in=ids).select_related("carrier"), many=True).data
+        bulk = _bulk(self.context, "my_offers")
+        if bulk is not None:
+            offers = bulk.get(obj.id, [])
+        else:
+            ids = access.company_ids(_user(self.context))
+            offers = obj.offers.filter(carrier_id__in=ids).select_related("carrier")
+        return OfferSerializer(offers, many=True, context=self.context).data
 
     class Meta(OrderListSerializer.Meta):
         fields = OrderListSerializer.Meta.fields + ["free_trips", "my_offers"]

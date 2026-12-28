@@ -13,6 +13,8 @@ from rest_framework.response import Response
 
 from notifications.models import Notification, NotificationSettings
 
+from .pagination import page_of
+
 LIMIT = 50
 
 
@@ -34,9 +36,16 @@ def _item(n: Notification) -> dict:
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def notifications(request):
-    """Останні 50: непрочитані спершу, далі новіші."""
-    rows = _mine(request).order_by(F("read_at").asc(nulls_first=True), "-created_at", "-id")[:LIMIT]
-    return Response({"unread": _unread(request), "items": [_item(n) for n in rows]})
+    """Непрочитані спершу, далі новіші. Без ?limit= — останні 50 (дзвіночок у шапці);
+    з ?limit=&offset= — сторінка й загальна кількість (count). ?unread=1 — лише непрочитані."""
+    qs = _mine(request)
+    if request.query_params.get("unread") in ("1", "true"):
+        qs = qs.filter(read_at__isnull=True)
+    qs = qs.order_by(F("read_at").asc(nulls_first=True), "-created_at", "-id")
+    rows, meta = page_of(request, qs)
+    if rows is None:
+        return Response({"unread": _unread(request), "items": [_item(n) for n in qs[:LIMIT]]})
+    return Response({"unread": _unread(request), "items": [_item(n) for n in rows], **meta})
 
 
 @api_view(["GET"])

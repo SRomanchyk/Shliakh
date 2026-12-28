@@ -29,7 +29,8 @@ from companies.models import Company
 from orders.models import Allocation, Offer, Order
 from trips.models import Trip, carrier_rating
 
-from . import access
+from . import access, bulk, filters
+from .pagination import paginated
 from .review_views import can_see_carrier_reviews
 
 CUSTOMER, CARRIER, SHIPPER, CONSIGNEE = access.CUSTOMER, access.CARRIER, access.SHIPPER, access.CONSIGNEE
@@ -123,7 +124,7 @@ def _roles(link: Link) -> list[dict]:
     return [{"code": r, "label": ROLE_LABEL[r]} for r in ROLE_ORDER if r in link.roles]
 
 
-def _brief(company: Company, link: Link) -> dict:
+def _brief(company: Company, link: Link, rating=None) -> dict:
     return {
         "id": company.id,
         "title": str(company),
@@ -135,16 +136,35 @@ def _brief(company: Company, link: Link) -> dict:
         "orders_count": len(link.orders),
         "trips_count": len(link.trips),
         "last_trip": link.last_trip,
-        "rating": carrier_rating(company.id) if company.is_carrier else None,
+        "rating": (rating or carrier_rating(company.id)) if company.is_carrier else None,
     }
 
 
 @api_view(["GET"])
 def counterparties(request):
-    """Список контрагентів моєї компанії; фільтр і пошук — у кабінеті."""
+    """Список контрагентів моєї компанії.
+
+    ?role=customer|carrier|shipper|consignee — ким компанія була щодо нас; ?q= — назва, код, телефон.
+    Без ?limit= — масив (як раніше); з ?limit=&offset= — сторінка з count і role_counts (для вкладок).
+    """
     links, _, _ = _links(request.user)
-    companies = Company.objects.filter(id__in=links).order_by("name")
-    return Response([_brief(c, links[c.id]) for c in companies])
+    params = request.query_params
+    base = Company.objects.filter(id__in=links)
+    for w in filters.words(params):
+        base = base.filter(Q(name__icontains=w) | Q(code__icontains=w) | Q(phone__icontains=w))
+    role = filters.role(params)
+    qs = base.filter(id__in=[i for i, link in links.items() if role in link.roles]) if role else base
+    qs = qs.order_by("name", "id")
+
+    def serialize(rows):
+        rated = bulk.ratings(c.id for c in rows if c.is_carrier)
+        return [_brief(c, links[c.id], rated.get(c.id)) for c in rows]
+
+    def role_counts():
+        ids = set(base.values_list("id", flat=True))
+        return {r: sum(1 for i in ids if r in links[i].roles) for r in ROLE_ORDER}
+
+    return paginated(request, qs, serialize, role_counts=role_counts)
 
 
 @api_view(["GET"])

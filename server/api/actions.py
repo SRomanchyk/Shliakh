@@ -9,7 +9,8 @@ from decimal import Decimal, InvalidOperation
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import F, IntegerField, OuterRef, Q, Subquery, Sum, Value, prefetch_related_objects
+from django.db.models.functions import Ceil, Coalesce
 from django.shortcuts import get_object_or_404
 from rest_framework import status
 from rest_framework.decorators import api_view
@@ -26,7 +27,8 @@ from points.models import Point
 from trips import services as trip_services
 from trips.models import Trip
 
-from . import access, serializers as s
+from . import access, bulk, filters, serializers as s
+from .pagination import paginated
 
 
 def validation_errors(view):
@@ -216,13 +218,32 @@ def market_orders(user):
     )
 
 
+def with_free_trips(qs):
+    """Лише замовлення з вільними рейсами — умова в базі, а не перебором кожного замовлення."""
+    allocated = (
+        Allocation.objects.filter(order=OuterRef("pk")).order_by().values("order")
+        .annotate(n=Sum("trips")).values("n")
+    )
+    return (
+        qs.filter(total_t__gt=0, trip_t__gt=0)
+        .annotate(_allocated=Coalesce(Subquery(allocated, output_field=IntegerField()), Value(0)),
+                  _planned=Ceil(F("total_t") / F("trip_t")))
+        .filter(_planned__gt=F("_allocated"))
+    )
+
+
 @api_view(["GET"])
 def market(request):
-    rows = [o for o in market_orders(request.user) if o.free_trips > 0]
-    ctx = {"request": request}
-    return Response([
-        {**s.MarketOrderSerializer(o, context=ctx).data} for o in rows
-    ])
+    """Р-1. Пошук і дати — `filters.filter_orders`; сторінки — з ?limit= (див. pagination.py)."""
+    qs = filters.filter_orders(with_free_trips(market_orders(request.user)), request.query_params,
+                               with_status=False).order_by("date_from", "id")
+
+    def serialize(rows):
+        prefetch_related_objects(rows, bulk.ALLOCATIONS)
+        ctx = {"request": request, "bulk": bulk.orders_context(request.user, rows, my_offers=True)}
+        return s.MarketOrderSerializer(rows, many=True, context=ctx).data
+
+    return paginated(request, qs, serialize)
 
 
 @api_view(["POST"])

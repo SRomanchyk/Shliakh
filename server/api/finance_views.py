@@ -17,7 +17,8 @@ from billing import services as billing
 from notifications import events as notify
 from trips.models import Trip
 
-from . import access
+from . import access, filters
+from .pagination import page_of
 
 TRIPS = Trip.objects.select_related(
     "allocation__order__customer", "allocation__carrier", "payment",
@@ -63,39 +64,75 @@ def _row(trip: Trip, as_customer: bool) -> dict:
 
 # Рейси, що не скасовані: їхній простій доплачується за рахунком на фрахт
 LIVE = {billing.AWAITING, billing.RESERVED, billing.DISPUTE, billing.PAID}
+PAY_STATUSES = {billing.AWAITING, billing.RESERVED, billing.DISPUTE, billing.PAID, billing.REFUND}
 
 
-def _sum(rows, key, statuses):
-    return sum((r[key] for r in rows if r["status"] in statuses), Decimal(0))
+def _sum(items, key, statuses):
+    return sum((a[key] or Decimal(0) for code, a in items if code in statuses), Decimal(0))
+
+
+def _section(request, trips, as_customer: bool):
+    """Рядки однієї сторони (замовник/перевізник) з фільтрами запиту.
+
+    Підсумки й лічильники рахуються по ВСІХ рейсах фільтра (дати, пошук), а не лише по сторінці;
+    вкладка стану оплати (?pay=) звужує тільки рядки. Стан і суми рахує billing — ті самі правила,
+    що в рахунках, тому підрахунок у Python, а не в базі (тисячі рейсів — десятки мілісекунд).
+    """
+    params = request.query_params
+    computed = []  # (рейс, стан оплати, суми)
+    for t in filters.filter_trips(trips, params, with_status=False):
+        code = billing.status(t)[0]
+        if code == billing.NOT_NEEDED:
+            continue
+        a = billing.amounts(t)
+        if as_customer:
+            payment = billing.payment_of(t)
+            a["reserved_amount"] = payment.reserved_amount if payment else None
+        computed.append((t, code, a))
+    if not computed and not trips.exclude(status=Trip.Status.CANCELLED, payment__isnull=True).exists():
+        return None  # у цій ролі грошей ще немає — розділ не показуємо
+
+    items = [(code, a) for _, code, a in computed]
+    if as_customer:
+        totals = {
+            "awaiting": _sum(items, "total", {billing.AWAITING}),
+            "reserved": _sum(items, "reserved_amount", {billing.RESERVED, billing.DISPUTE}),  # спір: заморожено
+            "paid": _sum(items, "total", {billing.PAID}),
+            "commission": _sum(items, "commission", {billing.RESERVED, billing.DISPUTE, billing.PAID}),
+            "idle": _sum(items, "idle", LIVE),
+        }
+    else:
+        totals = {
+            "awaiting": _sum(items, "freight", {billing.AWAITING}),
+            "reserved": _sum(items, "freight", {billing.RESERVED, billing.DISPUTE}),
+            "paid": _sum(items, "freight", {billing.PAID}),
+            "idle": _sum(items, "idle", LIVE),
+        }
+    counts = {code: 0 for code in PAY_STATUSES}
+    for code, _ in items:
+        counts[code] += 1
+
+    wanted = {p for p in (params.get("pay") or "").split(",") if p in PAY_STATUSES}
+    rows = [t for t, code, _ in computed if not wanted or code in wanted]
+    page, meta = page_of(request, rows)
+    section = {"rows": [_row(t, as_customer) for t in (rows if page is None else page)],
+               "totals": totals, "counts": counts}
+    if meta:
+        section |= meta
+    return section
 
 
 @api_view(["GET"])
 def finance(request):
+    """З-5 / Р-4. Параметри: side=customer|carrier (лише одна сторона), pay=awaiting,reserved,…,
+    date_from, date_to, q (як у рейсах), limit/offset — сторінки рядків (без них — усі рядки)."""
     ids = access.company_ids(request.user)
+    side = request.query_params.get("side")
     data = {"commission_percent": billing.current_percent(), "customer": None, "carrier": None}
-
-    trips = [t for t in TRIPS.filter(allocation__order__customer_id__in=ids)
-             if billing.status(t)[0] != billing.NOT_NEEDED]
-    if trips:
-        rows = [_row(t, True) for t in trips]
-        data["customer"] = {"rows": rows, "totals": {
-            "awaiting": _sum(rows, "total", {billing.AWAITING}),
-            "reserved": _sum(rows, "reserved_amount", {billing.RESERVED, billing.DISPUTE}),  # спір: заморожено в резерві
-            "paid": _sum(rows, "total", {billing.PAID}),
-            "commission": _sum(rows, "commission", {billing.RESERVED, billing.DISPUTE, billing.PAID}),
-            "idle": _sum(rows, "idle", LIVE),
-        }}
-
-    trips = [t for t in TRIPS.filter(allocation__carrier_id__in=ids)
-             if billing.status(t)[0] != billing.NOT_NEEDED]
-    if trips:
-        rows = [_row(t, False) for t in trips]
-        data["carrier"] = {"rows": rows, "totals": {
-            "awaiting": _sum(rows, "freight", {billing.AWAITING}),
-            "reserved": _sum(rows, "freight", {billing.RESERVED, billing.DISPUTE}),
-            "paid": _sum(rows, "freight", {billing.PAID}),
-            "idle": _sum(rows, "idle", LIVE),
-        }}
+    if side in (None, "", "customer"):
+        data["customer"] = _section(request, TRIPS.filter(allocation__order__customer_id__in=ids), True)
+    if side in (None, "", "carrier"):
+        data["carrier"] = _section(request, TRIPS.filter(allocation__carrier_id__in=ids), False)
     return Response(data)
 
 
