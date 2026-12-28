@@ -1,6 +1,12 @@
 from django import forms
-from django.contrib import admin
+from django.contrib import admin, messages
+from django.core.exceptions import ValidationError
 from django.db.models import Count, Q
+from django.urls import reverse
+from django.utils.html import format_html, format_html_join
+from django.utils.safestring import mark_safe
+
+from audit.models import AuditEntry
 
 from . import services
 from .models import Company, CompanyDocument, Invitation, Membership
@@ -25,12 +31,47 @@ class DocumentInline(admin.TabularInline):
         return False  # документи завантажує компанія в кабінеті
 
 
+class BlockForm(forms.ModelForm):
+    """Блокування з обов'язковою причиною (ОП-2). Поля «Заблокувати» і «Причина» не з моделі:
+    рішення проводить сервіс, який пише журнал. Спільна для компанії й користувача."""
+
+    block = forms.BooleanField(label="Заблокувати", required=False)
+    block_note = forms.CharField(
+        label="Причина блокування або розблокування", required=False, max_length=300,
+        widget=forms.Textarea(attrs={"rows": 2, "cols": 80}),
+        help_text="Обов'язково, якщо змінюєте стан. Причину блокування побачить сам учасник.",
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["block"].initial = bool(self.instance.pk and self.instance.blocked_at)
+
+    def block_changed(self) -> bool:
+        return self.cleaned_data.get("block", False) != bool(self.instance.pk and self.instance.blocked_at)
+
+    def clean(self):
+        data = super().clean()
+        if self.block_changed() and not (data.get("block_note") or "").strip():
+            what = "блокування" if data.get("block") else "розблокування"
+            self.add_error("block_note", f"Вкажіть причину {what}.")
+        return data
+
+
+class CompanyAdminForm(BlockForm):
+    class Meta:
+        model = Company
+        fields = "__all__"
+
+
 @admin.register(Company)
 class CompanyAdmin(admin.ModelAdmin):
-    list_display = ["__str__", "code", "roles_display", "accreditation", "docs_pending", "phone"]
-    list_filter = ["is_customer", "is_carrier", "is_shipper", "is_consignee", "accreditation", "legal_form"]
+    form = CompanyAdminForm
+    list_display = ["__str__", "code", "roles_display", "accreditation", "docs_pending", "blocked_display", "phone"]
+    list_filter = [("blocked_at", admin.EmptyFieldListFilter), "is_customer", "is_carrier", "is_shipper",
+                   "is_consignee", "accreditation", "legal_form"]
     search_fields = ["name", "code", "legal_address"]
     inlines = [DocumentInline, MembershipInline]
+    readonly_fields = ["blocked_at", "blocked_by", "block_reason", "history"]
     fieldsets = [
         ("Реквізити", {"fields": ["legal_form", "name", "code", ("is_vat_payer", "vat_number"), "legal_address"]}),
         ("Контакти й банк", {"fields": [("phone", "email"), "iban", "bank_name"]}),
@@ -41,6 +82,12 @@ class CompanyAdmin(admin.ModelAdmin):
                            "(перевізнику: ліцензія й поліс відповідальності); рівень 3 — повна перевірка. "
                            "Зміна рівня записується в журнал.",
         }),
+        ("Блокування", {
+            "fields": [("block", "blocked_at", "blocked_by"), "block_reason", "block_note"],
+            "description": "Заблокована компанія входить у кабінет, але лише переглядає: нічого не змінює, "
+                           "не торгує, її замовлення зникають з ринку. Працівники бачать причину.",
+        }),
+        ("Історія", {"fields": ["history"], "classes": ["collapse"]}),
     ]
 
     def get_queryset(self, request):
@@ -56,6 +103,29 @@ class CompanyAdmin(admin.ModelAdmin):
     def docs_pending(self, obj):
         return obj._pending or "—"
 
+    @admin.display(description="блокування", ordering="blocked_at")
+    def blocked_display(self, obj):
+        return "заблоковано" if obj.blocked_at else "—"
+
+    HISTORY_ROWS = 30
+
+    @admin.display(description="журнал дій щодо компанії")
+    def history(self, obj):
+        """Останні записи журналу (ОП-5) про цю компанію і посилання на повний список."""
+        if not obj.pk:
+            return "—"
+        entries = AuditEntry.objects.filter(company=obj).select_related("user")[: self.HISTORY_ROWS]
+        link = reverse("admin:audit_auditentry_changelist") + f"?company__id__exact={obj.pk}"
+        rows = format_html_join(
+            "", "<tr><td style='white-space:nowrap'>{}</td><td>{}</td><td>{}</td></tr>",
+            ((f"{e.at:%d.%m.%Y %H:%M}", e.user or "система", e.message) for e in entries),
+        )
+        return format_html(
+            "<table><thead><tr><th>коли</th><th>хто</th><th>що сталося</th></tr></thead><tbody>{}</tbody></table>"
+            "<p><a href='{}'>Увесь журнал компанії →</a></p>",
+            rows or mark_safe("<tr><td colspan='3'>Записів ще немає.</td></tr>"), link,
+        )
+
     def save_model(self, request, obj, form, change):
         if change and "accreditation" in form.changed_data:
             new = obj.accreditation
@@ -64,6 +134,15 @@ class CompanyAdmin(admin.ModelAdmin):
             services.set_accreditation(obj, new, request.user, "рішення оператора")
         else:
             super().save_model(request, obj, form, change)
+        if form.block_changed():
+            note = form.cleaned_data["block_note"]
+            try:
+                if form.cleaned_data["block"]:
+                    services.block_company(obj, note, request.user)
+                else:
+                    services.unblock_company(obj, note, request.user)
+            except ValidationError as e:  # форма вже перевірила причину; про всяк випадок
+                self.message_user(request, " ".join(e.messages), messages.ERROR)
 
 
 class ReviewForm(forms.ModelForm):

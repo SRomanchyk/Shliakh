@@ -9,6 +9,7 @@
 
 from django.db.models import Q, QuerySet
 from rest_framework.exceptions import PermissionDenied
+from rest_framework.permissions import SAFE_METHODS, BasePermission
 
 from companies.models import Company, Membership
 from fleet.models import Driver, DriverAssignment, Tractor, Trailer, TrailerCoupling
@@ -40,15 +41,66 @@ def membership(user) -> Membership | None:
     """Активне членство користувача. Одна людина — одна компанія (рішення 28.12.2026)."""
     if not company_ids(user):
         return None
-    return Membership.objects.select_related("company").filter(user=user, is_active=True).first()
+    if not hasattr(user, "_shliakh_membership"):  # запам'ятовуємо на час запиту
+        user._shliakh_membership = (
+            Membership.objects.select_related("company").filter(user=user, is_active=True).first()
+        )
+    return user._shliakh_membership
 
 
 NOT_ACCREDITED = "Доступно після акредитації: завантажте документи в розділі «Компанія»."
 
 
+# --- Блокування оператором (ОП-2) ----------------------------------------------------------
+
+def blocked_text(company: Company) -> str:
+    return (f"Компанію заблоковано оператором: {company.block_reason or 'причину не вказано'}. "
+            "Кабінет доступний лише для перегляду. Зверніться до оператора платформи.")
+
+
+def require_not_blocked(company: Company) -> None:
+    """Заблокована компанія нічого не змінює й не торгує: 403 з поясненням."""
+    if company.blocked_at is not None:
+        raise PermissionDenied(blocked_text(company))
+
+
+def blocked_company(user) -> Company | None:
+    """Компанія користувача, якщо її заблоковано; інакше None."""
+    m = membership(user)
+    return m.company if m and m.company.blocked_at is not None else None
+
+
+def require_writable(user) -> None:
+    """Перевірка на початку кожної дії на запис: працівник заблокованої компанії отримує 403."""
+    company = blocked_company(user)
+    if company is not None:
+        raise PermissionDenied(blocked_text(company))
+
+
+class NotBlocked(BasePermission):
+    """Центральна перевірка для всього API кабінетів: працівникам заблокованої компанії —
+    лише перегляд (GET), будь-який запис → 403 з причиною блокування.
+
+    Підключається в `REST_FRAMEWORK["DEFAULT_PERMISSION_CLASSES"]` поруч з `IsAuthenticated`
+    (налаштування — у `config/settings.py`). Сторінки з власними `permission_classes`
+    (вхід, вихід, реєстрація, сторінка водія) її не використовують.
+    """
+
+    def has_permission(self, request, view):
+        if request.method in SAFE_METHODS:
+            return True
+        company = blocked_company(request.user)
+        if company is None:
+            return True
+        self.message = blocked_text(company)
+        return False
+
+
 def require_accreditation(company: Company) -> None:
     """До акредитації компанія заповнює свої дані, але не торгує: не публікує замовлення,
-    не подає й не приймає пропозиції, не підписує договір. Інакше — 403 з поясненням."""
+    не подає й не приймає пропозиції, не підписує договір. Інакше — 403 з поясненням.
+    Заблокована оператором компанія не торгує взагалі."""
+    require_not_blocked(company)
     if company.accreditation == Company.Accreditation.NONE:
         raise PermissionDenied(NOT_ACCREDITED)
 

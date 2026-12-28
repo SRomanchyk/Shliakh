@@ -5,10 +5,18 @@ import { useRouter } from "next/navigation";
 import { api, ApiError } from "./api";
 import type { Company, Me, Membership } from "./types";
 
+/** Поля відповіді /api/me, які додав сервер для блокування (ОП-2). */
+type MeWithNotice = Me & {
+  notice?: string;
+  company_blocked?: { at: string; reason: string } | null;
+};
+
 type Session = {
   me: Me;
   membership: Membership;
   company: Company;
+  /** Компанію заблоковано оператором: кабінет лише для перегляду, сервер відхиляє будь-які зміни. */
+  blocked: { at: string; reason: string } | null;
   logout: () => Promise<void>;
 };
 
@@ -17,11 +25,11 @@ const SessionContext = createContext<Session | null>(null);
 /** Хто увійшов і в якій компанії працює (одна людина — одна компанія). Без входу — сторінка входу. */
 export function SessionProvider({ children }: { children: React.ReactNode }) {
   const router = useRouter();
-  const [me, setMe] = useState<Me | null>(null);
+  const [me, setMe] = useState<MeWithNotice | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
 
   useEffect(() => {
-    api<Me>("me")
+    api<MeWithNotice>("me")
       .then(setMe)
       .catch((e) => {
         if (e instanceof ApiError && (e.status === 401 || e.status === 403)) router.replace("/login");
@@ -36,7 +44,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
 
   const value = useMemo(() => {
     const membership = me?.memberships[0];
-    return me && membership ? { me, membership, company: membership.company, logout } : null;
+    return me && membership
+      ? { me, membership, company: membership.company, blocked: me.company_blocked ?? null, logout }
+      : null;
   }, [me, logout]);
 
   if (problem) return <p className="p-6 text-sm text-red-700">{problem}</p>;
@@ -45,7 +55,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       <div className="p-6 text-sm">
         <p className="font-medium">Ви ввійшли як {me.email}.</p>
         <p className="mt-2">
-          {(me as Me & { notice?: string }).notice || "Ви не працюєте в жодній компанії на платформі."}
+          {me.notice || "Ви не працюєте в жодній компанії на платформі."}
         </p>
         <p className="mt-2 text-neutral-600">
           Оператор платформи працює в адмінці: http://127.0.0.1:8000/admin/
@@ -55,7 +65,16 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     );
   }
   if (!value) return <p className="p-6 text-sm text-neutral-500">Завантаження…</p>;
-  return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
+  return (
+    <SessionContext.Provider value={value}>
+      {value.blocked && (
+        <p role="alert" className="border-b border-red-200 bg-red-50 px-4 py-2 text-sm text-red-900">
+          {me?.notice}
+        </p>
+      )}
+      {children}
+    </SessionContext.Provider>
+  );
 }
 
 export function useSession(): Session {

@@ -17,6 +17,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
+from accounts import throttle
 from audit.services import log
 from companies.models import Company, Membership
 
@@ -113,6 +114,10 @@ def register(request):
             {"detail": "Ви вже увійшли. Щоб зареєструвати іншу компанію, спершу вийдіть із кабінету."},
             status=status.HTTP_400_BAD_REQUEST,
         )
+    # Захист від масової реєстрації й перебору: до 10 спроб з однієї IP за 15 хв.
+    ip = throttle.by_ip(request)
+    throttle.ensure_allowed((throttle.REGISTER_IP, ip))
+    throttle.REGISTER_IP.fail(ip)
 
     company_data = request.data.get("company") if isinstance(request.data.get("company"), dict) else {}
     user_data = request.data.get("user") if isinstance(request.data.get("user"), dict) else {}

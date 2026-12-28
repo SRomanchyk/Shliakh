@@ -29,7 +29,25 @@ def validate_vin(value: str) -> None:
         raise ValidationError("VIN має 17 символів: латинські літери (крім I, O, Q) і цифри.")
 
 
-LICENSE_CATEGORIES = ["A1", "A", "B1", "B", "C1", "C", "D1", "D", "BE", "C1E", "CE", "D1E", "DE", "T"]
+# Початкові значення довідника категорій (ОП-4). Повний перелік — у таблиці LicenseCategory,
+# її веде оператор в адмінці; цей список лише засіває таблицю й діє, поки її ще не створено.
+INITIAL_LICENSE_CATEGORIES = [
+    ("A1", "A1 — мопеди й легкі мотоцикли"),
+    ("A", "A — мотоцикли"),
+    ("B1", "B1 — квадроцикли й трицикли"),
+    ("B", "B — легкові й вантажні до 3500 кг"),
+    ("C1", "C1 — вантажні від 3500 до 7500 кг"),
+    ("C", "C — вантажні понад 3500 кг"),
+    ("D1", "D1 — автобуси до 16 місць"),
+    ("D", "D — автобуси"),
+    ("BE", "BE — категорія B з причепом"),
+    ("C1E", "C1E — категорія C1 з причепом"),
+    ("CE", "CE — категорія C з причепом або напівпричепом"),
+    ("D1E", "D1E — категорія D1 з причепом"),
+    ("DE", "DE — категорія D з причепом"),
+    ("T", "T — трамваї й тролейбуси"),
+]
+LICENSE_CATEGORIES = [code for code, _ in INITIAL_LICENSE_CATEGORIES]
 
 
 def parse_categories(value: str) -> list[str]:
@@ -37,10 +55,15 @@ def parse_categories(value: str) -> list[str]:
 
 
 def validate_categories(value: str) -> None:
-    unknown = [c for c in parse_categories(value) if c not in LICENSE_CATEGORIES]
+    """Кожна категорія має бути в довіднику оператора."""
+    from .models import LicenseCategory, catalog_entries  # моделі імпортують цей модуль
+
+    entries = catalog_entries(LicenseCategory)
+    unknown = [c for c in parse_categories(value) if c not in {code for code, _, _ in entries}]
     if unknown:
+        allowed = [code for code, _, active in entries if active]
         raise ValidationError(
-            f"Невідомі категорії: {', '.join(unknown)}. Можливі: {', '.join(LICENSE_CATEGORIES)}."
+            f"Невідомі категорії: {', '.join(unknown)}. Можливі: {', '.join(allowed)}."
         )
     if not parse_categories(value):
         raise ValidationError("Вкажіть хоча б одну категорію.")

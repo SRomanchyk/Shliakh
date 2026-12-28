@@ -1,7 +1,25 @@
 /** Варіанти вибору у формах. Мають збігатися з choices у моделях сервера
- * (server/fleet/models.py, server/points/models.py, server/companies/models.py). */
+ * (server/fleet/models.py, server/points/models.py, server/companies/models.py).
+ *
+ * Типи кузова й категорії посвідчень — довідники, які веде оператор в адмінці (ОП-4):
+ * їх не записано тут, а беремо з сервера через useCatalog(). */
+
+import { useApi } from "./api";
 
 export type Choice = { value: string; label: string };
+
+/** Довідники оператора з /api/catalog: лише активні значення, у порядку довідника. */
+export type CatalogChoices = { bodies: Choice[]; license_categories: Choice[] };
+
+export function useCatalog(): CatalogChoices | null {
+  return useApi<CatalogChoices>("catalog").data;
+}
+
+/** Варіанти довідника + поточне значення запису, якщо його вже вимкнено (щоб не зникло з форми). */
+export function withCurrent(options: Choice[], value: string | undefined, label: string | undefined): Choice[] {
+  if (!value || options.some((o) => o.value === value)) return options;
+  return [...options, { value, label: `${label || value} (вимкнено)` }];
+}
 
 export const OWNERSHIP: Choice[] = [
   { value: "own", label: "Власність" },
@@ -12,14 +30,6 @@ export const OWNERSHIP: Choice[] = [
 export const TRAILER_KIND: Choice[] = [
   { value: "semi", label: "Напівпричіп" },
   { value: "trailer", label: "Причіп" },
-];
-
-export const BODY: Choice[] = [
-  { value: "grain", label: "Зерновоз" },
-  { value: "tent", label: "Тент" },
-  { value: "reefer", label: "Рефрижератор" },
-  { value: "tank", label: "Цистерна" },
-  { value: "flatbed", label: "Бортовий" },
 ];
 
 export const POINT_KIND: Choice[] = [

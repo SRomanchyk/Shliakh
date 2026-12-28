@@ -1,7 +1,7 @@
 "use client";
 
 import { Dialog, Problem, Row, ScanInput, useForm, type FormValues } from "@/components/FormKit";
-import { BODY, OWNERSHIP, TRAILER_KIND, type Choice } from "@/lib/choices";
+import { OWNERSHIP, TRAILER_KIND, useCatalog, withCurrent, type Choice } from "@/lib/choices";
 import type { Driver, DriverAssignment, Tractor, Trailer, TrailerCoupling } from "@/lib/types";
 
 type Props<T> = { item?: T; carrierId: number; onClose: () => void; onSaved: () => void };
@@ -120,6 +120,8 @@ export function TrailerForm({ item, carrierId, onClose, onSaved }: Props<Trailer
     volume_m3: str(item?.volume_m3), vin: str(item?.vin),
   });
   const run = (o?: FormValues) => save(f, "trailers", item?.id, carrierId, onSaved, o);
+  const catalog = useCatalog();
+  const bodies = withCurrent(catalog?.bodies ?? [], item?.body, item?.body_display);
   return (
     <Dialog title={item ? `Причіп ${item.plate}` : "Новий причіп"} onClose={onClose}
       footer={<Footer f={f} onSave={() => run()} onClose={onClose}
@@ -131,7 +133,7 @@ export function TrailerForm({ item, carrierId, onClose, onSaved }: Props<Trailer
         <Select value={str(f.values.kind as string)} options={TRAILER_KIND} onChange={(v) => f.set("kind", v)} />
       </Row>
       <Row label="Тип кузова" error={f.err("body")}>
-        <Select value={str(f.values.body as string)} options={BODY} onChange={(v) => f.set("body", v)} empty />
+        <Select value={str(f.values.body as string)} options={bodies} onChange={(v) => f.set("body", v)} empty />
       </Row>
       <Row label="Вантажопідйомність, т" error={f.err("capacity_t")}><Text f={f} name="capacity_t" inputMode="decimal" /></Row>
       <Row label="Об’єм, м³" error={f.err("volume_m3")}><Text f={f} name="volume_m3" inputMode="decimal" /></Row>
@@ -139,6 +141,32 @@ export function TrailerForm({ item, carrierId, onClose, onSaved }: Props<Trailer
       <Row label="Рік випуску" error={f.err("year")}><Text f={f} name="year" inputMode="numeric" maxLength={4} /></Row>
       <VehicleDocs f={f} item={item} kind="trailers" />
     </Dialog>
+  );
+}
+
+const parseCategories = (value: string) => value.toUpperCase().split(/[\s,;]+/).filter(Boolean);
+
+/** Категорії посвідчення з довідника оператора; зберігаються рядком «C, CE», як і раніше. */
+function CategoryPicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const catalog = useCatalog();
+  const chosen = parseCategories(value);
+  const options = catalog?.license_categories ?? [];
+  // Категорії водія, яких уже немає серед активних, лишаються видимими, щоб їх можна було зняти.
+  const all = [...options, ...chosen.filter((c) => !options.some((o) => o.value === c)).map((c) => ({ value: c, label: c }))];
+  const toggle = (code: string) => {
+    const next = chosen.includes(code) ? chosen.filter((c) => c !== code) : [...chosen, code];
+    onChange(all.map((o) => o.value).filter((c) => next.includes(c)).join(", "));
+  };
+  if (!catalog) return <p className="text-[12px] text-quiet">Завантаження категорій…</p>;
+  return (
+    <div className="flex flex-wrap gap-x-3 gap-y-1">
+      {all.map((o) => (
+        <label key={o.value} title={o.label} className="inline-flex items-center gap-1 text-[13px]">
+          <input type="checkbox" checked={chosen.includes(o.value)} onChange={() => toggle(o.value)} />
+          {o.value}
+        </label>
+      ))}
+    </div>
   );
 }
 
@@ -161,8 +189,8 @@ export function DriverForm({ item, carrierId, onClose, onSaved }: Props<Driver>)
       <Row label="Телефон" error={f.err("phone")}><Text f={f} name="phone" type="tel" maxLength={20} placeholder="+380…" /></Row>
       <h3 className="mt-3 mb-1 text-[13px] font-semibold text-plum">Посвідчення водія</h3>
       <Row label="Серія й номер" error={f.err("license_number")} hint="Напр. ВХК 418230"><Text f={f} name="license_number" maxLength={20} /></Row>
-      <Row label="Категорії" error={f.err("license_categories")} hint="Через кому: B, C, CE. Для тягача з напівпричепом потрібна CE">
-        <Text f={f} name="license_categories" maxLength={40} />
+      <Row label="Категорії" error={f.err("license_categories")} hint="Для тягача з напівпричепом потрібна CE">
+        <CategoryPicker value={str(f.values.license_categories as string)} onChange={(v) => f.set("license_categories", v)} />
       </Row>
       <Row label="Дійсне до" error={f.err("license_valid_to")}><Text f={f} name="license_valid_to" type="date" /></Row>
       <Row label="Скан посвідчення" error={f.err("license_scan")}>

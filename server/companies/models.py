@@ -54,6 +54,14 @@ class Company(models.Model):
     accreditation = models.PositiveSmallIntegerField(
         "акредитація", choices=Accreditation.choices, default=Accreditation.NONE
     )
+    # Блокування оператором (ОП-2): працівники бачать кабінет, але нічого не змінюють і не торгують.
+    # Історія блокувань і розблокувань — у журналі дій (audit).
+    blocked_at = models.DateTimeField("заблоковано", null=True, blank=True, db_index=True)
+    blocked_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+",
+        verbose_name="хто заблокував",
+    )
+    block_reason = models.CharField("причина блокування", max_length=300, blank=True)
     created_at = models.DateTimeField("створено", auto_now_add=True)
     updated_at = models.DateTimeField("змінено", auto_now=True)
 
@@ -73,6 +81,10 @@ class Company(models.Model):
         if self.legal_form == self.LegalForm.FOP:
             return f"ФОП {self.name}"
         return f"{self.legal_form} «{self.name}»"
+
+    @property
+    def is_blocked(self) -> bool:
+        return self.blocked_at is not None
 
     @property
     def roles(self) -> list[str]:
