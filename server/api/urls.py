@@ -1,7 +1,10 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
-from . import actions, auth_views, company_views, driver_views, finance_views, registration_views, team_views, views
+from . import (
+    actions, auth_views, company_views, driver_views, finance_views, registration_views, team_views, views,
+    write_views,
+)
 
 app_name = "api"
 
@@ -53,5 +56,27 @@ urlpatterns = [
     path("team/members/<int:pk>/<slug:action>/", team_views.set_member_access, name="team-member-access"),
     path("invite/<str:token>/", team_views.invitation_view, name="invitation"),
     path("invite/<str:token>/accept/", team_views.accept_invitation, name="invitation-accept"),
+    # Свої дані з кабінету: автопарк, прив'язки, точки, реквізити (write_views.py)
+    *[
+        p
+        for kind in write_views.FLEET
+        for p in (
+            path(f"{kind}/new/", write_views.fleet_create, {"kind": kind}, name=f"{kind}-create"),
+            path(f"{kind}/<int:pk>/edit/", write_views.fleet_update, {"kind": kind}, name=f"{kind}-update"),
+            path(f"{kind}/<int:pk>/scan/<slug:field>/", write_views.fleet_scan, {"kind": kind},
+                 name=f"{kind}-scan"),
+        )
+    ],
+    *[
+        p
+        for kind in write_views.LINKS
+        for p in (
+            path(f"{kind}/new/", write_views.link_create, {"kind": kind}, name=f"{kind}-create"),
+            path(f"{kind}/<int:pk>/edit/", write_views.link_update, {"kind": kind}, name=f"{kind}-update"),
+        )
+    ],
+    path("points/new/", write_views.point_create, name="point-create"),
+    path("points/<int:pk>/edit/", write_views.point_update, name="point-update"),
+    path("companies/<int:pk>/edit/", write_views.company_update, name="company-update"),
     path("", include(router.urls)),
 ]

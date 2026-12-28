@@ -1,14 +1,20 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import MapView, { type MapMarker } from "@/components/MapView";
+import PointForm from "@/components/PointForm";
 import { ControlPanel, Empty, Loading } from "@/components/ui";
 import { useApi } from "@/lib/api";
+import { useSession } from "@/lib/session";
 import type { Point } from "@/lib/types";
 
 /** В-1 / О-1. Мої точки завантаження й вивантаження з картою. */
 export default function PointsView() {
-  const { data, error, loading } = useApi<Point[]>("points");
+  const { company } = useSession();
+  const { data, error, loading, reload } = useApi<Point[]>("points");
+  // undefined — форма закрита; null — нова точка; Point — зміна наявної
+  const [editing, setEditing] = useState<Point | null | undefined>(undefined);
+  const canEdit = company.is_shipper || company.is_consignee;
   const markers = useMemo<MapMarker[]>(
     () =>
       (data ?? []).map((p) => ({
@@ -23,12 +29,12 @@ export default function PointsView() {
   return (
     <>
       <ControlPanel title="Мої точки">
-        <button className="btn" disabled title="Наступний крок">Додати точку</button>
+        {canEdit && <button className="btn" onClick={() => setEditing(null)}>Додати точку</button>}
       </ControlPanel>
       <Loading error={error} loading={loading && !data} />
       {data &&
         (data.length === 0 ? (
-          <Empty>Точок ще немає.</Empty>
+          <Empty>{canEdit ? "Точок ще немає. Додайте склад, елеватор чи тік, щоб замовники могли вибрати його в заявці." : "Точки ведуть вантажовідправник і вантажоодержувач."}</Empty>
         ) : (
           <div className="flex flex-col gap-4 p-4">
             <MapView markers={markers} height={320} />
@@ -37,7 +43,7 @@ export default function PointsView() {
                 <thead>
                   <tr>
                     <th>Назва</th><th>Тип</th><th>Призначення</th><th>Адреса</th><th>Години роботи</th>
-                    <th className="num">Рамп</th><th>Ваги</th><th>Контакт</th><th>Черга</th>
+                    <th className="num">Рамп</th><th>Ваги</th><th>Контакт</th><th>Черга</th>{canEdit && <th />}
                   </tr>
                 </thead>
                 <tbody>
@@ -58,6 +64,9 @@ export default function PointsView() {
                       <td>{p.has_scales ? `є${p.scales_max_t ? `, до ${p.scales_max_t} т` : ""}` : "немає"}</td>
                       <td className="whitespace-nowrap">{p.contact_name}<div className="text-[12px] text-quiet">{p.contact_phone}</div></td>
                       <td>{p.queue_required ? "запис обов’язковий" : "—"}</td>
+                      {canEdit && (
+                        <td><button className="btn-secondary h-6 px-2 text-[12px]" onClick={() => setEditing(p)}>Змінити</button></td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -65,6 +74,10 @@ export default function PointsView() {
             </div>
           </div>
         ))}
+      {editing !== undefined && (
+        <PointForm item={editing ?? undefined} company={company} onClose={() => setEditing(undefined)}
+          onSaved={() => { setEditing(undefined); reload(); }} />
+      )}
     </>
   );
 }

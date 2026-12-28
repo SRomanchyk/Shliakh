@@ -1,14 +1,27 @@
 "use client";
 
 import { useState } from "react";
+import { DriverForm, LinkForm, TractorForm, TrailerForm } from "@/components/FleetForms";
 import { ControlPanel, Empty, Loading } from "@/components/ui";
-import { useApi } from "@/lib/api";
+import { api, ApiError, useApi } from "@/lib/api";
 import { daysUntil, fmtDate, fmtDateTime, fmtNum } from "@/lib/format";
+import { useSession } from "@/lib/session";
 import { useAction } from "@/lib/useAction";
-import { api, ApiError } from "@/lib/api";
 import type { Driver, DriverAssignment, Tractor, Trailer, TrailerCoupling } from "@/lib/types";
 
 type Tab = "tractors" | "trailers" | "drivers" | "links";
+
+/** Що відкрито у вікні форми: новий запис (без item) або зміна наявного. */
+type Editing =
+  | { kind: "tractors"; item?: Tractor }
+  | { kind: "trailers"; item?: Trailer }
+  | { kind: "drivers"; item?: Driver }
+  | { kind: "driver-assignments"; item?: DriverAssignment }
+  | { kind: "trailer-couplings"; item?: TrailerCoupling };
+
+const EditBtn = ({ onClick }: { onClick: () => void }) => (
+  <button className="btn-secondary h-6 px-2 text-[12px]" onClick={onClick}>Змінити</button>
+);
 
 /** Дата з попередженням: жовта — менше 30 днів, червона — прострочено. */
 function Until({ date }: { date: string | null }) {
@@ -99,7 +112,9 @@ function DriverApp({ d, onChange }: { d: Driver; onChange: () => void }) {
 
 /** А-1 … А-4. Автопарк перевізника: лише свій (субпідрядників на платформі немає). */
 export default function FleetView() {
+  const { company } = useSession();
   const [tab, setTab] = useState<Tab>("tractors");
+  const [editing, setEditing] = useState<Editing | null>(null);
   const tractors = useApi<Tractor[]>("tractors");
   const trailers = useApi<Trailer[]>("trailers");
   const drivers = useApi<Driver[]>("drivers");
@@ -114,10 +129,35 @@ export default function FleetView() {
   ];
   const sortByFrom = <T extends { date_from: string }>(rows: T[]) => [...rows].sort((a, b) => b.date_from.localeCompare(a.date_from));
 
+  /** Після збереження: закрити форму й оновити списки, яких це стосується. */
+  function saved() {
+    const kind = editing?.kind;
+    setEditing(null);
+    if (kind === "tractors") tractors.reload();
+    if (kind === "trailers") trailers.reload();
+    if (kind === "drivers") drivers.reload();
+    if (kind === "driver-assignments") assignments.reload();
+    if (kind === "trailer-couplings") couplings.reload();
+    if (kind === "driver-assignments" || kind === "trailer-couplings") tractors.reload(); // «водій/причіп сьогодні»
+  }
+  const close = () => setEditing(null);
+  const addLabel: Record<Exclude<Tab, "links">, string> = { tractors: "Додати тягач", trailers: "Додати причіп", drivers: "Додати водія" };
+
+  if (!company.is_carrier) {
+    return <p className="p-4 text-quiet">Автопарк ведуть лише компанії з роллю «перевізник».</p>;
+  }
+
   return (
     <>
       <ControlPanel title="Автопарк">
-        <button className="btn" disabled title="Наступний крок">Додати</button>
+        {tab === "links" ? (
+          <>
+            <button className="btn" onClick={() => setEditing({ kind: "driver-assignments" })}>Водія на тягач</button>
+            <button className="btn" onClick={() => setEditing({ kind: "trailer-couplings" })}>Причіп до тягача</button>
+          </>
+        ) : (
+          <button className="btn" onClick={() => setEditing({ kind: tab })}>{addLabel[tab]}</button>
+        )}
       </ControlPanel>
       <div className="flex gap-1 border-b border-line bg-white px-4" role="tablist">
         {tabs.map((t) => (
@@ -141,7 +181,7 @@ export default function FleetView() {
                 <thead>
                   <tr>
                     <th>Держномер</th><th>Марка й модель</th><th>Рік</th><th>VIN</th><th>Свідоцтво ТЗ</th>
-                    <th>Право</th><th>Діє до</th><th>Водій сьогодні</th><th>Причіп сьогодні</th>
+                    <th>Право</th><th>Діє до</th><th>Водій сьогодні</th><th>Причіп сьогодні</th><th />
                   </tr>
                 </thead>
                 <tbody>
@@ -156,6 +196,7 @@ export default function FleetView() {
                       <td><Until date={v.ownership_valid_to} /></td>
                       <td>{v.driver_today?.name ?? <span className="text-amber-800">не призначено</span>}</td>
                       <td>{v.trailer_today ? `${v.trailer_today.plate}, ${v.trailer_today.body.toLowerCase()}` : <span className="text-quiet">без причепа</span>}</td>
+                      <td><EditBtn onClick={() => setEditing({ kind: "tractors", item: v })} /></td>
                     </tr>
                   ))}
                 </tbody>
@@ -172,7 +213,7 @@ export default function FleetView() {
                 <thead>
                   <tr>
                     <th>Держномер</th><th>Марка й модель</th><th>Вид</th><th>Кузов</th><th className="num">Вантажопідйомність</th>
-                    <th className="num">Об’єм</th><th>Свідоцтво ТЗ</th><th>Право</th><th>Діє до</th>
+                    <th className="num">Об’єм</th><th>Свідоцтво ТЗ</th><th>Право</th><th>Діє до</th><th />
                   </tr>
                 </thead>
                 <tbody>
@@ -187,6 +228,7 @@ export default function FleetView() {
                       <td>{v.reg_cert_number}<div className="text-[12px]"><Scan has={v.has_reg_cert_scan} /></div></td>
                       <td>{v.ownership_display}</td>
                       <td><Until date={v.ownership_valid_to} /></td>
+                      <td><EditBtn onClick={() => setEditing({ kind: "trailers", item: v })} /></td>
                     </tr>
                   ))}
                 </tbody>
@@ -202,7 +244,7 @@ export default function FleetView() {
               <table className="list min-w-[1100px]">
                 <thead>
                   <tr>
-                    <th>ПІБ</th><th>Телефон</th><th>Посвідчення</th><th>Категорії</th><th>Посвідчення до</th><th>Медична довідка до</th><th>Застосунок водія</th>
+                    <th>ПІБ</th><th>Телефон</th><th>Посвідчення</th><th>Категорії</th><th>Посвідчення до</th><th>Медична довідка до</th><th>Застосунок водія</th><th />
                   </tr>
                 </thead>
                 <tbody>
@@ -215,6 +257,7 @@ export default function FleetView() {
                       <td><Until date={d.license_valid_to} /></td>
                       <td><Until date={d.medical_valid_to} /></td>
                       <td className="w-80"><DriverApp d={d} onChange={drivers.reload} /></td>
+                      <td><EditBtn onClick={() => setEditing({ kind: "drivers", item: d })} /></td>
                     </tr>
                   ))}
                 </tbody>
@@ -229,13 +272,14 @@ export default function FleetView() {
             <h2 className="border-b border-line px-3 py-2 text-[13px] font-semibold text-plum">Водій ↔ тягач</h2>
             {assignments.data ? (
               <table className="list">
-                <thead><tr><th>Тягач</th><th>Водій</th><th>Період</th></tr></thead>
+                <thead><tr><th>Тягач</th><th>Водій</th><th>Період</th><th /></tr></thead>
                 <tbody>
                   {sortByFrom(assignments.data).map((a) => (
                     <tr key={a.id}>
                       <td className="font-semibold">{a.tractor_plate}</td>
                       <td>{a.driver_name}{a.note && <div className="text-[12px] text-quiet">{a.note}</div>}</td>
                       <td><Period from={a.date_from} to={a.date_to} /></td>
+                      <td><EditBtn onClick={() => setEditing({ kind: "driver-assignments", item: a })} /></td>
                     </tr>
                   ))}
                 </tbody>
@@ -246,13 +290,14 @@ export default function FleetView() {
             <h2 className="border-b border-line px-3 py-2 text-[13px] font-semibold text-plum">Причіп ↔ тягач</h2>
             {couplings.data ? (
               <table className="list">
-                <thead><tr><th>Тягач</th><th>Причіп</th><th>Період</th></tr></thead>
+                <thead><tr><th>Тягач</th><th>Причіп</th><th>Період</th><th /></tr></thead>
                 <tbody>
                   {sortByFrom(couplings.data).map((c) => (
                     <tr key={c.id}>
                       <td className="font-semibold">{c.tractor_plate}</td>
                       <td>{c.trailer_plate}{c.note && <div className="text-[12px] text-quiet">{c.note}</div>}</td>
                       <td><Period from={c.date_from} to={c.date_to} /></td>
+                      <td><EditBtn onClick={() => setEditing({ kind: "trailer-couplings", item: c })} /></td>
                     </tr>
                   ))}
                 </tbody>
@@ -260,6 +305,18 @@ export default function FleetView() {
             ) : <Loading error={couplings.error} loading />}
           </section>
         </div>
+      )}
+
+      {editing?.kind === "tractors" && <TractorForm item={editing.item} carrierId={company.id} onClose={close} onSaved={saved} />}
+      {editing?.kind === "trailers" && <TrailerForm item={editing.item} carrierId={company.id} onClose={close} onSaved={saved} />}
+      {editing?.kind === "drivers" && <DriverForm item={editing.item} carrierId={company.id} onClose={close} onSaved={saved} />}
+      {editing?.kind === "driver-assignments" && (
+        <LinkForm kind="driver-assignments" item={editing.item} tractors={tractors.data ?? []} onClose={close} onSaved={saved}
+          others={(drivers.data ?? []).filter((d) => d.is_active).map((d) => ({ value: String(d.id), label: `${d.full_name} (${d.categories.join(", ")})` }))} />
+      )}
+      {editing?.kind === "trailer-couplings" && (
+        <LinkForm kind="trailer-couplings" item={editing.item} tractors={tractors.data ?? []} onClose={close} onSaved={saved}
+          others={(trailers.data ?? []).filter((t) => t.is_active).map((t) => ({ value: String(t.id), label: `${t.plate} ${t.body_display.toLowerCase()}, ${fmtNum(t.capacity_t, 2)} т` }))} />
       )}
     </>
   );
