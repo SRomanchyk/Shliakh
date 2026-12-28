@@ -152,7 +152,7 @@ docker compose exec server python manage.py createsuperuser
 | Хто | Адреса | Правило |
 | --- | --- | --- |
 | Кабінет: документи компанії | `/api/company-documents/<id>/file/` | лише своя компанія |
-| Кабінет: скани автопарку | `/api/tractors|trailers|drivers/<id>/scan/<поле>/` | лише свій перевізник |
+| Кабінет: скани автопарку | `/api/tractors/<id>/scan/<поле>/` (так само `trailers`, `drivers`) | лише свій перевізник |
 | Кабінет: фото з журналу рейсу | `/api/trip-events/<id>/photo/` | лише учасники рейсу (замовник, перевізник, відправник, одержувач) |
 | Адмінка | `/admin/files/<шлях>` | лише оператор платформи (`is_staff`) |
 
