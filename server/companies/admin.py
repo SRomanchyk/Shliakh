@@ -3,7 +3,7 @@ from django.contrib import admin
 from django.db.models import Count, Q
 
 from . import services
-from .models import Company, CompanyDocument, Membership
+from .models import Company, CompanyDocument, Invitation, Membership
 
 
 class MembershipInline(admin.TabularInline):
@@ -129,3 +129,22 @@ class MembershipAdmin(admin.ModelAdmin):
     list_filter = ["position", "is_admin", "is_active"]
     search_fields = ["user__email", "user__last_name", "company__name", "company__code"]
     autocomplete_fields = ["user", "company"]
+
+
+@admin.register(Invitation)
+class InvitationAdmin(admin.ModelAdmin):
+    """Запрошення колег (С-2): надсилає адміністратор компанії з кабінету; тут — лише перегляд."""
+
+    list_display = ["email", "company", "position", "invited_by", "created_at", "expires_at", "status_display"]
+    list_filter = ["position"]
+    search_fields = ["email", "company__name", "company__code"]
+    list_select_related = ["company", "invited_by"]
+    fields = ["email", "company", "position", "invited_by", "created_at", "expires_at", "accepted_at", "revoked_at"]
+    readonly_fields = fields
+
+    def has_add_permission(self, request):
+        return False
+
+    @admin.display(description="стан")
+    def status_display(self, obj):
+        return obj.status_display

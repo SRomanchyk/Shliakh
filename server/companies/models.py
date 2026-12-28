@@ -1,5 +1,10 @@
+import hashlib
+import secrets
+from datetime import timedelta
+
 from django.conf import settings
 from django.db import models
+from django.utils import timezone
 from django.db.models import Q
 
 from .validators import validate_company_code, validate_scan, validate_ua_iban, validate_vat_number
@@ -81,7 +86,7 @@ class Company(models.Model):
 
 
 class Membership(models.Model):
-    """Користувач у компанії з посадою (С-2). Людина може працювати в кількох компаніях."""
+    """Користувач у компанії з посадою (С-2). Одна людина — одна компанія (рішення 28.12.2026)."""
 
     class Position(models.TextChoices):
         DIRECTOR = "director", "Керівник"
@@ -109,11 +114,86 @@ class Membership(models.Model):
         verbose_name_plural = "працівники компанії"
         ordering = ["company__name", "user__last_name"]
         constraints = [
-            models.UniqueConstraint(fields=["user", "company"], name="unique_user_company"),
+            models.UniqueConstraint(
+                fields=["user"], name="one_company_per_user",
+                violation_error_message="Цей користувач уже працює в іншій компанії. Одна людина — одна "
+                                        "компанія: спершу приберіть його з попередньої.",
+            ),
         ]
 
     def __str__(self):
         return f"{self.user} — {self.get_position_display()}, {self.company}"
+
+
+class Invitation(models.Model):
+    """Запрошення колеги в компанію (С-2) за e-mail.
+
+    Як і посилання водія, саме посилання не зберігаємо — лише відбиток SHA-256. Адміністратор
+    бачить посилання один раз, при створенні; воно діє 7 днів.
+    """
+
+    VALID_DAYS = 7
+
+    email = models.EmailField("e-mail")
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name="invitations", verbose_name="компанія")
+    position = models.CharField("посада", max_length=20, choices=Membership.Position.choices)
+    invited_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+",
+        verbose_name="хто запросив",
+    )
+    token_hash = models.CharField("відбиток посилання", max_length=64, unique=True, editable=False)
+    created_at = models.DateTimeField("створено", auto_now_add=True)
+    expires_at = models.DateTimeField("діє до")
+    accepted_at = models.DateTimeField("прийнято", null=True, blank=True)
+    revoked_at = models.DateTimeField("відкликано", null=True, blank=True)
+
+    class Meta:
+        verbose_name = "запрошення колеги"
+        verbose_name_plural = "запрошення колег"
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.email} → {self.company}"
+
+    @property
+    def status(self) -> str:
+        if self.accepted_at:
+            return "accepted"
+        if self.revoked_at:
+            return "revoked"
+        if self.expires_at <= timezone.now():
+            return "expired"
+        return "pending"
+
+    @property
+    def status_display(self) -> str:
+        return {"accepted": "прийнято", "revoked": "відкликано", "expired": "термін минув",
+                "pending": "чекає"}[self.status]
+
+    @staticmethod
+    def hash(token: str) -> str:
+        return hashlib.sha256(token.encode()).hexdigest()
+
+    @classmethod
+    def issue(cls, company: Company, email: str, position: str, user=None) -> tuple["Invitation", str]:
+        """Нове запрошення; попередні нерозглянуті запрошення цієї пошти в компанію перестають діяти.
+        Повертає запрошення й секретну частину посилання."""
+        now = timezone.now()
+        cls.objects.filter(company=company, email__iexact=email, accepted_at=None, revoked_at=None).update(revoked_at=now)
+        token = secrets.token_urlsafe(24)
+        inv = cls.objects.create(
+            company=company, email=email, position=position, invited_by=user,
+            token_hash=cls.hash(token), expires_at=now + timedelta(days=cls.VALID_DAYS),
+        )
+        return inv, token
+
+    @classmethod
+    def find(cls, token: str):
+        """Чинне запрошення за посиланням або None (прийняте, відкликане чи прострочене — теж None)."""
+        if not token or len(token) > 64:
+            return None
+        inv = cls.objects.select_related("company", "invited_by").filter(token_hash=cls.hash(token)).first()
+        return inv if inv and inv.status == "pending" else None
 
 
 class CompanyDocument(models.Model):

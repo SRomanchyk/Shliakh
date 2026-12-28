@@ -149,6 +149,9 @@ MAILERS = {
     },
 }
 
+# Від кого листи платформи (запрошення колег). Адреса — у .env.
+DEFAULT_FROM_EMAIL = env.str('DEFAULT_FROM_EMAIL', default='noreply@localhost')
+
 
 # API для кабінетів (Next.js). Кабінети працюють через той самий домен (проксі Next.js),
 # тому вхід — звичайна сесія Django з захистом CSRF.

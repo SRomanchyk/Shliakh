@@ -24,10 +24,11 @@ export const NAV: Item[] = [
   { label: "Автопарк", href: "/cabinet/fleet", ready: true, show: carrier },
   { label: "Точки", href: "/cabinet/points", ready: true, show: site },
   { label: "Компанія", href: "/cabinet/company", ready: true, show: any },
+  { label: "Колеги", href: "/cabinet/team", ready: true, show: any },
 ];
 
 export default function TopBar() {
-  const { me, company, membership, switchCompany, logout } = useSession();
+  const { me, company, membership, logout } = useSession();
   const path = usePathname();
   const items = NAV.filter((i) => i.show(company));
 
@@ -58,20 +59,7 @@ export default function TopBar() {
         </nav>
 
         <div className="ml-auto flex items-center gap-3 text-[12px]">
-          {me.memberships.length > 1 ? (
-            <select
-              aria-label="Компанія"
-              value={company.id}
-              onChange={(e) => switchCompany(Number(e.target.value))}
-              className="h-7 rounded border border-white/30 bg-plum-dark px-2 text-white"
-            >
-              {me.memberships.map((m) => (
-                <option key={m.company.id} value={m.company.id}>{m.company.title}</option>
-              ))}
-            </select>
-          ) : (
-            <span className="font-semibold">{company.title}</span>
-          )}
+          <span className="font-semibold">{company.title}</span>
           <span className="hidden text-white/80 sm:inline">
             {me.first_name} {me.last_name} · {membership.position_display.toLowerCase()}
           </span>

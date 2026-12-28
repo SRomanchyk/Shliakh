@@ -1,0 +1,164 @@
+"""Колеги компанії (С-2) і прийняття запрошення за посиланням.
+
+Список колег бачить кожен працівник компанії; запрошувати, вимикати й вмикати доступ,
+відкликати запрошення — лише адміністратор компанії (`Membership.is_admin`).
+Чужий запис для користувача не існує: за прямим посиланням — «не знайдено».
+"""
+
+from django.contrib.auth import login
+from django.core.exceptions import ValidationError
+from django.http import Http404
+from django.shortcuts import get_object_or_404
+from rest_framework import status
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.exceptions import PermissionDenied
+from rest_framework.permissions import AllowAny
+from rest_framework.response import Response
+
+from companies import services
+from companies.models import Invitation, Membership
+
+from . import access
+from .actions import validation_errors
+from .auth_views import check_csrf
+
+
+def _my_membership(request) -> Membership:
+    m = access.membership(request.user)
+    if m is None:
+        raise PermissionDenied("Ви не працюєте в жодній компанії на платформі.")
+    return m
+
+
+def _admin(request) -> Membership:
+    m = _my_membership(request)
+    if not m.is_admin:
+        raise PermissionDenied("Керувати колегами може лише адміністратор компанії.")
+    return m
+
+
+def _member(m: Membership, me: Membership) -> dict:
+    u = m.user
+    return {
+        "id": m.id,
+        "name": " ".join(p for p in (u.last_name, u.first_name) if p) or u.email,
+        "email": u.email,
+        "phone": u.phone,
+        "position": m.position,
+        "position_display": m.get_position_display(),
+        "is_admin": m.is_admin,
+        "is_active": m.is_active,
+        "is_me": m.id == me.id,
+        "created_at": m.created_at,
+        "last_login": u.last_login,
+    }
+
+
+def _invitation(inv: Invitation) -> dict:
+    return {
+        "id": inv.id,
+        "email": inv.email,
+        "position": inv.position,
+        "position_display": inv.get_position_display(),
+        "invited_by": str(inv.invited_by) if inv.invited_by else "",
+        "created_at": inv.created_at,
+        "expires_at": inv.expires_at,
+        "status": inv.status,
+        "status_display": inv.status_display,
+    }
+
+
+@api_view(["GET"])
+def team(request):
+    """Колеги й запрошення, що ще не прийняті (чекають, прострочені або відкликані за останній час)."""
+    me = _my_membership(request)
+    members = Membership.objects.filter(company=me.company).select_related("user").order_by(
+        "-is_active", "user__last_name", "user__first_name"
+    )
+    invitations = me.company.invitations.filter(accepted_at=None).select_related("invited_by")[:30]
+    return Response({
+        "company": str(me.company),
+        "can_manage": me.is_admin,
+        "positions": [{"value": v, "label": label} for v, label in Membership.Position.choices],
+        "members": [_member(m, me) for m in members],
+        "invitations": [_invitation(i) for i in invitations],
+    })
+
+
+@api_view(["POST"])
+@validation_errors
+def invite(request):
+    """Запросити колегу за e-mail. Посилання повертаємо один раз — щоб скопіювати й надіслати самому."""
+    me = _admin(request)
+    inv, token = services.invite_colleague(me.company, request.user, request.data.get("email"),
+                                           request.data.get("position") or "")
+    path = f"/invite/{token}"
+    # Адреса кабінетів — з якої прийшов запит (Origin перевірено захистом CSRF); інакше — адреса сервера.
+    origin = request.headers.get("Origin")
+    link = f"{origin.rstrip('/')}{path}" if origin else request.build_absolute_uri(path)
+    sent = services.send_invitation_email(inv, link)
+    return Response({"invitation": _invitation(inv), "path": path, "email_sent": sent},
+                    status=status.HTTP_201_CREATED)
+
+
+@api_view(["POST"])
+@validation_errors
+def revoke_invitation(request, pk):
+    me = _admin(request)
+    inv = get_object_or_404(Invitation.objects.filter(company=me.company), pk=pk)
+    services.revoke_invitation(inv, request.user)
+    return Response({"ok": True})
+
+
+@api_view(["POST"])
+@validation_errors
+def set_member_access(request, pk, action):
+    """Вимкнути або ввімкнути доступ колеги (action = disable | enable)."""
+    if action not in ("disable", "enable"):
+        raise Http404
+    me = _admin(request)
+    member = get_object_or_404(Membership.objects.filter(company=me.company).select_related("user"), pk=pk)
+    services.set_member_active(member, action == "enable", request.user)
+    return Response({"ok": True})
+
+
+# --- Публічне: прийняття запрошення за посиланням -----------------------------------------------
+
+def _pending(token: str) -> Invitation:
+    inv = Invitation.find(token)
+    if inv is None:
+        raise Http404("Запрошення недійсне: термін минув, його відкликали або вже прийняли. "
+                      "Попросіть адміністратора компанії надіслати нове.")
+    return inv
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def invitation_view(request, token):
+    inv = _pending(token)
+    return Response({
+        "company": str(inv.company),
+        "email": inv.email,
+        "position_display": inv.get_position_display(),
+        "invited_by": str(inv.invited_by) if inv.invited_by else "",
+        "expires_at": inv.expires_at,
+    })
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def accept_invitation(request, token):
+    """Ім'я, прізвище й пароль → обліковий запис і членство в компанії; одразу входимо в кабінет."""
+    check_csrf(request)
+    inv = _pending(token)
+    try:
+        user = services.accept_invitation(inv, request.data.get("first_name"), request.data.get("last_name"),
+                                          request.data.get("password"))
+    except ValidationError as e:
+        if hasattr(e, "error_dict"):
+            errors = {k: [str(m) for m in v] for k, v in e.message_dict.items()}
+            return Response({"detail": next(iter(errors.values()))[0], "errors": errors},
+                            status=status.HTTP_400_BAD_REQUEST)
+        return Response({"detail": " ".join(e.messages)}, status=status.HTTP_400_BAD_REQUEST)
+    login(request, user, backend="django.contrib.auth.backends.ModelBackend")
+    return Response({"ok": True})

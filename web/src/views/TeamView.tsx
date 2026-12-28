@@ -1,0 +1,231 @@
+"use client";
+
+import { useState } from "react";
+import { Badge, ControlPanel, Empty, Loading } from "@/components/ui";
+import { api, ApiError, useApi } from "@/lib/api";
+import { fmtDateTime } from "@/lib/format";
+import { useAction } from "@/lib/useAction";
+
+type Member = {
+  id: number;
+  name: string;
+  email: string;
+  phone: string;
+  position: string;
+  position_display: string;
+  is_admin: boolean;
+  is_active: boolean;
+  is_me: boolean;
+  created_at: string;
+  last_login: string | null;
+};
+type Invitation = {
+  id: number;
+  email: string;
+  position: string;
+  position_display: string;
+  invited_by: string;
+  created_at: string;
+  expires_at: string;
+  status: "pending" | "expired" | "revoked" | "accepted";
+  status_display: string;
+};
+type Team = {
+  company: string;
+  can_manage: boolean;
+  positions: { value: string; label: string }[];
+  members: Member[];
+  invitations: Invitation[];
+};
+
+const INVITE_TONE: Record<Invitation["status"], string> = {
+  pending: "pending",
+  expired: "expired",
+  revoked: "withdrawn",
+  accepted: "accepted",
+};
+
+/** Форма запрошення. Посилання показуємо один раз — щоб надіслати самому, якщо лист не дійде. */
+function InviteForm({ positions, onDone }: { positions: Team["positions"]; onDone: () => void }) {
+  const [email, setEmail] = useState("");
+  const [position, setPosition] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [result, setResult] = useState<{ link: string; email: string; sent: boolean } | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setProblem(null);
+    try {
+      const r = await api<{ path: string; email_sent: boolean }>("team/invite", { method: "POST", body: { email, position } });
+      setResult({ link: `${window.location.origin}${r.path}`, email, sent: r.email_sent });
+      setCopied(false);
+      setEmail("");
+      onDone();
+    } catch (err) {
+      setProblem(err instanceof ApiError ? err.message : "Немає зв’язку із сервером.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form onSubmit={submit} className="sheet p-4">
+      <h2 className="mb-2 font-semibold">Запросити колегу</h2>
+      <div className="grid gap-2 sm:grid-cols-[1fr_180px_auto] sm:items-end">
+        <label className="block">
+          <span className="label">E-mail</span>
+          <input className="field w-full" type="email" required value={email} placeholder="name@company.ua"
+            onChange={(e) => setEmail(e.target.value)} />
+        </label>
+        <label className="block">
+          <span className="label">Посада</span>
+          <select className="field w-full" required value={position} onChange={(e) => setPosition(e.target.value)}>
+            <option value="" disabled>Оберіть…</option>
+            {positions.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+          </select>
+        </label>
+        <button className="btn" disabled={busy}>Запросити</button>
+      </div>
+      {problem && <p role="alert" className="mt-2 text-[12px] text-red-700">{problem}</p>}
+      {result && (
+        <div className="mt-3 rounded border border-teal bg-teal-light p-2 text-[12px]">
+          <div className="mb-1">
+            {result.sent ? `Лист із запрошенням надіслано на ${result.email}.` : `Лист на ${result.email} надіслати не вдалося.`}{" "}
+            Можна також надіслати посилання самому (Viber, Telegram). Воно діє 7 днів і показується лише зараз:
+          </div>
+          <div className="flex items-center gap-2">
+            <input className="field h-6 flex-1 text-[12px]" readOnly value={result.link} onFocus={(e) => e.target.select()} />
+            <button type="button" className="btn h-6 px-2 text-[12px]"
+              onClick={() => navigator.clipboard.writeText(result.link).then(() => setCopied(true))}>
+              {copied ? "Скопійовано" : "Копіювати"}
+            </button>
+          </div>
+        </div>
+      )}
+    </form>
+  );
+}
+
+/** С-2. Колеги компанії: список, запрошення, вимкнення доступу (керує адміністратор компанії). */
+export default function TeamView() {
+  const { data, error, loading, reload } = useApi<Team>("team");
+  const act = useAction(reload);
+
+  if (!data) return <Loading error={error} loading={loading} />;
+  const pending = data.invitations;
+
+  return (
+    <>
+      <ControlPanel title="Колеги">
+        <span className="text-[12px] text-quiet">{data.company}</span>
+      </ControlPanel>
+      <div className="grid gap-4 p-4">
+        {!data.can_manage && (
+          <p className="text-[12px] text-quiet">
+            Запрошувати колег і вимикати доступ може адміністратор вашої компанії.
+          </p>
+        )}
+        {data.can_manage && <InviteForm positions={data.positions} onDone={reload} />}
+
+        <section className="sheet p-0">
+          <table className="list">
+            <thead>
+              <tr>
+                <th>Працівник</th>
+                <th>Посада</th>
+                <th>Доступ</th>
+                <th>Востаннє входив</th>
+                {data.can_manage && <th />}
+              </tr>
+            </thead>
+            <tbody>
+              {data.members.map((m) => (
+                <tr key={m.id} className={m.is_active ? "" : "text-quiet"}>
+                  <td>
+                    <span className="font-medium">{m.name}</span>
+                    {m.is_me && <span className="text-quiet"> (ви)</span>}
+                    <div className="text-[12px] text-quiet">{m.email}{m.phone ? ` · ${m.phone}` : ""}</div>
+                  </td>
+                  <td>
+                    {m.position_display}
+                    {m.is_admin && <div className="text-[12px] text-quiet">адміністратор компанії</div>}
+                  </td>
+                  <td>
+                    {m.is_active ? <Badge code="approved">активний</Badge> : <Badge code="withdrawn">вимкнено</Badge>}
+                  </td>
+                  <td className="whitespace-nowrap">{m.last_login ? fmtDateTime(m.last_login, true) : "—"}</td>
+                  {data.can_manage && (
+                    <td className="text-right">
+                      {!m.is_me && (
+                        m.is_active ? (
+                          <button className="btn-secondary h-6 px-2 text-[12px]" disabled={act.busy}
+                            onClick={() => window.confirm(`Вимкнути доступ: ${m.name}? Людина більше не зможе увійти в кабінет компанії.`)
+                              && act.run(`team/members/${m.id}/disable`)}>
+                            Вимкнути доступ
+                          </button>
+                        ) : (
+                          <button className="btn-secondary h-6 px-2 text-[12px]" disabled={act.busy}
+                            onClick={() => act.run(`team/members/${m.id}/enable`)}>
+                            Увімкнути доступ
+                          </button>
+                        )
+                      )}
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+
+        <section className="sheet p-4">
+          <h2 className="mb-2 font-semibold">Запрошення</h2>
+          {pending.length ? (
+            <table className="list">
+              <thead>
+                <tr>
+                  <th>E-mail</th>
+                  <th>Посада</th>
+                  <th>Запросив</th>
+                  <th>Діє до</th>
+                  <th>Стан</th>
+                  {data.can_manage && <th />}
+                </tr>
+              </thead>
+              <tbody>
+                {pending.map((i) => (
+                  <tr key={i.id}>
+                    <td>{i.email}</td>
+                    <td>{i.position_display}</td>
+                    <td>
+                      {i.invited_by || "—"}
+                      <div className="text-[11px] text-quiet">{fmtDateTime(i.created_at)}</div>
+                    </td>
+                    <td className="whitespace-nowrap">{fmtDateTime(i.expires_at, true)}</td>
+                    <td><Badge code={INVITE_TONE[i.status]}>{i.status_display}</Badge></td>
+                    {data.can_manage && (
+                      <td className="text-right">
+                        {i.status === "pending" && (
+                          <button className="btn-secondary h-6 px-2 text-[12px]" disabled={act.busy}
+                            onClick={() => window.confirm(`Відкликати запрошення для ${i.email}?`) && act.run(`team/invitations/${i.id}/revoke`)}>
+                            Відкликати
+                          </button>
+                        )}
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <Empty>Неприйнятих запрошень немає.</Empty>
+          )}
+        </section>
+        {act.error && <p role="alert" className="text-[12px] text-red-700">{act.error}</p>}
+      </div>
+    </>
+  );
+}

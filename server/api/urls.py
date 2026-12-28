@@ -1,7 +1,7 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
-from . import actions, auth_views, company_views, driver_views, finance_views, registration_views, views
+from . import actions, auth_views, company_views, driver_views, finance_views, registration_views, team_views, views
 
 app_name = "api"
 
@@ -46,5 +46,12 @@ urlpatterns = [
     path("drivers/<int:pk>/revoke/", driver_views.revoke_driver, name="driver-revoke"),
     path("driver/<str:token>/", driver_views.driver_home, name="driver-home"),
     path("driver/<str:token>/trips/<int:pk>/<slug:step>/", driver_views.driver_step, name="driver-step"),
+    # Колеги компанії (С-2) і прийняття запрошення за посиланням
+    path("team/", team_views.team, name="team"),
+    path("team/invite/", team_views.invite, name="team-invite"),
+    path("team/invitations/<int:pk>/revoke/", team_views.revoke_invitation, name="team-invitation-revoke"),
+    path("team/members/<int:pk>/<slug:action>/", team_views.set_member_access, name="team-member-access"),
+    path("invite/<str:token>/", team_views.invitation_view, name="invitation"),
+    path("invite/<str:token>/accept/", team_views.accept_invitation, name="invitation-accept"),
     path("", include(router.urls)),
 ]

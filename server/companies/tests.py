@@ -3,7 +3,7 @@ from io import StringIO
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 from django.test import TestCase
 
 from .management.commands.load_demo_companies import demo_iban
@@ -54,13 +54,21 @@ class CompanyValidationTests(TestCase):
 
 
 class MembershipTests(TestCase):
-    def test_user_once_per_company(self):
+    def test_one_company_per_user(self):
         company = make_company()
         company.save()
+        other = make_company(code="99999902", name="Інша")
+        other.save()
         user = get_user_model().objects.create_user("a@b.example", "s3cret-pass")
         Membership.objects.create(user=user, company=company, position="logist")
-        with self.assertRaises(IntegrityError):
-            Membership.objects.create(user=user, company=company, position="accountant")
+        # перевірка в адмінці: зрозуміле повідомлення
+        with self.assertRaises(ValidationError) as ctx:
+            Membership(user=user, company=other, position="logist").full_clean()
+        self.assertIn("уже працює в іншій компанії", str(ctx.exception))
+        # і обмеження в базі
+        for target in (company, other):
+            with self.subTest(target=target), transaction.atomic(), self.assertRaises(IntegrityError):
+                Membership.objects.create(user=user, company=target, position="accountant")
 
 
 class DemoDataTests(TestCase):
