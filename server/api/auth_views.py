@@ -1,4 +1,5 @@
 """Вхід у кабінет (П-5): пошта й пароль. КЕП підключимо, коли буде договір із постачальником.
+Тут же підтвердження пошти (П-4) — листи й токени в `accounts.email_flows`.
 
 Демо-вхід без пароля — лише в режимі розробки (DEBUG) і лише для вигаданих демо-користувачів
 з адресами на .example. На робочому сервері ці адреси відповідають «не знайдено».
@@ -11,11 +12,12 @@ from django.views.decorators.csrf import ensure_csrf_cookie
 from rest_framework import status
 from rest_framework.authentication import SessionAuthentication
 from rest_framework.decorators import api_view, permission_classes
-from rest_framework.permissions import AllowAny
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
-from accounts import throttle
+from accounts import email_flows, throttle
 from accounts.services import blocked_notice
+from audit.services import log
 from companies.models import Membership
 
 DEMO_DOMAIN = ".example"
@@ -106,3 +108,59 @@ def demo_login(request):
         raise Http404
     login(request, user, backend="django.contrib.auth.backends.ModelBackend")
     return Response({"ok": True})
+
+
+# --- Підтвердження пошти (П-4) ---------------------------------------------------------------
+
+VERIFY_INVALID = (
+    "Посилання недійсне: можливо, його скопійовано не повністю або пошту вже змінено. "
+    "Увійдіть у кабінет і натисніть «Надіслати ще раз»."
+)
+VERIFY_EXPIRED = "Строк дії посилання минув. Увійдіть у кабінет і натисніть «Надіслати ще раз» — надішлемо нове."
+
+
+def _company(user):
+    m = user.memberships.select_related("company").first()
+    return m.company if m else None
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def verify_email(request):
+    """Посилання з листа: позначити пошту підтвердженою. Входити для цього не потрібно."""
+    check_csrf(request)
+    ip = throttle.by_ip(request)
+    throttle.ensure_allowed((throttle.VERIFY_TOKEN_IP, ip))
+    try:
+        user = email_flows.user_from_verification_token(request.data.get("token") or "")
+    except email_flows.TokenExpired:
+        return Response({"detail": VERIFY_EXPIRED, "expired": True}, status=status.HTTP_400_BAD_REQUEST)
+    if user is None:
+        throttle.VERIFY_TOKEN_IP.fail(ip)
+        return Response({"detail": VERIFY_INVALID}, status=status.HTTP_400_BAD_REQUEST)
+    if user.email_verified:
+        return Response({"ok": True, "already": True, "email": user.email})
+    user.email_verified = True
+    user.save(update_fields=["email_verified"])
+    log(user, "email_verified", user, f"Пошту {user.email} підтверджено за посиланням із листа", company=_company(user))
+    return Response({"ok": True, "already": False, "email": user.email})
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])  # і працівникам заблокованої компанії — це не дія угоди
+def resend_verification(request):
+    """«Надіслати ще раз» з банера в кабінеті: не більше 3 листів за 15 хв."""
+    check_csrf(request)
+    user = request.user
+    if user.email_verified:
+        return Response({"detail": "Пошту вже підтверджено."}, status=status.HTTP_400_BAD_REQUEST)
+    mail = throttle.by_email(user.email)
+    throttle.ensure_allowed((throttle.VERIFY_RESEND, mail), what="Лист уже надіслано кілька разів.")
+    throttle.VERIFY_RESEND.fail(mail)
+    sent = email_flows.send_verification_email(user)
+    if not sent:
+        return Response(
+            {"detail": "Не вдалося надіслати лист. Спробуйте пізніше або зверніться до оператора платформи."},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+    return Response({"ok": True, "email": user.email})

@@ -37,13 +37,19 @@ class UserAdmin(BaseUserAdmin):
     form = UserBlockForm
     inlines = [MembershipInline]
     ordering = ("email",)
-    list_display = ("email", "last_name", "first_name", "phone", "is_staff", "is_active", "blocked_display")
-    list_filter = (("blocked_at", admin.EmptyFieldListFilter), "is_staff", "is_superuser", "is_active", "groups")
+    list_display = ("email", "last_name", "first_name", "phone", "is_staff", "is_active", "email_verified",
+                    "blocked_display")
+    list_filter = (("blocked_at", admin.EmptyFieldListFilter), "email_verified", "is_staff", "is_superuser", "is_active", "groups")
     search_fields = ("email", "last_name", "first_name", "phone")
     readonly_fields = ("blocked_at", "blocked_by", "block_reason")
     fieldsets = (
         (None, {"fields": ("email", "password")}),
         ("Особисті дані", {"fields": ("last_name", "first_name", "middle_name", "phone")}),
+        ("Пошта", {
+            "fields": ("email_verified",),
+            "description": "Хто зареєстрував компанію сам, підтверджує пошту посиланням із листа. "
+                           "Поки пошту не підтверджено, компанію не можна акредитувати.",
+        }),
         ("Блокування", {
             "fields": (("block", "blocked_at", "blocked_by"), "block_reason", "block_note"),
             "description": "Заблокований користувач не може ввійти ні в кабінет, ні в адмінку; "

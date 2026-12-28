@@ -36,7 +36,7 @@ type UserForm = { last_name: string; first_name: string; email: string; phone: s
 
 type Errors = Record<string, string[]>;
 
-type Registered = { ok: true; company: { id: number; name: string } };
+type Registered = { ok: true; company: { id: number; name: string }; email: string; verification_sent: boolean };
 
 function FieldError({ errors, name }: { errors: Errors; name: string }) {
   const list = errors[name];
@@ -123,6 +123,14 @@ export default function RegisterPage() {
           <p className="mt-2 text-neutral-700">Ви увійшли в кабінет як керівник і адміністратор компанії.</p>
           <h2 className="mt-4 font-semibold">Що далі</h2>
           <ol className="mt-2 list-decimal space-y-1.5 pl-5 text-neutral-700">
+            <li>
+              {done.verification_sent ? (
+                <>Підтвердьте пошту: ми надіслали лист із посиланням на <b>{done.email}</b>. </>
+              ) : (
+                <>Підтвердьте пошту: лист на <b>{done.email}</b> не вдалося надіслати — у кабінеті натисніть «Надіслати ще раз». </>
+              )}
+              Без підтвердженої пошти оператор не акредитує компанію.
+            </li>
             <li>
               На сторінці «Компанія» завантажте документи для акредитації: виписку з ЄДР, статут або довіреність
               підписанта{company.is_carrier ? ", ліцензію на перевезення й поліс страхування відповідальності" : ""}.

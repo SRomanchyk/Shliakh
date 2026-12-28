@@ -40,6 +40,7 @@ def me(request):
         "email": user.email,
         "first_name": user.first_name,
         "last_name": user.last_name,
+        "email_verified": user.email_verified,
         "memberships": s.MyMembershipSerializer(memberships, many=True).data,
         "notice": notice,
         "company_blocked": blocked,
