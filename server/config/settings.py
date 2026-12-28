@@ -237,15 +237,16 @@ LOGGING = {
 # тому вхід — звичайна сесія Django з захистом CSRF.
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': ['rest_framework.authentication.SessionAuthentication'],
-    'DEFAULT_PERMISSION_CLASSES': ['rest_framework.permissions.IsAuthenticated'],
+    # NotBlocked: працівникам заблокованої оператором компанії — лише перегляд (ОП-2).
+    'DEFAULT_PERMISSION_CLASSES': ['rest_framework.permissions.IsAuthenticated', 'api.access.NotBlocked'],
     'DEFAULT_RENDERER_CLASSES': ['rest_framework.renderers.JSONRenderer'],
     'COERCE_DECIMAL_TO_STRING': False,
 }
 
-# Звідки дозволено надсилати форми й запити з токеном CSRF: адреса кабінетів Next.js.
 # Комісія платформи, % від фрахту; сплачує замовник понад фрахт (рішення 26.12.2026)
 PLATFORM_COMMISSION_PERCENT = env.str('PLATFORM_COMMISSION_PERCENT', default='3')
 
+# Звідки дозволено надсилати форми й запити з токеном CSRF: адреса кабінетів Next.js.
 CSRF_TRUSTED_ORIGINS = env.list(
     'CSRF_TRUSTED_ORIGINS', default=['http://localhost:3000', 'http://127.0.0.1:3000']
 )
