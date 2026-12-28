@@ -1,0 +1,63 @@
+# Уся платформа для розробки однією командою: docker compose up
+# База PostgreSQL, сервер Django (http://localhost:8000) і кабінети Next.js (http://localhost:3000).
+# Паролі й ключі — лише в кореневому .env (не потрапляє в Git); тут їх немає.
+# Інструкція простими словами: docs/docker.md
+
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      # Значення беруться з кореневого .env (Docker Compose читає його сам).
+      POSTGRES_DB: ${DB_NAME}
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    ports:
+      # 5433 на комп'ютері, щоб не заважати PostgreSQL, встановленому напряму (він на 5432).
+      - "5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  server:
+    build: ./server
+    env_file: .env
+    environment:
+      # Усередині Docker база — це сервіс db, а не localhost.
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      # Кабінети звертаються до сервера за ім'ям server (див. DJANGO_URL нижче).
+      DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1,server
+    volumes:
+      # Код сервера з комп'ютера: зміни підхоплюються без перезбирання образу.
+      # Скани документів лежать у server/media на комп'ютері.
+      - ./server:/app
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  web:
+    build: ./web
+    environment:
+      DJANGO_URL: http://server:8000
+      # Docker Desktop на Windows не завжди помічає зміни файлів без опитування.
+      WATCHPACK_POLLING: "true"
+      CHOKIDAR_USEPOLLING: "true"
+    volumes:
+      - ./web:/app
+      # Пакети й збірка — свої, лінуксові, всередині контейнера (не з Windows-папки).
+      - /app/node_modules
+      - /app/.next
+    ports:
+      - "3000:3000"
+    depends_on:
+      - server
+
+volumes:
+  db-data:
