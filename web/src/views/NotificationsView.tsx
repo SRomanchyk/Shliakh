@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { ControlPanel, Empty, Loading } from "@/components/ui";
 import { api, ApiError, useApi } from "@/lib/api";
 import { fmtDateTime } from "@/lib/format";
-import { markAllRead, markRead, NOTICES_CHANGED, type Notice, type NoticeList } from "@/lib/notifications";
+import { markAllRead, markRead, NOTICES_CHANGED, safeLink, type Notice, type NoticeList } from "@/lib/notifications";
 
 type Settings = { email: boolean; address: string };
 
@@ -39,7 +39,8 @@ export default function NotificationsView() {
 
   async function open(n: Notice) {
     if (!n.read_at) await markRead(n.id).catch(() => {});
-    if (n.link) router.push(n.link);
+    const link = safeLink(n.link || "");
+    if (link) router.push(link);
   }
 
   const data = list.data;

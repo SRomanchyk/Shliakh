@@ -22,6 +22,11 @@ export function noticesChanged() {
   window.dispatchEvent(new Event(NOTICES_CHANGED));
 }
 
+/** Посилання сповіщення — лише на сторінку цього ж сайту (/cabinet/…), не «//чужий.сайт» і не javascript:. */
+export function safeLink(link: string): string | null {
+  return link.startsWith("/") && !link.startsWith("//") && !link.startsWith("/\\") ? link : null;
+}
+
 export async function markRead(id: number) {
   await api(`notifications/${id}/read`, { method: "POST" });
   noticesChanged();

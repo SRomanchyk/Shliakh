@@ -16,7 +16,7 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
-from accounts import throttle
+from accounts import email_flows, throttle
 from companies import services
 from companies.models import Invitation, Membership
 
@@ -96,9 +96,9 @@ def invite(request):
     inv, token = services.invite_colleague(me.company, request.user, request.data.get("email"),
                                            request.data.get("position") or "")
     path = f"/invite/{token}"
-    # Адреса кабінетів — з якої прийшов запит (Origin перевірено захистом CSRF); інакше — адреса сервера.
-    origin = request.headers.get("Origin")
-    link = f"{origin.rstrip('/')}{path}" if origin else request.build_absolute_uri(path)
+    # Адреса кабінетів — лише з налаштування SITE_URL, як у листах підтвердження пошти: адресу із запиту
+    # (Origin, Host) підставити легко, і лист від платформи вів би на чужий сайт (аудит безпеки).
+    link = f"{email_flows.site_url()}{path}"
     sent = services.send_invitation_email(inv, link)
     return Response({"invitation": _invitation(inv), "path": path, "email_sent": sent},
                     status=status.HTTP_201_CREATED)

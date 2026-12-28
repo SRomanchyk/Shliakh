@@ -93,6 +93,17 @@ class TeamTests(TestCase):
         self.assertTrue(AuditEntry.objects.filter(action="invitation_sent", company=self.agro).exists())
         self.assertAlmostEqual((inv.expires_at - timezone.now()).days, 6, delta=1)
 
+    def test_invite_link_uses_site_url_not_request_origin(self):
+        """Аудит безпеки: адреса в листі — з SITE_URL, а не з заголовка Origin запиту."""
+        self.login(self.admin)
+        with self.settings(SITE_URL="https://shliakh.example.ua"):
+            r = self.client.post(reverse("api:team-invite"), {"email": "x@agro-shid.example", "position": "logist"},
+                                 content_type="application/json", HTTP_ORIGIN="https://evil.example")
+        self.assertEqual(r.status_code, 201, r.content)
+        body = mail.outbox[0].body
+        self.assertIn("https://shliakh.example.ua/invite/", body)
+        self.assertNotIn("evil.example", body)
+
     def test_invite_rejects_bad_email_and_people_from_other_company(self):
         self.login(self.admin)
         self.assertEqual(self.post("team-invite", {"email": "не пошта", "position": "logist"}).status_code, 400)

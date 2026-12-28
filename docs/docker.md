@@ -129,6 +129,8 @@ docker compose exec server python manage.py createsuperuser
 | `DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS` | ні | HSTS і для піддоменів | `True` при `DEBUG=False` |
 | `DJANGO_SECURE_HSTS_PRELOAD` | ні | див. 6.1 | `False` |
 | `DJANGO_USE_X_FORWARDED_HOST` | ні | брати адресу сайту із заголовка проксі | `False` |
+| `DJANGO_TRUSTED_PROXIES` | ні | свої проксі (nginx, Next.js), яким віримо в `X-Forwarded-For`: за ним рахується IP для захисту від перебору. Адреси або мережі через кому. Якщо Next.js в окремому контейнері — додайте його мережу | `127.0.0.1,::1` |
+| `DJANGO_CACHE_URL` | для кількох процесів — так | спільний кеш лічильників захисту від перебору. При `gunicorn -w 2+` — `dbcache://shliakh_cache` і один раз `python manage.py createcachetable` | `locmemcache://` (пам'ять одного процесу) |
 | `DJANGO_MEDIA_SERVE` | за nginx — так | хто віддає файли після перевірки прав: `django`, `nginx`, `sendfile` (див. 6.3) | `django` |
 | `DJANGO_MEDIA_ACCEL_PREFIX` | ні | internal-адреса nginx для файлів | `/protected-media/` |
 | `DJANGO_MEDIA_ROOT` | ні | де лежать завантажені файли | `server/media` |
@@ -189,12 +191,16 @@ docker compose exec server python manage.py createsuperuser
           proxy_pass http://127.0.0.1:8000;
           proxy_set_header Host $host;
           proxy_set_header X-Forwarded-Proto $scheme;   # перезаписати, не додавати
+          proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;  # IP відвідувача для захисту від перебору
       }
       # кабінети й /api — у Next.js (він сам передає /api і /t у Django)
       location / {
           proxy_pass http://127.0.0.1:3000;
           proxy_set_header Host $host;
           proxy_set_header X-Forwarded-Proto $scheme;
+          proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+          # HSTS для сторінок кабінетів (Django ставить його лише на свої відповіді); строк — як DJANGO_SECURE_HSTS_SECONDS
+          add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
       }
       # НЕ додавати location /media/ — прямої роздачі бути не повинно
   }
