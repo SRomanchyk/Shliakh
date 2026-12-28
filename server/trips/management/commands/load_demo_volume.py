@@ -142,5 +142,5 @@ class Command(BaseCommand):
             Position.objects.bulk_create(positions)
             made += n
         self.stdout.write(self.style.SUCCESS(
-            f"Створено {made} рейсів у {orders_n} замовленнях: {template.customer} → {carrier}."
+            f"Створено {made} рейсів у {orders_n} замовленнях: {template.customer} — {carrier}."
         ))
