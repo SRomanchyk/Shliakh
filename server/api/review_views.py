@@ -2,8 +2,8 @@
 
 Після доставки рейсу замовник ставить перевізнику оцінку 1–5 і короткий коментар: один відгук
 на рейс, змінити можна протягом 7 днів. Відгук рейсу бачать замовник і перевізник.
-Список відгуків про перевізника бачать сам перевізник і всі замовники платформи (рішення
-28.12.2026). Назву замовника-автора бачить лише сам перевізник: іншим не розкриваємо,
+Список відгуків про перевізника бачать сам перевізник і всі акредитовані замовники платформи
+(рішення 28.12.2026; як довідник відправників). Неакредитований замовник отримує пояснення. Назву замовника-автора бачить лише сам перевізник: іншим не розкриваємо,
 хто з ким працює.
 
 Перевізник може один раз відповісти на кожен відгук про себе; відповідь показується під
@@ -121,19 +121,27 @@ def trip_review(request, pk):
     return Response(_trip_state(request.user, trip))
 
 
+NOT_ACCREDITED_REVIEWS = ("Відгуки про перевізників бачать акредитовані замовники. "
+                          "Після перевірки вашої компанії оператором вони з’являться тут.")
+
+
 def can_see_carrier_reviews(user, carrier: Company) -> bool:
-    """Свої відгуки бачить перевізник; чужі — будь-який замовник платформи (компанія з роллю
-    «замовник»), навіть якщо ще не працював із цим перевізником."""
+    """Свої відгуки бачить перевізник; чужі — акредитований замовник платформи (компанія з роллю
+    «замовник» і рівнем акредитації від 1), навіть якщо ще не працював із цим перевізником."""
     ids = access.company_ids(user)
     if carrier.id in ids:
         return True
-    return access.companies(user).filter(is_customer=True).exists()
+    return access.companies(user).filter(is_customer=True).exclude(
+        accreditation=Company.Accreditation.NONE).exists()
 
 
 @api_view(["GET"])
 def carrier_reviews(request, pk):
     carrier = get_object_or_404(Company.objects.filter(is_carrier=True), pk=pk)
     if not can_see_carrier_reviews(request.user, carrier):
+        if access.companies(request.user).filter(is_customer=True).exists():
+            # Замовник, ще не акредитований: пояснюємо, чому списку немає
+            return Response({"detail": NOT_ACCREDITED_REVIEWS, "code": "not_accredited"}, status=403)
         return Response({"detail": "Не знайдено."}, status=404)
     own = carrier.id in access.company_ids(request.user)
     reviews = (Review.objects.filter(carrier=carrier)

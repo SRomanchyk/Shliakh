@@ -47,11 +47,18 @@ export default function CounterpartyView() {
               {c.rating && <Field label="Рейтинг"><RatingBadge rating={c.rating} /></Field>}
             </dl>
           </section>
-          {c.reviews_visible && (
+          {c.reviews_visible ? (
             <section className="sheet">
               <h2 className="mb-2 text-[13px] font-semibold text-plum">Відгуки замовників</h2>
               <CarrierReviewsList carrierId={c.id} limit={5} />
             </section>
+          ) : (
+            c.rating && (
+              <section className="sheet">
+                <h2 className="mb-2 text-[13px] font-semibold text-plum">Відгуки замовників</h2>
+                <p className="text-[12px] text-quiet">Відгуки про перевізників бачать акредитовані замовники платформи.</p>
+              </section>
+            )
           )}
         </div>
 

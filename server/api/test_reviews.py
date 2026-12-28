@@ -102,15 +102,15 @@ class ReviewTests(TestCase):
         self.login(DK)  # інший перевізник (не замовник) — не бачить
         self.assertEqual(self.client.get(url).status_code, 404)
 
-    def _customer_company(self, **flags):
+    def _customer_company(self, accreditation=Company.Accreditation.BASIC, **flags):
         company = Company.objects.create(legal_form="ТОВ", name="Новий замовник", code="12345670",
-                                         legal_address="Київ", **flags)
+                                         legal_address="Київ", accreditation=accreditation, **flags)
         user = get_user_model().objects.create_user("new-customer@test.example", "s3cret-pass-1")
         Membership.objects.create(user=user, company=company, position="director", is_admin=True)
         return user
 
     def test_any_customer_sees_reviews_without_name(self):
-        """Відгуки бачать усі замовники платформи, навіть без спільних угод з перевізником."""
+        """Відгуки бачать усі акредитовані замовники, навіть без спільних угод з перевізником."""
         self.login(AGRO)
         self.post(self.trip, 4, "Нормально")
         self.client.force_login(self._customer_company(is_customer=True))
@@ -121,6 +121,15 @@ class ReviewTests(TestCase):
         self.assertFalse(data["can_reply"])
         self.assertNotIn("customer", data["reviews"][0])  # хто залишив — не розкриваємо
         self.assertNotIn("ttn_number", data["reviews"][0])
+
+    def test_not_accredited_customer_gets_explanation(self):
+        self.login(AGRO)
+        self.post(self.trip, 4, "Нормально")
+        self.client.force_login(self._customer_company(accreditation=Company.Accreditation.NONE, is_customer=True))
+        r = self.client.get(reverse("api:carrier-reviews", args=[self.pt.id]))
+        self.assertEqual(r.status_code, 403)
+        self.assertIn("акредитовані замовники", r.json()["detail"])
+        self.assertNotIn("Нормально", r.content.decode())
 
     def test_non_customer_does_not_see_reviews(self):
         self.client.force_login(self._customer_company(is_consignee=True))

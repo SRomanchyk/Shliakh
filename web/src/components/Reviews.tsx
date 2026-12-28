@@ -90,7 +90,8 @@ function ReviewItem({ r, canReply = false, onReplied }: { r: Review; canReply?: 
   );
 }
 
-/** Відгуки про перевізника: бачать сам перевізник і всі замовники платформи.
+/** Відгуки про перевізника: бачать сам перевізник і акредитовані замовники платформи
+ *  (неакредитованому сервер повертає пояснення — показуємо його замість списку).
  *  Перевізник на своїй сторінці може один раз відповісти на кожен відгук. */
 export function CarrierReviewsList({ carrierId, limit }: { carrierId: number; limit?: number }) {
   const { data, error, reload } = useApi<CarrierReviews>(`companies/${carrierId}/reviews`);
