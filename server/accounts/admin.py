@@ -41,14 +41,15 @@ class UserAdmin(BaseUserAdmin):
                     "blocked_display")
     list_filter = (("blocked_at", admin.EmptyFieldListFilter), "email_verified", "is_staff", "is_superuser", "is_active", "groups")
     search_fields = ("email", "last_name", "first_name", "phone")
-    readonly_fields = ("blocked_at", "blocked_by", "block_reason")
+    readonly_fields = ("email_verified", "blocked_at", "blocked_by", "block_reason")
     fieldsets = (
         (None, {"fields": ("email", "password")}),
         ("Особисті дані", {"fields": ("last_name", "first_name", "middle_name", "phone")}),
         ("Пошта", {
             "fields": ("email_verified",),
-            "description": "Хто зареєстрував компанію сам, підтверджує пошту посиланням із листа. "
-                           "Поки пошту не підтверджено, компанію не можна акредитувати.",
+            "description": "Пошту підтверджує лише сама людина посиланням із листа; оператор позначку "
+                           "не змінює (рішення Сергія 28.12.2026). Поки пошту не підтверджено, "
+                           "компанію не можна акредитувати.",
         }),
         ("Блокування", {
             "fields": (("block", "blocked_at", "blocked_by"), "block_reason", "block_note"),

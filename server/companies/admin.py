@@ -62,6 +62,17 @@ class CompanyAdminForm(BlockForm):
         model = Company
         fields = "__all__"
 
+    def clean(self):
+        data = super().clean()
+        level = data.get("accreditation")
+        if self.instance.pk and level is not None:
+            from accounts.services import require_verified_admin_email
+            try:  # П-4: повідомлення біля поля, а не помилка сервера при збереженні
+                require_verified_admin_email(self.instance, level)
+            except ValidationError as e:
+                self.add_error("accreditation", e.messages)
+        return data
+
 
 @admin.register(Company)
 class CompanyAdmin(admin.ModelAdmin):

@@ -7,7 +7,7 @@
 Токени без нових таблиць:
 - підтвердження пошти — підпис `django.core.signing` з user id і поштою, діє 3 доби;
   стає недійсним, якщо пошту змінено;
-- відновлення пароля — `default_token_generator` Django: діє PASSWORD_RESET_TIMEOUT (типово 3 доби)
+- відновлення пароля — `default_token_generator` Django: діє PASSWORD_RESET_TIMEOUT (1 доба, config/settings.py)
   і стає недійсним одразу після зміни пароля або нового входу.
 """
 

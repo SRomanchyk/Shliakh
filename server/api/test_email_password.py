@@ -236,3 +236,16 @@ class PasswordResetTests(EmailFlowBase):
         for _ in range(3):
             self.request_reset("nobody@carrier.test")
         self.assertEqual(self.request_reset("nobody@carrier.test").status_code, 429)
+
+
+class AdminDecisionsTests(TestCase):
+    """Рішення Сергія 28.12.2026: посилання на пароль — 1 доба; пошту оператор не підтверджує."""
+
+    def test_password_reset_link_lives_one_day(self):
+        from django.conf import settings
+        self.assertEqual(settings.PASSWORD_RESET_TIMEOUT, 24 * 60 * 60)
+
+    def test_operator_cannot_change_email_verified(self):
+        from django.contrib.admin.sites import site
+        from accounts.models import User
+        self.assertIn("email_verified", site._registry[User].readonly_fields)
