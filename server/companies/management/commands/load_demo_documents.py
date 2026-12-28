@@ -2,6 +2,8 @@
 
 Запуск із папки server:  .venv\\Scripts\\python.exe manage.py load_demo_documents
 Компанії, у яких документи вже є, пропускає. Файли — заглушки PDF з написом DEMO.
+Строки дії зсуваються разом з усіма демо-датами (`--day РРРР-ММ-ДД`, див. trips/demo_clock.py):
+прострочений поліс лишається простроченим, чинні — чинними.
 """
 
 import datetime
@@ -9,13 +11,13 @@ import datetime
 from django.core.files.base import ContentFile
 from django.core.management.base import BaseCommand
 from django.db import transaction
-from django.utils import timezone
-
 from companies.models import Company, CompanyDocument
+from trips.demo_clock import add_day_argument, clock
 
 K, S = CompanyDocument.Kind, CompanyDocument.Status
 
-# код компанії: [(вид, номер, діє до, стан, коментар оператора)]
+# код компанії: [(вид, номер, діє до (у демо-історії навколо 20.12.2026), стан, коментар оператора)]
+# «{valid_to}» у коментарі замінюється на зсунуту дату
 DEMO = {
     "99000101": [(K.EDR, "", None, S.APPROVED, "")],
     "99000102": [(K.EDR, "", None, S.APPROVED, ""), (K.AUTHORITY, "Дов. 14/26", "2027-12-31", S.PENDING, "")],
@@ -26,7 +28,7 @@ DEMO = {
     "9900011012": [(K.LICENSE, "АГ 512930", "2028-03-01", S.APPROVED, ""),
                    (K.LIABILITY, "ЦВ-81002", "2027-10-01", S.PENDING, ""),
                    (K.CARGO_INSURANCE, "ВН-3301", "2026-11-30", S.REJECTED,
-                    "Поліс прострочено 30.11.2026 — завантажте чинний.")],
+                    "Поліс прострочено {valid_to} — завантажте чинний.")],
 }
 
 
@@ -55,23 +57,30 @@ def demo_pdf(title: str) -> bytes:
 class Command(BaseCommand):
     help = "Демо-документи компаній для черги акредитації"
 
+    def add_arguments(self, parser):
+        add_day_argument(parser)
+
     @transaction.atomic
     def handle(self, *args, **options):
         created = 0
-        now = timezone.now()
+        c = clock(options.get("day"))
+        now = c.now
         for code, docs in DEMO.items():
             company = Company.objects.filter(code=code).first()
             if company is None or company.documents.exists():
                 continue
             for i, (kind, number, valid_to, status, note) in enumerate(docs):
+                valid_to = c.date(valid_to) if valid_to else None
+                if valid_to:
+                    note = note.replace("{valid_to}", f"{valid_to:%d.%m.%Y}")
                 doc = CompanyDocument(
                     company=company, kind=kind, number=number, status=status, review_note=note,
-                    valid_to=datetime.date.fromisoformat(valid_to) if valid_to else None,
+                    valid_to=valid_to,
                     reviewed_at=None if status == S.PENDING else now - datetime.timedelta(days=5 - i),
                 )
                 doc.file.save(f"{kind}-{code}.pdf", ContentFile(demo_pdf(kind)), save=False)
                 doc.save()
-                # завантажено за тиждень до сьогодні — раніше за перевірку
+                # завантажено за тиждень до дня показу — раніше за перевірку
                 CompanyDocument.objects.filter(pk=doc.pk).update(uploaded_at=now - datetime.timedelta(days=7 - i))
                 created += 1
         self.stdout.write(self.style.SUCCESS(f"Демо-документів: {created}"))

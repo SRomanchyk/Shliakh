@@ -1,11 +1,10 @@
 """Демо-трекінг: GPS-точки для машин замовлення 1042, що в дорозі, і посилання П-6.
 
-Запуск із папки server:  .venv\\Scripts\\python.exe manage.py load_demo_tracking
-Спершу перезавантажує демо-рейси. Точки йдуть кожні 15 хвилин від виїзду
+Запуск із папки server:  .venv\\Scripts\\python.exe manage.py load_demo_tracking [--day РРРР-ММ-ДД]
+Спершу перезавантажує демо-рейси (дати — відносно дня показу, див. trips/demo_clock.py). Точки йдуть кожні 15 хвилин від виїзду
 по плавній дузі між пунктами (справжні точки дасть застосунок водія).
 """
 
-import datetime
 import math
 from decimal import Decimal
 
@@ -13,12 +12,10 @@ from django.core.management import call_command
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
+from trips.demo_clock import PROGRESS, add_day_argument, clock
 from trips.models import Trip
 from tracking.models import Position
 from tracking.services import record_position, share_link
-
-# частка шляху, яку вже проїхала машина в демо
-PROGRESS = {"BH2731EK": 0.62, "BH6604EM": 0.45, "BH1187EP": 1.0}
 
 
 def curve(a_lat, a_lng, b_lat, b_lng, f):
@@ -32,9 +29,13 @@ def curve(a_lat, a_lng, b_lat, b_lng, f):
 class Command(BaseCommand):
     help = "Завантажує демо GPS-точки для машин у дорозі"
 
+    def add_arguments(self, parser):
+        add_day_argument(parser)
+
     @transaction.atomic
     def handle(self, *args, **options):
-        call_command("load_demo_trips", stdout=self.stdout)
+        c = clock(options.get("day"))
+        call_command("load_demo_trips", day=c.day.isoformat(), stdout=self.stdout)
         trips = Trip.objects.filter(allocation__order__number=1042, status__in=["loading", "in_transit", "unloading"])
         count = 0
         for trip in trips.select_related("tractor", "allocation__order__loading_point", "allocation__order__unloading_point"):
