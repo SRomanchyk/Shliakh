@@ -1,7 +1,8 @@
 """Колеги компанії (С-2) і прийняття запрошення за посиланням.
 
 Список колег бачить кожен працівник компанії; запрошувати, вимикати й вмикати доступ,
-відкликати запрошення — лише адміністратор компанії (`Membership.is_admin`).
+змінювати посаду й права адміністратора, звільняти, відкликати запрошення — лише адміністратор
+компанії (`Membership.is_admin`). У компанії завжди лишається хоча б один активний адміністратор.
 Чужий запис для користувача не існує: за прямим посиланням — «не знайдено».
 """
 
@@ -122,6 +123,37 @@ def set_member_access(request, pk, action):
     return Response({"ok": True})
 
 
+def _bool(value):
+    if value is None or isinstance(value, bool):
+        return value
+    if str(value).lower() in ("1", "true", "так"):
+        return True
+    if str(value).lower() in ("0", "false", "ні"):
+        return False
+    raise ValidationError({"is_admin": "Очікується так або ні."})
+
+
+@api_view(["POST"])
+@validation_errors
+def update_member(request, pk):
+    """Посада колеги й права адміністратора компанії: {position?, is_admin?}."""
+    me = _admin(request)
+    member = get_object_or_404(Membership.objects.filter(company=me.company).select_related("user", "company"), pk=pk)
+    services.change_member(member, request.user, position=request.data.get("position"),
+                           is_admin=_bool(request.data.get("is_admin")))
+    return Response({"ok": True})
+
+
+@api_view(["POST"])
+@validation_errors
+def dismiss_member(request, pk):
+    """Звільнити колегу з компанії (обліковий запис лишається, але без доступу до кабінету)."""
+    me = _admin(request)
+    member = get_object_or_404(Membership.objects.filter(company=me.company).select_related("user", "company"), pk=pk)
+    services.dismiss_member(member, request.user)
+    return Response({"ok": True})
+
+
 # --- Публічне: прийняття запрошення за посиланням -----------------------------------------------
 
 def _pending(token: str) -> Invitation:
@@ -142,6 +174,8 @@ def invitation_view(request, token):
         "position_display": inv.get_position_display(),
         "invited_by": str(inv.invited_by) if inv.invited_by else "",
         "expires_at": inv.expires_at,
+        # Уже є обліковий запис без компанії — приймає запрошення своїм паролем.
+        "existing_account": services.existing_account(inv.email) is not None,
     })
 
 
