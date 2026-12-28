@@ -368,8 +368,19 @@ class AccreditationRuleTests(TestCase):
         self.set_level("99000101", 0)
         self.login(AGRO)
         self.assert_blocked(self.post("order-create", self.payload(publish=True)))
-        r = self.post("order-create", self.payload())
-        self.assertEqual(r.status_code, 201, r.content)  # чернетку можна
+        # чернетку можна, але відправник і одержувач — лише власна компанія (рішення 28.12.2026, Г-1)
+        self.assertEqual(self.post("order-create", self.payload()).status_code, 400)
+        agro = Company.objects.get(code="99000101")
+        Company.objects.filter(pk=agro.pk).update(is_shipper=True, is_consignee=True)
+        own = Point.objects.create(company=agro, name="Склад Агро-Схід", kind=Point.Kind.WAREHOUSE,
+                                   use=Point.Use.BOTH, address="м. Полтава", lat=49.6, lng=34.5, hours="08-20",
+                                   contact_name="Іван", contact_phone="+380501112233")
+        port = Point.objects.create(company=agro, name="Термінал Агро-Схід", kind=Point.Kind.TERMINAL,
+                                    use=Point.Use.UNLOADING, address="м. Одеса", lat=46.5, lng=30.7, hours="0-24",
+                                    contact_name="Петро", contact_phone="+380501112244")
+        r = self.post("order-create", self.payload(shipper=agro.id, consignee=agro.id, loading_point=own.id,
+                                                   unloading_point=port.id))
+        self.assertEqual(r.status_code, 201, r.content)
         self.assert_blocked(self.post("order-publish", None, r.json()["id"]))
         self.assertEqual(Order.objects.get(pk=r.json()["id"]).status, Order.Status.DRAFT)
 

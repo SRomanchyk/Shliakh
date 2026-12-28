@@ -11,6 +11,7 @@ from django.utils import timezone
 
 from audit.models import AuditEntry
 from companies.models import Company, Membership
+from notifications.models import Notification
 from trips.models import Review, Trip, carrier_rating
 
 AGRO = "logist@agro-shid.example"        # замовник
@@ -155,6 +156,10 @@ class ReviewTests(TestCase):
         self.assertEqual(r.status_code, 200, r.content)
         self.assertEqual(r.json()["reply"]["text"], "Черга на елеваторі, вибачте")
         self.assertTrue(AuditEntry.objects.filter(action="review_replied").exists())
+        # замовник, який залишив відгук, отримує сповіщення; сам перевізник — ні
+        note = Notification.objects.get(kind=Notification.Kind.REVIEW_REPLIED)
+        self.assertEqual(note.user.email, AGRO)
+        self.assertIn("1042/01", note.text)
         # вдруге — ні
         r = self.reply(review, "Ще раз")
         self.assertEqual(r.status_code, 400)

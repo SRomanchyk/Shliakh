@@ -17,6 +17,8 @@ type Catalog = {
 type Parties = {
   shippers: (CompanyBrief & { points: PointBrief[] })[];
   consignees: (CompanyBrief & { points: PointBrief[] })[];
+  /** До акредитації — пояснення: у списках лише власна компанія, публікація недоступна. */
+  limited: string | null;
 };
 
 type Form = Record<string, string>;
@@ -47,8 +49,9 @@ export default function NewOrderView() {
   const { company } = useSession();
   const { data: cat, error } = useApi<Catalog>("catalog");
   const { data: parties, error: partiesError } = useApi<Parties>(company.is_customer ? "catalog/parties" : null);
-  // Неакредитованій компанії сервер не дає довідник відправників і одержувачів — пояснюємо чому
+  // До акредитації сервер дає лише власну компанію (чернетка можна, публікація — ні) і пояснення
   const partiesLocked = partiesError?.status === 403 ? partiesError.message : null;
+  const partiesLimited = parties?.limited ?? null;
   const shippers = parties?.shippers ?? [];
   const consignees = parties?.consignees ?? [];
   const [f, setF] = useState<Form>(EMPTY);
@@ -90,7 +93,7 @@ export default function NewOrderView() {
         <CanDo action="orders">
           <button className="btn-secondary" disabled={busy || !cat || !!partiesLocked} onClick={() => submit(false)}>Зберегти чернетку</button>
           <CanDo trade>
-            <button className="btn" disabled={busy || !cat || !!partiesLocked} onClick={() => submit(true)}>Опублікувати</button>
+            <button className="btn" disabled={busy || !cat || !!partiesLocked || !!partiesLimited} title={partiesLimited ?? undefined} onClick={() => submit(true)}>Опублікувати</button>
           </CanDo>
         </CanDo>
       </ControlPanel>
@@ -98,9 +101,9 @@ export default function NewOrderView() {
       {cat && (
         <form className="grid gap-4 p-4 xl:grid-cols-2" onSubmit={(e) => e.preventDefault()}>
           {problem && <p role="alert" className="rounded border border-red-200 bg-red-50 px-3 py-2 text-red-800 xl:col-span-2">{problem}</p>}
-          {partiesLocked && (
+          {(partiesLocked || partiesLimited) && (
             <p role="status" className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-amber-900 xl:col-span-2">
-              {partiesLocked}
+              {partiesLocked ?? partiesLimited}
             </p>
           )}
           {partiesError && !partiesLocked && (

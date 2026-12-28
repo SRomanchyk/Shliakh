@@ -84,19 +84,33 @@ PARTIES_NOT_ACCREDITED = (
     "Список вантажовідправників і вантажоодержувачів відкривається після акредитації вашої компанії: "
     "завантажте документи в розділі «Компанія» й дочекайтеся перевірки оператора."
 )
+# До акредитації замовник готує чернетку з власною компанією як відправником чи одержувачем (рішення
+# 28.12.2026, хвиля Г-1): повний список і публікація — після перевірки оператора.
+PARTIES_LIMITED = (
+    "До акредитації можна обрати лише власну компанію як відправника чи одержувача й зберегти чернетку. "
+    "Повний список і публікація замовлення відкриються після перевірки вашої компанії оператором: "
+    "завантажте документи в розділі «Компанія»."
+)
+
+
+def _accredited(user) -> bool:
+    return access.companies(user).exclude(accreditation=Company.Accreditation.NONE).exists()
 
 
 @api_view(["GET"])
 def catalog_parties(request):
     """З-2. Відправники й одержувачі з їхніми точками для форми замовлення. Там коди ЄДРПОУ, адреси й
     координати складів, тож довідник бачать лише акредитовані компанії (рішення 28.12.2026); решті — 403."""
-    if not access.companies(request.user).exclude(accreditation=Company.Accreditation.NONE).exists():
+    mine = access.companies(request.user)
+    if not mine.exists():
         raise PermissionDenied(PARTIES_NOT_ACCREDITED)
+    limited = not _accredited(request.user)
 
     def companies(role, use):
         points = Point.objects.filter(is_active=True, use__in=[use, Point.Use.BOTH]).order_by("name")
         result = []
-        for c in Company.objects.filter(**{f"is_{role}": True}).order_by("name"):
+        base = mine if limited else Company.objects.all()
+        for c in base.filter(**{f"is_{role}": True}).order_by("name"):
             pts = [p for p in points if p.company_id == c.id]
             if pts:
                 result.append({**s.CompanyBriefSerializer(c).data, "points": s.PointBriefSerializer(pts, many=True).data})
@@ -105,6 +119,7 @@ def catalog_parties(request):
     return Response({
         "shippers": companies("shipper", Point.Use.LOADING),
         "consignees": companies("consignee", Point.Use.UNLOADING),
+        "limited": PARTIES_LIMITED if limited else None,
     })
 
 
@@ -136,6 +151,11 @@ def create_order(request):
     for f in ORDER_FKS:
         value = data.get(f)
         setattr(order, f"{f}_id", int(value) if str(value or "").isdigit() else None)
+    if not _accredited(request.user):
+        own = set(access.company_ids(request.user))
+        for f in ("shipper", "consignee"):
+            if getattr(order, f"{f}_id") not in (None, *own):
+                raise ValidationError({f: [PARTIES_LIMITED]})
     order.full_clean()
     with transaction.atomic():
         order.save()

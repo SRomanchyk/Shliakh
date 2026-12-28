@@ -164,6 +164,8 @@ class Command(BaseCommand):
             call_command("load_demo_payments", stdout=self.stdout)
             call_command("load_demo_documents", day=day, stdout=self.stdout)
             call_command("load_demo_reviews", stdout=self.stdout)
+            # Колеги на посадах — щоб у демо було видно права (рішення 28.12.2026, хвиля Г-1)
+            call_command("load_demo_colleagues", stdout=self.stdout)
             transaction.on_commit(lambda: [f.storage.delete(f.name) for f in files])
 
         self.stdout.write(self.style.SUCCESS(

@@ -192,6 +192,13 @@ def requisites_changed(company, changed: list[str], actor=None):
            "/cabinet/company", exclude=actor)
 
 
+def review_replied(review, actor=None):
+    """Перевізник відповів на відгук → замовнику, який його залишив (рішення 28.12.2026, хвиля Г-1)."""
+    notify(review.customer, K.REVIEW_REPLIED,
+           f"{review.carrier} відповів на ваш відгук за рейсом {review.trip.ttn_number}.",
+           _trip_link(review.trip), exclude=actor)
+
+
 def document_rejected(doc):
     notify(doc.company, K.DOCUMENT_REJECTED,
            f"Оператор відхилив документ «{doc.get_kind_display()}»: {doc.review_note}. Завантажте виправлений.",

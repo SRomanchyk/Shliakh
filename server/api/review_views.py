@@ -20,6 +20,7 @@ from rest_framework.response import Response
 
 from audit.services import log
 from companies.models import Company
+from notifications import events as notify
 from trips.models import Review, Trip, carrier_rating
 
 from . import access
@@ -175,5 +176,6 @@ def review_reply(request, pk):
         log(request.user, "review_replied", locked,
             f"Перевізник {locked.carrier} відповів на відгук за рейсом {locked.trip.ttn_number}",
             company=locked.carrier)
+        notify.review_replied(locked, actor=request.user)
     locked = Review.objects.select_related("customer", "trip__allocation__order").get(pk=locked.pk)
     return Response(review_data(locked, show_customer=True))

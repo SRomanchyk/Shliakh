@@ -14,6 +14,7 @@ from django.urls import reverse
 from companies.models import Company, Membership
 from notifications.models import Notification
 from notifications.services import notify
+from points.models import Point
 
 User = get_user_model()
 PASSWORD = "Zernovoz-2027!"
@@ -99,17 +100,33 @@ class PartiesCatalogTests(TestCase):
         self.assertTrue(r.json()["shippers"])
         self.assertTrue(r.json()["consignees"])
 
-    def test_not_accredited_company_gets_403_with_explanation(self):
-        Company.objects.filter(pk=self.agro.pk).update(accreditation=Company.Accreditation.NONE)
+    def test_not_accredited_company_sees_only_itself(self):
+        """До акредитації — лише власна компанія (для чернетки) і пояснення; чужих кодів і точок не видно."""
+        Company.objects.filter(pk=self.agro.pk).update(accreditation=Company.Accreditation.NONE,
+                                                       is_shipper=True, is_consignee=True)
+        Point.objects.create(company=self.agro, name="Склад Агро-Схід", kind=Point.Kind.WAREHOUSE,
+                             use=Point.Use.BOTH, address="м. Полтава", lat=49.6, lng=34.5, hours="08-20",
+                             contact_name="Іван", contact_phone="+380501112233")
         self.client.force_login(self.user)
         r = self.client.get(reverse("api:catalog-parties"))
-        self.assertEqual(r.status_code, 403)
-        self.assertIn("акредитації", r.json()["detail"])
+        self.assertEqual(r.status_code, 200, r.content)
+        data = r.json()
+        self.assertIn("акредитації", data["limited"])
+        self.assertEqual({c["id"] for c in data["shippers"] + data["consignees"]}, {self.agro.id})
         # Загальні довідники (вид вантажу, кузови) — далі для всіх, але без відправників і одержувачів
         data = self.client.get(reverse("api:catalog")).json()
         self.assertTrue(data["cargo_types"])
         self.assertNotIn("shippers", data)
         self.assertNotIn("consignees", data)
+
+    def test_not_accredited_draft_only_with_own_company(self):
+        Company.objects.filter(pk=self.agro.pk).update(accreditation=Company.Accreditation.NONE)
+        other = Company.objects.filter(is_shipper=True).exclude(pk=self.agro.pk).first()
+        self.client.force_login(self.user)
+        r = self.client.post(reverse("api:order-create"), {"cargo_name": "Пшениця", "shipper": other.id},
+                             content_type="application/json")
+        self.assertEqual(r.status_code, 400, r.content)
+        self.assertIn("shipper", r.json()["errors"])
 
     def test_user_without_company_gets_403(self):
         self.client.force_login(User.objects.create_user("nobody@test.example", PASSWORD))
