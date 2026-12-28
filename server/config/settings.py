@@ -10,6 +10,7 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/6.1/ref/settings/
 """
 
+import ipaddress
 from pathlib import Path
 
 import environ
@@ -287,6 +288,13 @@ if _proxy_header:
         raise ImproperlyConfigured('DJANGO_SECURE_PROXY_SSL_HEADER: формат "HTTP_X_FORWARDED_PROTO,https".')
     SECURE_PROXY_SSL_HEADER = tuple(_proxy_header)
 USE_X_FORWARDED_HOST = env.bool('DJANGO_USE_X_FORWARDED_HOST', default=False)
+# Свої проксі (nginx, Next.js), яким віримо в заголовку X-Forwarded-For: за ним рахуємо IP відвідувача для
+# захисту від перебору (accounts/throttle.py). Адреси або мережі через кому; за замовчуванням — цей комп'ютер.
+TRUSTED_PROXIES = env.list('DJANGO_TRUSTED_PROXIES', default=['127.0.0.1', '::1'])
+try:
+    [ipaddress.ip_network(p.strip(), strict=False) for p in TRUSTED_PROXIES]
+except ValueError as _e:
+    raise ImproperlyConfigured(f'DJANGO_TRUSTED_PROXIES: {_e}') from _e
 
 # Кукі входу й CSRF — лише через HTTPS.
 SESSION_COOKIE_SECURE = env.bool('DJANGO_SESSION_COOKIE_SECURE', default=PRODUCTION)

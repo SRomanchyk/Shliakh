@@ -12,26 +12,51 @@ import hashlib
 import ipaddress
 import time
 
+from django.conf import settings
 from django.core.cache import cache
 from rest_framework import status
 from rest_framework.exceptions import APIException
 
-# Адреси, від яких приймаємо X-Forwarded-For: проксі Next.js на тому самому комп'ютері.
-TRUSTED_PROXIES = {"127.0.0.1", "::1"}
+# Адреси проксі, яким віримо: від них приймаємо X-Forwarded-For. За замовчуванням — той самий комп'ютер
+# (Next.js і nginx на сервері поруч із Django). Інші (напр. Next.js в окремому контейнері) — у налаштуванні
+# TRUSTED_PROXIES (.env: DJANGO_TRUSTED_PROXIES, адреси або мережі через кому, напр. 172.18.0.0/16).
+DEFAULT_TRUSTED_PROXIES = ("127.0.0.1", "::1")
+
+
+def _trusted_networks():
+    raw = getattr(settings, "TRUSTED_PROXIES", None) or DEFAULT_TRUSTED_PROXIES
+    return [ipaddress.ip_network(str(item).strip(), strict=False) for item in raw if str(item).strip()]
+
+
+def _is_trusted(ip, networks) -> bool:
+    return any(ip in net for net in networks)
 
 
 def client_ip(request) -> str:
-    """IP відвідувача. За проксі Next.js (запит приходить з 127.0.0.1) беремо останню адресу
-    з X-Forwarded-For — її дописав наш проксі; адреси, які підставив сам відвідувач, стоять раніше."""
+    """IP відвідувача.
+
+    Запит до Django проходить через наші проксі (nginx → Next.js → Django або nginx → Django для адмінки).
+    Кожен проксі дописує в кінець X-Forwarded-For адресу, від якої отримав запит. Тому читаємо список
+    справа наліво й пропускаємо адреси своїх проксі: перша чужа адреса — це відвідувач. Адреси, які
+    відвідувач підставив сам, стоять лівіше й до них черга не доходить. Якщо запит прийшов не від
+    свого проксі — заголовку не віримо зовсім."""
     remote = request.META.get("REMOTE_ADDR", "") or "unknown"
+    networks = _trusted_networks()
+    try:
+        remote_ip = ipaddress.ip_address(remote)
+    except ValueError:
+        return remote
     forwarded = request.META.get("HTTP_X_FORWARDED_FOR", "")
-    if remote in TRUSTED_PROXIES and forwarded:
-        last = forwarded.split(",")[-1].strip()
+    if not forwarded or not _is_trusted(remote_ip, networks):
+        return remote
+    for part in reversed(forwarded.split(",")):
         try:
-            return str(ipaddress.ip_address(last))
+            ip = ipaddress.ip_address(part.strip())
         except ValueError:
-            return remote
-    return remote
+            return remote  # зіпсований заголовок — краще рахувати за адресою проксі, ніж за вигадкою
+        if not _is_trusted(ip, networks):
+            return str(ip)
+    return remote  # усі адреси — наші (розробка на одному комп'ютері)
 
 
 def by_ip(request) -> tuple[str, str]:
