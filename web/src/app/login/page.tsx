@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import Logo from "@/components/Logo";
 import { api, ApiError } from "@/lib/api";
@@ -33,7 +34,7 @@ export default function LoginPage() {
 
   return (
     <main className="flex min-h-screen flex-col items-center justify-center gap-6 px-4 py-10">
-      <Logo size={30} />
+      <Link href="/" aria-label="Шлях — на головну"><Logo size={30} /></Link>
       <div className="grid w-full max-w-5xl items-start gap-4 md:grid-cols-[300px_1fr]">
         <form
           className="sheet flex flex-col gap-3"
@@ -58,6 +59,9 @@ export default function LoginPage() {
             <button className="btn" disabled={busy}>Увійти</button>
             <span className="text-[12px] text-quiet">Вхід через КЕП — незабаром</span>
           </div>
+          <p className="border-t border-line pt-3 text-[12px] text-quiet">
+            Компанія ще не на платформі? <Link href="/register" className="font-semibold">Зареєструвати компанію</Link>
+          </p>
         </form>
 
         {demo.length > 0 && (
