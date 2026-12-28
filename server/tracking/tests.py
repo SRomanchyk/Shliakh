@@ -39,25 +39,47 @@ class TrackingTests(TestCase):
         with self.assertRaises(ValidationError):
             record_position(delivered, Decimal("49.6"), Decimal("34.5"))
 
-    def test_public_page_shows_truck_only_during_trip(self):
+    def test_public_data_shows_truck_only_during_trip(self):
         link = ShareLink.objects.get(trip__tractor__plate="BH2731EK", trip__status="in_transit")
-        page = self.client.get(link.path)
-        self.assertEqual(page.status_code, 200)
-        html = page.content.decode()
-        self.assertIn(link.trip.ttn_number, html)
-        self.assertNotIn("+38067", html)  # телефону водія на публічній сторінці немає
-        data = self.client.get(f"{link.path}data/").json()
+        r = self.client.get(f"/api/tracking/{link.token}/")  # без входу
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("no-store", r["Cache-Control"])
+        data = r.json()
+        self.assertEqual(data["ttn"], link.trip.ttn_number)
         self.assertTrue(data["visible"])
         self.assertTrue(data["track"])
         self.assertIsNotNone(data["eta"])
+        self.assertEqual(data["tractor"], "BH2731EK")
 
         # Після вивантаження карта ховається
         trip = link.trip
         Trip.objects.filter(pk=trip.pk).update(status="delivered")
+        data = self.client.get(f"/api/tracking/{link.token}/").json()
+        self.assertFalse(data["visible"])
+        self.assertEqual(data["track"], [])
+        self.assertIsNone(data["remaining_km"])
         trip.refresh_from_db()
-        snap = public_snapshot(trip)
-        self.assertFalse(snap["visible"])
-        self.assertEqual(snap["track"], [])
+        self.assertFalse(public_snapshot(trip)["visible"])
+
+    def test_public_data_has_no_prices_or_driver(self):
+        link = ShareLink.objects.get(trip__tractor__plate="BH2731EK", trip__status="in_transit")
+        trip = link.trip
+        data = self.client.get(f"/api/tracking/{link.token}/").json()
+        self.assertEqual(set(data), {
+            "ttn", "status", "status_label", "visible", "cargo", "carrier", "tractor", "trailer",
+            "from", "to", "track", "eta", "remaining_km", "events",
+        })
+        text = str(data)
+        self.assertNotIn("+380", text)  # телефонів немає
+        self.assertNotIn(trip.driver.last_name, text)  # ПІБ водія немає
+        self.assertNotIn("rate", text)
+
+    def test_old_server_address_redirects_to_cabinet_page(self):
+        link = ShareLink.objects.get(trip__tractor__plate="BH2731EK", trip__status="in_transit")
+        with self.settings(SITE_URL="https://shliakh.example/"):
+            r = self.client.get(link.path)
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(r["Location"], f"https://shliakh.example/t/{link.token}")
 
     def test_demo_reload_twice(self):
         call_command("load_demo_tracking", stdout=StringIO())  # друге завантаження поверх перших даних
@@ -66,6 +88,7 @@ class TrackingTests(TestCase):
 
     def test_unknown_token_404(self):
         self.assertEqual(self.client.get("/t/nonexistent/").status_code, 404)
+        self.assertEqual(self.client.get("/api/tracking/nonexistent/").status_code, 404)
 
     def test_admin_map_and_pages(self):
         admin = get_user_model().objects.create_superuser("admin@test.example", "s3cret-pass")
