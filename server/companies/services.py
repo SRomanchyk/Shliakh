@@ -36,6 +36,8 @@ def review_document(doc: CompanyDocument, status: str, user, note: str = "") -> 
 
 @transaction.atomic
 def set_accreditation(company: Company, level: int, user, reason: str = "") -> Company:
+    from accounts.services import require_verified_admin_email  # П-4: спершу підтверджена пошта адміністратора
+    require_verified_admin_email(company, level)
     old = company.accreditation
     if old == level:
         return company

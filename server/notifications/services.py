@@ -18,9 +18,9 @@ logger = logging.getLogger(__name__)
 
 
 def cabinet_url(link: str = "") -> str:
-    """Повна адреса сторінки кабінету для листа. Адреса кабінетів — CABINET_URL або перше джерело
-    з CSRF_TRUSTED_ORIGINS (там завжди адреса Next.js)."""
-    base = getattr(settings, "CABINET_URL", "") or (settings.CSRF_TRUSTED_ORIGINS or ["http://localhost:3000"])[0]
+    """Повна адреса сторінки кабінету для листа. Адреса кабінетів — SITE_URL (config/settings.py),
+    та сама, що в листах підтвердження пошти й відновлення пароля."""
+    base = getattr(settings, "SITE_URL", "") or "http://localhost:3000"
     return f"{base.rstrip('/')}{link}"
 
 

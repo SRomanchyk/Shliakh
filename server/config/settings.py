@@ -103,6 +103,12 @@ DATABASES = {
 # Password validation
 # https://docs.djangoproject.com/en/6.1/ref/settings/#auth-password-validators
 
+# Посилання «новий пароль» діє 1 добу; підтвердження пошти — 3 доби (accounts/email_flows.py).
+PASSWORD_RESET_TIMEOUT = 24 * 60 * 60
+
+# Адреса кабінетів для посилань у листах (підтвердження пошти, новий пароль, запрошення).
+SITE_URL = env.str('SITE_URL', default='http://localhost:3000')
+
 AUTH_PASSWORD_VALIDATORS = [
     {
         'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator',

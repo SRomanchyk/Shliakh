@@ -5,7 +5,8 @@
 і завантажує документи, а торгувати зможе після перевірки оператором.
 
 Поки що реквізити вводяться вручну; згодом — автозаповнення з ЄДР і вхід через КЕП.
-Підтвердження пошти листом — наступний крок.
+Після реєстрації надсилаємо лист для підтвердження пошти: до підтвердження людина працює в кабінеті,
+але оператор не акредитує компанію (`companies.services.set_accreditation`).
 """
 
 from django.contrib.auth import get_user_model, login
@@ -17,7 +18,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
-from accounts import throttle
+from accounts import email_flows, throttle
 from audit.services import log
 from companies.models import Company, Membership
 
@@ -128,6 +129,7 @@ def register(request):
     user = User(
         email=User.objects.normalize_email(_text(user_data, "email")),
         **{f: _text(user_data, f) for f in USER_FIELDS if f != "email"},
+        email_verified=False,  # підтвердить посилання з листа
     )
 
     errors = {**_company_errors(company), **_user_errors(user, password)}
@@ -152,4 +154,9 @@ def register(request):
         raise ValidationError({"user.email": [EMAIL_TAKEN]})
 
     login(request, user, backend="django.contrib.auth.backends.ModelBackend")
-    return Response({"ok": True, "company": {"id": company.id, "name": str(company)}}, status=status.HTTP_201_CREATED)
+    sent = email_flows.send_verification_email(user)
+    return Response(
+        {"ok": True, "company": {"id": company.id, "name": str(company)}, "email": user.email,
+         "verification_sent": sent},
+        status=status.HTTP_201_CREATED,
+    )

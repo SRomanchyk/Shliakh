@@ -51,3 +51,19 @@ def unblock_user(target, reason: str, by):
 
 def blocked_notice(user) -> str:
     return f"Обліковий запис заблоковано оператором платформи: {user.block_reason}. Зверніться до оператора."
+
+
+def require_verified_admin_email(company, level: int) -> None:
+    """Акредитацію не підвищуємо, поки адміністратор компанії не підтвердив пошту листом (П-4).
+    Знижувати можна завжди. Викликається на початку `companies.services.set_accreditation`."""
+    if level <= company.accreditation:
+        return
+    unverified = list(
+        company.memberships.filter(is_admin=True, is_active=True, user__email_verified=False)
+        .values_list("user__email", flat=True)
+    )
+    if unverified:
+        raise ValidationError(
+            f"Не можна акредитувати компанію: адміністратор ще не підтвердив пошту ({', '.join(unverified)}). "
+            "Лист із посиланням надіслано при реєстрації; надіслати ще раз можна з кабінету."
+        )

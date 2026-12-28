@@ -48,6 +48,12 @@ class User(AbstractUser):
     )
     block_reason = models.CharField("причина блокування", max_length=300, blank=True)
 
+    # Підтвердження пошти (П-4). Непідтвердженою буває лише пошта того, хто сам зареєстрував компанію:
+    # реєстрація явно ставить False і надсилає лист. Решта шляхів створення вважаються перевіреними:
+    # демо й оператор (адмінка, createsuperuser) — довіра оператора, запрошений колега — пошту
+    # підтвердило посилання запрошення. Тому за замовчуванням True.
+    email_verified = models.BooleanField("пошту підтверджено", default=True)
+
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS = []
 

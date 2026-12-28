@@ -28,6 +28,11 @@ urlpatterns = [
     path("auth/demo-users/", auth_views.demo_users, name="demo-users"),
     path("auth/demo-login/", auth_views.demo_login, name="demo-login"),
     path("auth/register/", registration_views.register, name="register"),
+    path("auth/verify-email/", auth_views.verify_email, name="verify-email"),
+    path("auth/verify-email/resend/", auth_views.resend_verification, name="verify-email-resend"),
+    path("auth/password-reset/", auth_views.password_reset_request, name="password-reset"),
+    path("auth/password-reset/check/", auth_views.password_reset_check, name="password-reset-check"),
+    path("auth/password-reset/confirm/", auth_views.password_reset_confirm, name="password-reset-confirm"),
     path("me/", views.me, name="me"),
     # Сповіщення (С-4)
     path("notifications/", notification_views.notifications, name="notifications"),
