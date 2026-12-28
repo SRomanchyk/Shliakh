@@ -94,3 +94,41 @@
     background: #fff;
   }
 }
+
+/* Публічні сторінки (П-1 … П-4): ті самі кольори, але просторіше й крупніше, ніж у кабінеті */
+@layer components {
+  .pub {
+    font-size: 15px;
+    line-height: 1.6;
+  }
+  .pub-eyebrow {
+    @apply text-[12px] font-semibold tracking-[0.14em] text-teal uppercase;
+  }
+  .pub-h2 {
+    @apply mt-2 text-[26px] leading-tight font-bold tracking-tight text-plum md:text-[32px];
+  }
+  .pub-lead {
+    @apply text-[16px] text-neutral-700;
+  }
+  .pub-card {
+    @apply rounded-xl border border-line bg-white p-5 md:p-6;
+  }
+  .pub-btn {
+    @apply inline-flex min-h-10 items-center justify-center rounded-md bg-teal px-4 text-[14px] font-semibold text-white hover:bg-teal-dark hover:text-white;
+  }
+  .pub-btn-ghost {
+    @apply inline-flex min-h-10 items-center justify-center rounded-md border border-edge bg-white px-4 text-[14px] font-semibold text-neutral-800 hover:bg-neutral-50 hover:text-neutral-900;
+  }
+  .pub-btn-light {
+    @apply inline-flex min-h-12 items-center justify-center rounded-md bg-white px-6 text-[15px] font-semibold text-plum hover:bg-plum-light hover:text-plum-dark;
+  }
+  .pub-btn-outline {
+    @apply inline-flex min-h-12 items-center justify-center rounded-md border border-white/60 px-6 text-[15px] font-semibold text-white hover:bg-white/10 hover:text-white;
+  }
+  .pub-nav-link {
+    @apply rounded-md px-3 py-2 text-[14px] font-medium text-neutral-700 hover:bg-teal-light hover:text-teal-dark;
+  }
+  .pub-footer-link {
+    @apply text-white/80 hover:text-white;
+  }
+}
