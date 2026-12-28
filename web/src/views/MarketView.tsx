@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useState } from "react";
+import { idleTerms } from "@/components/IdleTime";
 import { Badge, ControlPanel, Empty, Loading } from "@/components/ui";
 import { useApi } from "@/lib/api";
 import { fmtNum, fmtPeriod, fmtUah } from "@/lib/format";
@@ -40,6 +41,9 @@ function OfferForm({ order, onDone }: { order: MarketOrder; onDone: () => void }
       </label>
       <span className="pb-1 text-[12px] text-quiet">{amount > 0 && `разом ≈ ${fmtUah(amount)}`}</span>
       <button className="btn" disabled={busy}>Подати пропозицію</button>
+      <p className="w-full text-[12px] text-quiet">
+        Простій (умова замовлення, ви погоджуєтесь на неї пропозицією): {idleTerms(order.free_hours, order.idle_rate)}.
+      </p>
       {error && <p role="alert" className="w-full text-[12px] text-red-700">{error}</p>}
     </form>
   );

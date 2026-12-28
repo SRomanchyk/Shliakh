@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Fragment, useState } from "react";
 import { useParams } from "next/navigation";
 import AssignTrip from "@/components/AssignTrip";
+import { idleTerms } from "@/components/IdleTime";
 import OrderInsurance from "@/components/OrderInsurance";
 import { CarrierReviewsList, RatingBadge } from "@/components/Reviews";
 import TripsTable from "@/components/TripsTable";
@@ -96,6 +97,7 @@ export default function OrderView() {
               <Field label="Кузов">{o.body_display}{o.temperature && `, ${o.temperature}`}</Field>
               <Field label="Ставка">{o.rate_unit_display}</Field>
               {isCustomer && <Field label="Бюджет">{o.budget_rate ? `${fmtNum(o.budget_rate)} ${suffix}` : "запит цін"}</Field>}
+              <Field label="Простої">{idleTerms(o.free_hours, o.idle_rate)}</Field>
             </dl>
           </div>
           {o.notes && <p className="mt-3 border-t border-line pt-2 text-[12px] text-neutral-700">{o.notes}</p>}
@@ -203,6 +205,11 @@ export default function OrderView() {
               <Empty>Обсяг ще не розподілено між перевізниками.</Empty>
             ))}
 
+          {tab === "offers" && o.offers.length > 0 && (
+            <p className="border-b border-line px-3 py-1.5 text-[12px] text-quiet">
+              Пропозиції подано на умовах замовлення, зокрема щодо простою: {idleTerms(o.free_hours, o.idle_rate)}.
+            </p>
+          )}
           {tab === "offers" &&
             (o.offers.length ? (
               <table className="list">

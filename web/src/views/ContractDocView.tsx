@@ -2,6 +2,7 @@
 
 import { useParams } from "next/navigation";
 import DocSheet, { DocTable, Signatures } from "@/components/DocSheet";
+import { idleTerms } from "@/components/IdleTime";
 import { Loading } from "@/components/ui";
 import { useApi } from "@/lib/api";
 import { fmtDate, fmtNum, fmtPeriod, fmtUah } from "@/lib/format";
@@ -60,6 +61,9 @@ export default function ContractDocView() {
         ["Супровідні документи", o.accompanying_docs],
         ["Перевезення власним автопарком", "так, залучення субпідрядників заборонено правилами платформи"],
         ["Розрахунок за фактом", "за вагою на вивантаженні за талонами зважування (ТТН кожного рейсу)"],
+        ["Простій на точках", idleTerms(o.free_hours, o.idle_rate)],
+        ["Облік простою", "час — з кроків рейсу (прибуття й виїзд, на вивантаженні — до приймання), понад норму "
+          + "повними 15 хвилинами; оплата простою — окремим рядком у рахунку на фрахт, понад резерв оплати"],
       ]} />
       <p className="mt-4 rounded border border-dashed border-neutral-400 p-2 text-[11px] text-neutral-700">
         Типові умови перевезення (строки оплати, відповідальність, страхування, форс-мажор) додаються з оферти

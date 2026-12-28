@@ -2,10 +2,18 @@
 
 import { useParams } from "next/navigation";
 import DocSheet, { DocTable, Signatures } from "@/components/DocSheet";
+import { fmtHours, fmtMinutes, idleTerms } from "@/components/IdleTime";
 import { Loading } from "@/components/ui";
 import { useApi } from "@/lib/api";
 import { fmtDate, fmtDateTime, fmtNum, fmtUah } from "@/lib/format";
-import type { TripDetail } from "@/lib/types";
+import type { IdlePoint, TripDetail } from "@/lib/types";
+
+/** Простій на точці для документа: «на точці 4 год 35 хв, понад норму 1,5 год — 525 грн». */
+function idleText(p: IdlePoint): string {
+  if (p.over_hours == null) return "";
+  const sum = p.amount ? ` — ${fmtUah(p.amount)}` : "";
+  return `на точці ${fmtMinutes(p.stay_min)}, понад норму ${p.over_hours ? fmtHours(p.over_hours) : "немає"}${sum}`;
+}
 
 const co = (c: { name: string; code: string; address: string }) => `${c.name}, код ${c.code}, ${c.address}`;
 
@@ -15,6 +23,7 @@ export default function TripDocView({ doc }: { doc: "ttn" | "act" }) {
   const { data: t, error, loading } = useApi<TripDetail>(`trips/${id}`);
   if (!t) return <Loading error={error} loading={loading} />;
   const ttn = t.ttn;
+  const idle = t.idle;
   const back = { href: `/cabinet/trips/${t.id}`, label: `рейс ${t.ttn_number}` };
 
   if (doc === "ttn") {
@@ -66,10 +75,13 @@ export default function TripDocView({ doc }: { doc: "ttn" | "act" }) {
         <DocTable rows={[
           ["Прибуття на завантаження", fmtDateTime(t.arrived_loading_at, true)],
           ["Вибуття із завантаження", fmtDateTime(t.departed_loading_at, true)],
+          ["Простій на завантаженні", idleText(idle.loading)],
           ["Вага на завантаженні (талон)", t.loaded_t != null ? `${fmtNum(t.loaded_t, 3)} т${t.loading_ticket ? `, талон ${t.loading_ticket}` : ""}` : ""],
           ["Прибуття на вивантаження", fmtDateTime(t.arrived_unloading_at, true)],
           ["Вивантажено", fmtDateTime(t.delivered_at, true)],
+          ["Простій на вивантаженні", idleText(idle.unloading)],
           ["Вага на вивантаженні (талон)", t.unloaded_t != null ? `${fmtNum(t.unloaded_t, 3)} т${t.unloading_ticket ? `, талон ${t.unloading_ticket}` : ""}` : ""],
+          ["Умова простою", idleTerms(idle.free_hours, idle.rate)],
         ]} />
         <Signatures parties={[
           { role: "Вантажовідправник", name: ttn.shipper.name, signedAt: t.signed_shipper_at },
@@ -93,7 +105,10 @@ export default function TripDocView({ doc }: { doc: "ttn" | "act" }) {
       <DocTable rows={[
         ["Вантаж", ttn.cargo.name],
         ["Пункт розвантаження", ttn.unloading_point],
+        ["Прибуття на вивантаження", fmtDateTime(t.arrived_unloading_at, true)],
         ["Дата й час приймання", fmtDateTime(t.delivered_at, true)],
+        ["Простій на вивантаженні", idleText(idle.unloading)],
+        ["Простій на завантаженні", idleText(idle.loading)],
         ["Вага на завантаженні", t.loaded_t != null ? `${fmtNum(t.loaded_t, 3)} т (талон ${t.loading_ticket || "—"})` : ""],
         ["Вага на вивантаженні", t.unloaded_t != null ? `${fmtNum(t.unloaded_t, 3)} т (талон ${t.unloading_ticket || "—"})` : ""],
         ["Недостача", shortage != null ? `${fmtNum(Math.max(shortage, 0), 3)} т` : ""],

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { fmtHours } from "@/components/IdleTime";
 import { Badge, ControlPanel, Empty, Loading } from "@/components/ui";
 import { useApi } from "@/lib/api";
 import { fmtDate, fmtDateTime, fmtNum, fmtUah } from "@/lib/format";
@@ -21,6 +22,10 @@ type Row = {
   rate: number;
   rate_suffix: string;
   freight: number;
+  /** Простій понад норму: доплата понад резерв за рахунком на фрахт, без комісії. */
+  idle: number;
+  idle_hours: number;
+  idle_final: boolean;
   status: "awaiting" | "reserved" | "paid" | "refund" | "dispute";
   status_display: string;
   reserved_at: string | null;
@@ -84,12 +89,14 @@ export default function FinanceView() {
             <Tile label="У резерві" value={fmtUah(t.reserved ?? 0)} hint="виплатиться після приймання" />
             <Tile label="Виплачено перевізникам" value={fmtUah(t.paid ?? 0)} hint="разом із комісією" />
             <Tile label={`Комісія платформи ${pct} %`} value={fmtUah(t.commission ?? 0)} hint="у резерві й виплачених" />
+            <Tile label="Простої понад норму" value={fmtUah(t.idle ?? 0)} hint="доплата понад резерв, без комісії" />
           </div>
         ) : (
           <div className="flex flex-wrap gap-3">
             <Tile label="Очікує резерву замовником" value={fmtUah(t.awaiting ?? 0)} />
             <Tile label="У резерві" value={fmtUah(t.reserved ?? 0)} hint="гроші гарантовано, виплата після приймання" />
             <Tile label="Виплачено" value={fmtUah(t.paid ?? 0)} hint="фрахт повністю, без утримань" />
+            <Tile label="Простої понад норму" value={fmtUah(t.idle ?? 0)} hint="замовник доплачує за рахунком на фрахт" />
           </div>
         )}
 
@@ -98,6 +105,8 @@ export default function FinanceView() {
             ? `Оплата кожного рейсу резервується до підтвердження доставки. Перевізник отримує фрахт після підпису акта одержувачем; комісія платформи — ${pct} % понад фрахт. `
             : "Замовник резервує оплату кожного рейсу заздалегідь; гроші надходять вам, щойно одержувач підпише акт приймання. "}
           Банк поки імітується: резерв — кнопкою, без реального переказу. Сума за тонну перераховується за вагою на вивантаженні.
+          {" "}Простій понад норму в резерв не входить (резерв робиться до рейсу): {asCustomer ? "ви доплачуєте" : "замовник доплачує"} його
+          окремим рядком у рахунку на фрахт, комісія платформи на простій не нараховується.
         </p>
 
         <div className="sheet overflow-x-auto">
@@ -113,6 +122,7 @@ export default function FinanceView() {
                   <th className="num">Вага, т</th>
                   <th className="num">Ставка</th>
                   <th className="num">Фрахт</th>
+                  <th className="num">Простій</th>
                   {asCustomer && <th className="num">Комісія</th>}
                   {asCustomer && <th className="num">До сплати</th>}
                   <th>Оплата</th>
@@ -134,6 +144,12 @@ export default function FinanceView() {
                     </td>
                     <td className="num whitespace-nowrap">{fmtNum(r.rate)} {r.rate_suffix}</td>
                     <td className="num whitespace-nowrap">{fmtUah(r.freight)}</td>
+                    <td className="num whitespace-nowrap" title="понад норму; доплачується понад резерв">
+                      {r.idle ? fmtUah(r.idle) : <span className="text-quiet">—</span>}
+                      {r.idle > 0 && (
+                        <div className="text-[11px] text-quiet">{fmtHours(r.idle_hours)}{!r.idle_final && ", ще не остаточно"}</div>
+                      )}
+                    </td>
                     {asCustomer && <td className="num whitespace-nowrap">{fmtUah(r.commission ?? 0)}</td>}
                     {asCustomer && (
                       <td className="num whitespace-nowrap font-semibold">
