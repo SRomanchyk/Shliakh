@@ -1,10 +1,12 @@
 "use client";
 
 import { useRef, useState } from "react";
+import CompanyForm from "@/components/CompanyForm";
 import { Badge, ControlPanel, Empty, Field, Loading } from "@/components/ui";
 import { api, ApiError, useApi } from "@/lib/api";
 import { fmtDate, fmtDateTime } from "@/lib/format";
 import { useSession } from "@/lib/session";
+import type { Company } from "@/lib/types";
 
 type Doc = {
   id: number;
@@ -31,7 +33,12 @@ const LEVEL_HINT: Record<number, string> = {
 
 /** С-1: профіль компанії, рівень акредитації й документи на перевірку (ОП-1). */
 export default function CompanyView() {
-  const { company, membership } = useSession();
+  const { company: sessionCompany, membership } = useSession();
+  // Свіжі реквізити з сервера (після зміни сесія ще тримає старі)
+  const fresh = useApi<Company>(`companies/${sessionCompany.id}`);
+  const [saved, setSaved] = useState<Company | null>(null);
+  const company = [saved, fresh.data].find((c) => c?.id === sessionCompany.id) ?? sessionCompany;
+  const [editing, setEditing] = useState(false);
   const { data, error, loading, reload } = useApi<Docs>(`companies/${company.id}/documents`);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -59,7 +66,10 @@ export default function CompanyView() {
       </ControlPanel>
       <div className="grid gap-4 p-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
         <section className="sheet p-4">
-          <h2 className="mb-2 font-semibold">Реквізити</h2>
+          <div className="mb-2 flex items-center">
+            <h2 className="font-semibold">Реквізити</h2>
+            <button className="btn-secondary ml-auto h-6 px-2 text-[12px]" onClick={() => setEditing(true)}>Змінити</button>
+          </div>
           <dl>
             <Field label="Повна назва">{company.title}</Field>
             <Field label="ЄДРПОУ / РНОКПП">{company.code}</Field>
@@ -73,7 +83,8 @@ export default function CompanyView() {
             <Field label="Ваша посада">{membership.position_display}{membership.is_admin ? ", адміністратор" : ""}</Field>
           </dl>
           <p className="mt-3 text-[12px] text-quiet">
-            Реквізити змінює оператор платформи після звірки з ЄДР (згодом — автоматично через реєстр).
+            Реквізити вносить сама компанія. Код ЄДРПОУ не змінюється; зміну назви оператор звіряє з ЄДР
+            (згодом — автоматично через реєстр).
           </p>
         </section>
 
@@ -150,6 +161,10 @@ export default function CompanyView() {
           )}
         </section>
       </div>
+      {editing && (
+        <CompanyForm company={company} onClose={() => setEditing(false)}
+          onSaved={(c) => { setSaved(c); setEditing(false); }} />
+      )}
     </>
   );
 }
