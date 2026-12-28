@@ -96,3 +96,53 @@ export function Field({ label, children }: { label: string; children: React.Reac
 export function Empty({ children }: { children: React.ReactNode }) {
   return <p className="px-3 py-6 text-center text-quiet">{children}</p>;
 }
+
+/** Низ довгого списку: «Показано 50 з 3000» і кнопка «Показати ще» (наступні рядки — із сервера). */
+export function LoadMore({
+  shown,
+  total,
+  hasMore,
+  loading,
+  onMore,
+}: {
+  shown: number;
+  total: number;
+  hasMore: boolean;
+  loading: boolean;
+  onMore: () => void;
+}) {
+  if (!total) return null;
+  return (
+    <div className="flex flex-wrap items-center justify-center gap-3 px-3 py-3 text-[12px] text-quiet">
+      <span aria-live="polite">Показано {shown} з {total}</span>
+      {hasMore && (
+        <button className="btn-secondary pointer-coarse:h-10 pointer-coarse:px-4" disabled={loading} onClick={onMore}>
+          Показати ще
+        </button>
+      )}
+      {loading && shown > 0 && <span>Завантаження…</span>}
+    </div>
+  );
+}
+
+/** Поля «з … по …» для фільтра за датою (порожньо — без обмеження). */
+export function DateRange({
+  from,
+  to,
+  onChange,
+  label = "Дата",
+}: {
+  from: string;
+  to: string;
+  onChange: (from: string, to: string) => void;
+  label?: string;
+}) {
+  return (
+    <span className="flex items-center gap-1" role="group" aria-label={label}>
+      <span className="text-[12px] text-quiet">{label} з</span>
+      <input type="date" className="field w-[8.5rem]" aria-label={`${label} з`} value={from} onChange={(e) => onChange(e.target.value, to)} />
+      <span className="text-[12px] text-quiet">по</span>
+      <input type="date" className="field w-[8.5rem]" aria-label={`${label} по`} value={to} onChange={(e) => onChange(from, e.target.value)} />
+    </span>
+  );
+}

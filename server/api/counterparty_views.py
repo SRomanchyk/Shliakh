@@ -162,7 +162,7 @@ def counterparties(request):
 
     def role_counts():
         ids = set(base.values_list("id", flat=True))
-        return {r: sum(1 for i in ids if r in links[i].roles) for r in ROLE_ORDER}
+        return {"all": len(ids), **{r: sum(1 for i in ids if r in links[i].roles) for r in ROLE_ORDER}}
 
     return paginated(request, qs, serialize, role_counts=role_counts)
 

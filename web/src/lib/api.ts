@@ -80,3 +80,92 @@ export function useApi<T>(path: string | null) {
   const reload = useCallback(() => setTick((t) => t + 1), []);
   return { data: state.data, error: state.error, loading: key !== null && state.key !== key, reload };
 }
+
+/** Скільки рядків просимо за раз; сервер віддає не більше 200. */
+export const PAGE_SIZE = 50;
+
+/** Сторінка списку з сервера (?limit=&offset=). Додаткові поля (лічильники вкладок, підсумки) — у X. */
+export type Page<T, X extends object = object> = { count: number; limit: number; offset: number; results: T[] } & X;
+
+/** Значення, що оновлюється із затримкою: пошук іде на сервер, коли людина перестала друкувати. */
+export function useDebounced<T>(value: T, ms = 300): T {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), ms);
+    return () => clearTimeout(timer);
+  }, [value, ms]);
+  return settled;
+}
+
+/** Як дістати рядки й загальну кількість з відповіді (для відповідей, що не мають вигляду Page). */
+export type PickRows<R, T> = (data: R) => { rows: T[]; count: number };
+const pickPage = <T,>(data: Page<T>) => ({ rows: data.results, count: data.count });
+
+/** Список сторінками з кнопкою «Показати ще».
+ *  path — адреса з фільтрами, без limit/offset; щойно path змінюється, список починається спочатку.
+ *  pick — функція, оголошена поза компонентом (інакше запит повторюватиметься).
+ *  data — остання відповідь сервера: з неї беруть лічильники вкладок, підсумки тощо. */
+export function usePagedList<T, R = Page<T>>(path: string | null, pick?: PickRows<R, T>, size = PAGE_SIZE) {
+  const select = (pick ?? pickPage) as PickRows<R, T>;
+  const [tick, setTick] = useState(0);
+  const key = path ? `${path}#${tick}` : null;
+  const [want, setWant] = useState<{ key: string | null; offset: number }>({ key: null, offset: 0 });
+  const offset = want.key === key ? want.offset : 0;
+  const [state, setState] = useState<{
+    key: string | null;
+    offset: number;
+    rows: T[];
+    count: number;
+    data: R | null;
+    error: ApiError | null;
+  }>({ key: null, offset: 0, rows: [], count: 0, data: null, error: null });
+
+  useEffect(() => {
+    if (!path || !key) return;
+    let alive = true;
+    const sep = path.includes("?") ? "&" : "?";
+    api<R>(`${path}${sep}limit=${size}&offset=${offset}`)
+      .then((data) => {
+        if (!alive) return;
+        const { rows, count } = select(data);
+        setState((s) => ({
+          key,
+          offset,
+          rows: offset > 0 && s.key === key ? [...s.rows.slice(0, offset), ...rows] : rows,
+          count,
+          data,
+          error: null,
+        }));
+      })
+      .catch((e) => {
+        const error = e instanceof ApiError ? e : new ApiError(0, "Немає зв’язку із сервером.");
+        if (alive) setState((s) => ({ ...s, error }));
+      });
+    return () => {
+      alive = false;
+    };
+  }, [path, key, offset, size, select]);
+
+  const ready = state.key === key && state.offset === offset;
+  const more = useCallback(() => setWant({ key, offset: state.rows.length }), [key, state.rows.length]);
+  const reload = useCallback(() => setTick((t) => t + 1), []);
+  return {
+    /** Уже завантажені рядки (під час нового запиту — попередні, щоб екран не блимав). */
+    rows: state.rows,
+    count: state.count,
+    data: state.data,
+    error: state.error,
+    loading: key !== null && !ready,
+    hasMore: ready && state.rows.length < state.count,
+    more,
+    reload,
+  };
+}
+
+/** Адреса з параметрами запиту; порожні значення пропускаються. */
+export function withParams(path: string, params: Record<string, string | number | null | undefined>): string {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v !== null && v !== undefined && v !== "") q.set(k, String(v));
+  const s = q.toString();
+  return s ? `${path}?${s}` : path;
+}

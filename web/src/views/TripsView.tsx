@@ -2,8 +2,8 @@
 
 import { useState } from "react";
 import TripsTable from "@/components/TripsTable";
-import { ControlPanel, Empty, Loading } from "@/components/ui";
-import { useApi } from "@/lib/api";
+import { ControlPanel, DateRange, Empty, LoadMore, Loading } from "@/components/ui";
+import { type Page, useDebounced, usePagedList, withParams } from "@/lib/api";
 import { useSession } from "@/lib/session";
 import type { Company, Trip } from "@/lib/types";
 
@@ -22,40 +22,47 @@ function title(c: Company): string {
   return c.is_shipper ? "Машини на завантаження" : "Машини, що їдуть до мене";
 }
 
-/** Р-3 (перевізник), В-2 (відправник), О-2 (одержувач); замовник бачить усі рейси своїх замовлень. */
+type Counts = { status_counts: Record<string, number> };
+
+/** Скільки рейсів у вкладці — з лічильників сервера (по всіх рейсах пошуку, а не лише завантажених). */
+function tabCount(counts: Record<string, number> | undefined, k: FilterKey): number | null {
+  if (!counts) return null;
+  const s = FILTERS[k].statuses as readonly string[] | null;
+  return Object.entries(counts).reduce((sum, [code, n]) => (!s || s.includes(code) ? sum + n : sum), 0);
+}
+
+/** Р-3 (перевізник), В-2 (відправник), О-2 (одержувач); замовник бачить усі рейси своїх замовлень.
+ *  Пошук, фільтри й сторінки — на сервері (тисячі рейсів за сезон). */
 export default function TripsView() {
   const { company } = useSession();
-  const { data, error, loading } = useApi<Trip[]>("trips");
   const [filter, setFilter] = useState<FilterKey>("active");
   const [query, setQuery] = useState("");
-
-  const inFilter = (t: Trip, k: FilterKey) => {
-    const s = FILTERS[k].statuses as readonly string[] | null;
-    return !s || s.includes(t.status);
-  };
-  const q = query.trim().toLowerCase();
-  const trips = (data ?? []).filter(
-    (t) =>
-      inFilter(t, filter) &&
-      (!q ||
-        `${t.ttn_number} ${t.tractor.plate} ${t.trailer?.plate ?? ""} ${t.driver?.name ?? ""} ${t.order.cargo_name} ${t.carrier.title}`
-          .toLowerCase()
-          .includes(q)),
-  );
-  // Активні — спершу ті, що прибувають раніше; решта — найновіші вгорі (так віддає сервер).
-  if (filter === "active") trips.sort((a, b) => (a.eta ?? "9").localeCompare(b.eta ?? "9"));
+  const [range, setRange] = useState({ from: "", to: "" });
+  const q = useDebounced(query.trim());
+  const statuses = FILTERS[filter].statuses as readonly string[] | null;
+  // Активні — спершу ті, що прибувають раніше; решта — найновіші вгорі.
+  const path = withParams("trips", {
+    status: statuses?.join(","),
+    q,
+    date_from: range.from,
+    date_to: range.to,
+    sort: filter === "active" ? "eta" : null,
+  });
+  const list = usePagedList<Trip, Page<Trip, Counts>>(path);
+  const counts = list.data?.status_counts;
 
   return (
     <>
       <ControlPanel title={title(company)}>
         <input
           type="search"
-          placeholder="Пошук: ТТН, номер авто, водій…"
+          placeholder="Пошук: ТТН, номер авто, водій, № замовлення…"
           aria-label="Пошук рейсів"
           className="field w-full sm:w-64"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
+        <DateRange label="Завантаження" from={range.from} to={range.to} onChange={(from, to) => setRange({ from, to })} />
       </ControlPanel>
       <div className="flex gap-1 overflow-x-auto border-b border-line bg-white px-2 sm:px-4" role="group" aria-label="Фільтр рейсів">
         {(Object.keys(FILTERS) as FilterKey[]).map((k) => (
@@ -65,12 +72,20 @@ export default function TripsView() {
             onClick={() => setFilter(k)}
             className={`-mb-px shrink-0 border-b-2 px-3 py-1.5 text-[13px] whitespace-nowrap pointer-coarse:py-2.5 ${filter === k ? "border-teal font-semibold text-teal" : "border-transparent text-neutral-600 hover:text-neutral-900"}`}
           >
-            {FILTERS[k].label} <span className="text-quiet">{(data ?? []).filter((t) => inFilter(t, k)).length}</span>
+            {FILTERS[k].label} <span className="text-quiet">{tabCount(counts, k) ?? ""}</span>
           </button>
         ))}
       </div>
-      <Loading error={error} loading={loading && !data} />
-      {data && (trips.length ? <TripsTable trips={trips} /> : <Empty>Немає рейсів за цим фільтром.</Empty>)}
+      <Loading error={list.error} loading={list.loading && !list.data} />
+      {list.data &&
+        (list.rows.length ? (
+          <div className={list.loading ? "opacity-60" : ""}>
+            <TripsTable trips={list.rows} />
+            <LoadMore shown={list.rows.length} total={list.count} hasMore={list.hasMore} loading={list.loading} onMore={list.more} />
+          </div>
+        ) : (
+          <Empty>{list.loading ? "Завантаження…" : "Немає рейсів за цим фільтром."}</Empty>
+        ))}
     </>
   );
 }

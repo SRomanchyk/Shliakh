@@ -218,6 +218,7 @@ class LargeListTests(TestCase):
         carriers = self.get("api:counterparties", limit=50, role="carrier")
         self.assertEqual(carriers["count"], sum(1 for c in allc if any(r["code"] == "carrier" for r in c["roles"])))
         self.assertEqual(carriers["role_counts"]["carrier"], carriers["count"])
+        self.assertEqual(carriers["role_counts"]["all"], len(allc))
         name = allc[0]["title"].split("«")[-1].strip("»")[:5]
         found = self.get("api:counterparties", limit=50, q=name)["results"]
         self.assertIn(allc[0]["id"], [c["id"] for c in found])

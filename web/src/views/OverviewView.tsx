@@ -3,10 +3,10 @@
 import Link from "next/link";
 import { NAV } from "@/components/TopBar";
 import Until, { isExpiring } from "@/components/Until";
-import { useApi } from "@/lib/api";
+import { useApi, withParams } from "@/lib/api";
 import { fmtUah } from "@/lib/format";
 import { useSession } from "@/lib/session";
-import type { Driver, Order, Tractor, Trailer, Trip } from "@/lib/types";
+import type { Driver, Tractor, Trailer } from "@/lib/types";
 
 function Row({ label, value }: { label: string; value: React.ReactNode }) {
   return (
@@ -21,7 +21,13 @@ const LEVEL_STYLE = ["bg-neutral-200 text-neutral-700", "bg-amber-100 text-amber
 const ACTIVE = ["loading", "in_transit", "unloading"];
 const ORDER_IN_WORK = ["published", "contracting", "in_progress"];
 
-type Finance = { customer: { rows: { status: string }[]; totals: Record<string, number> } | null };
+type Finance = { customer: { counts: Record<string, number>; totals: Record<string, number> } | null };
+
+/** Лише кількість записів за фільтром: сервер рахує сам, рядків не надсилає (limit=1). */
+function useCount(path: string | null, params: Record<string, string | null> = {}) {
+  const r = useApi<{ count: number }>(path ? withParams(path, { ...params, limit: "1" }) : null);
+  return { value: r.data?.count ?? null, error: r.error };
+}
 
 /** Сьогоднішня дата у форматі сервера (YYYY-MM-DD) за місцевим часом. */
 function today(): string {
@@ -66,21 +72,26 @@ export default function OverviewView() {
   const isSite = company.is_shipper || company.is_consignee;
 
   // Лише те, що потрібно ролям компанії; решта запитів не робиться (null).
-  const trips = useApi<Trip[]>("trips?status=planned,loading,in_transit,unloading");
-  const orders = useApi<Order[]>(company.is_customer || isSite ? "orders" : null);
-  const finance = useApi<Finance>(company.is_customer ? "finance" : null);
-  const market = useApi<unknown[]>(company.is_carrier ? "market" : null);
+  // Цифри — з лічильників сервера: у сезон рейсів тисячі, тягнути їх усі на огляд не треба.
+  const day = today();
+  const active = ACTIVE.join(",");
+  const onRoad = useCount("trips", { status: active });
+  const ordersInWork = useCount(company.is_customer ? "orders" : null, { role: "customer", status: ORDER_IN_WORK.join(",") });
+  const finance = useApi<Finance>(company.is_customer ? "finance?side=customer&limit=1" : null);
+  const market = useCount(company.is_carrier ? "market" : null);
+  const carrierToday = useCount(company.is_carrier ? "trips" : null, {
+    role: "carrier", status: `planned,${active}`, date_from: day, date_to: day,
+  });
+  const carrierOnRoad = useCount(company.is_carrier ? "trips" : null, { role: "carrier", status: active });
+  const shipperLoading = useCount(company.is_shipper ? "trips" : null, { role: "shipper", status: "loading" });
+  const shipperToday = useCount(company.is_shipper ? "trips" : null, { role: "shipper", status: "planned", date_from: day, date_to: day });
+  const toMe = useCount(company.is_consignee ? "trips" : null, { role: "consignee", status: "in_transit,unloading" });
   const tractors = useApi<Tractor[]>(company.is_carrier ? "tractors" : null);
   const trailers = useApi<Trailer[]>(company.is_carrier ? "trailers" : null);
   const drivers = useApi<Driver[]>(company.is_carrier ? "drivers" : null);
 
-  const day = today();
-  const t = trips.data;
-  const count = (pred: (x: Trip) => boolean) => (t ? t.filter(pred).length : null);
-  const orderById = new Map((orders.data ?? []).map((o) => [o.id, o]));
-  const siteOf = (x: Trip) => orderById.get(x.order.id);
-
-  const awaiting = finance.data?.customer?.rows.filter((r) => r.status === "awaiting").length ?? null;
+  const sum = (a: number | null, b: number | null) => (a === null || b === null ? null : a + b);
+  const awaiting = finance.data ? (finance.data.customer?.counts.awaiting ?? 0) : null;
   const expiring = company.is_carrier ? expiringDocs(tractors.data, trailers.data, drivers.data) : [];
   const fleetLoaded = tractors.data && trailers.data && drivers.data;
 
@@ -103,7 +114,7 @@ export default function OverviewView() {
       )}
 
       <div className="flex flex-col gap-4 p-3 sm:p-4">
-        {trips.error && <p role="alert" className="text-red-700">{trips.error.message}</p>}
+        {onRoad.error && <p role="alert" className="text-red-700">{onRoad.error.message}</p>}
 
         {company.is_customer && (
           <div>
@@ -111,11 +122,11 @@ export default function OverviewView() {
             <div className="flex flex-wrap gap-3">
               <Stat
                 label="Замовлення в роботі"
-                value={orders.data ? orders.data.filter((o) => o.my_roles.includes("customer") && ORDER_IN_WORK.includes(o.status)).length : null}
+                value={ordersInWork.value}
                 hint="чекають пропозицій, договору чи виконуються"
                 href="/cabinet/orders"
               />
-              <Stat label="Машини в дорозі" value={count((x) => ACTIVE.includes(x.status))} hint="завантаження, у дорозі, розвантаження" href="/cabinet/trips" />
+              <Stat label="Машини в дорозі" value={onRoad.value} hint="завантаження, у дорозі, розвантаження" href="/cabinet/trips" />
               <Stat
                 label="Потрібно зарезервувати"
                 value={awaiting}
@@ -133,12 +144,12 @@ export default function OverviewView() {
             <div className="flex flex-wrap gap-3">
               <Stat
                 label="Рейси сьогодні"
-                value={count((x) => x.carrier.id === company.id && x.date.slice(0, 10) === day)}
+                value={carrierToday.value}
                 hint="з датою завантаження сьогодні"
                 href="/cabinet/trips"
               />
-              <Stat label="У дорозі" value={count((x) => x.carrier.id === company.id && ACTIVE.includes(x.status))} href="/cabinet/trips" />
-              <Stat label="Доступні замовлення" value={market.data ? market.data.length : null} hint="можна подати пропозицію" href="/cabinet/market" />
+              <Stat label="У дорозі" value={carrierOnRoad.value} href="/cabinet/trips" />
+              <Stat label="Доступні замовлення" value={market.value} hint="можна подати пропозицію" href="/cabinet/market" />
               <Stat
                 label="Документи автопарку"
                 value={fleetLoaded ? expiring.length : null}
@@ -171,11 +182,7 @@ export default function OverviewView() {
               {company.is_shipper && (
                 <Stat
                   label="На завантаження сьогодні"
-                  value={
-                    t && orders.data
-                      ? t.filter((x) => siteOf(x)?.shipper.id === company.id && (x.status === "loading" || (x.status === "planned" && x.date.slice(0, 10) === day))).length
-                      : null
-                  }
+                  value={sum(shipperLoading.value, shipperToday.value)}
                   hint="заплановані на сьогодні й уже на місці"
                   href="/cabinet/trips"
                 />
@@ -183,11 +190,7 @@ export default function OverviewView() {
               {company.is_consignee && (
                 <Stat
                   label="Машини до мене"
-                  value={
-                    t && orders.data
-                      ? t.filter((x) => siteOf(x)?.consignee.id === company.id && (x.status === "in_transit" || x.status === "unloading")).length
-                      : null
-                  }
+                  value={toMe.value}
                   hint="у дорозі й на розвантаженні"
                   href="/cabinet/trips"
                 />
