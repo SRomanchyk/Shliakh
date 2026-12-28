@@ -13,6 +13,7 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 from pathlib import Path
 
 import environ
+from django.core.exceptions import ImproperlyConfigured
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -137,7 +138,24 @@ STATICFILES_DIRS = [BASE_DIR / 'static']
 
 # Завантажені файли (скани документів). Папка media/ не потрапляє в Git.
 MEDIA_URL = 'media/'
-MEDIA_ROOT = BASE_DIR / 'media'
+MEDIA_ROOT = env.path('DJANGO_MEDIA_ROOT', default=BASE_DIR / 'media')
+STATIC_ROOT = env.path('DJANGO_STATIC_ROOT', default=BASE_DIR / 'staticfiles')  # для collectstatic на сервері
+
+# Прямих посилань на media/ немає: file.url веде на маршрут лише для оператора (config/storage.py),
+# кабінети віддають файли через свої маршрути з перевіркою прав (api/media_views.py).
+STORAGES = {
+    'default': {'BACKEND': 'config.storage.ProtectedMediaStorage'},
+    'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'},
+}
+
+# Хто фізично віддає файл після перевірки прав:
+#   django — сам Django (розробка, невеликий сервер);
+#   nginx — nginx за заголовком X-Accel-Redirect (internal-локація MEDIA_ACCEL_PREFIX → папка media/);
+#   sendfile — Apache mod_xsendfile / Caddy / lighttpd за заголовком X-Sendfile.
+MEDIA_SERVE = env.str('DJANGO_MEDIA_SERVE', default='django')
+if MEDIA_SERVE not in ('django', 'nginx', 'sendfile'):
+    raise ImproperlyConfigured("DJANGO_MEDIA_SERVE: допустимі значення django, nginx, sendfile.")
+MEDIA_ACCEL_PREFIX = env.str('DJANGO_MEDIA_ACCEL_PREFIX', default='/protected-media/')
 
 
 # Email

@@ -4,7 +4,6 @@ import datetime
 import os
 
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.http import FileResponse
 from django.shortcuts import get_object_or_404
 from rest_framework import status
 from rest_framework.decorators import api_view, parser_classes
@@ -16,6 +15,7 @@ from companies import services
 from companies.models import CompanyDocument
 
 from . import access
+from .media_views import serve_file
 
 
 def _doc(d: CompanyDocument) -> dict:
@@ -67,4 +67,4 @@ def documents(request, pk):
 @api_view(["GET"])
 def document_file(request, pk):
     doc = get_object_or_404(CompanyDocument.objects.filter(company_id__in=access.company_ids(request.user)), pk=pk)
-    return FileResponse(doc.file.open("rb"), filename=os.path.basename(doc.file.name))
+    return serve_file(doc.file)
