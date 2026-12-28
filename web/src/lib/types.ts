@@ -56,6 +56,9 @@ export type Progress = {
 
 export type Role = "customer" | "carrier" | "shipper" | "consignee";
 
+/** Рейтинг перевізника: середня оцінка відгуків (1–5, до десятих) і кількість відгуків. */
+export type CarrierRating = { average: number | null; count: number };
+
 export type Order = {
   id: number;
   number: number;
@@ -92,6 +95,7 @@ export type Order = {
 export type Allocation = {
   id: number;
   carrier: CompanyBrief;
+  carrier_rating: CarrierRating;
   trips: number;
   volume_t: number;
   rate: number | null;
@@ -105,6 +109,7 @@ export type Allocation = {
 export type Offer = {
   id: number;
   carrier: CompanyBrief;
+  carrier_rating: CarrierRating;
   rate: number;
   trips: number;
   comment: string;
@@ -257,6 +262,30 @@ export type InvoiceDoc = {
   vat_in_words: string;
   created_at: string;
 };
+
+export type Review = {
+  id: number;
+  rating: number;
+  comment: string;
+  created_at: string;
+  updated_at: string;
+  editable_until: string;
+  cargo_name: string;
+  // лише замовнику-автору й самому перевізнику
+  customer?: string;
+  ttn_number?: string;
+  trip_id?: number;
+};
+
+export type TripReviewState = {
+  review: Review | null;
+  can_write: boolean;
+  can_edit: boolean;
+  is_customer: boolean;
+  rating: CarrierRating;
+};
+
+export type CarrierReviews = { carrier: { id: number; title: string }; rating: CarrierRating; reviews: Review[] };
 
 type VehicleBase = {
   id: number;

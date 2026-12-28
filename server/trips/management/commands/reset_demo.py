@@ -6,14 +6,15 @@
 Що видаляє: усі демо-компанії та все, що з ними пов'язано, включно з доданим на репетиції —
 користувачі й компанії з поштою на «.example» (і зареєстровані через сайт тестові компанії,
 якщо пошта на «.example»), їхні тягачі, причепи, водії, точки, замовлення, рейси, резерви,
-спори, документи, запрошення і записи журналу дій про них.
+спори, рахунки, відгуки, документи, запрошення і записи журналу дій про них.
 
 Що НІКОЛИ не чіпає:
 - операторів платформи (is_staff / is_superuser), навіть з поштою на «.example»;
 - компанії, де є хоч один працівник не з «.example» або оператор;
 - замовлення, у яких є така «справжня» компанія: тоді команда нічого не видаляє й пояснює чому.
 
-Далі завантажує демо наново: load_demo_tracking → load_demo_payments → load_demo_documents,
+Далі завантажує демо наново: load_demo_tracking → load_demo_payments (з рахунками) →
+load_demo_documents → load_demo_reviews,
 усі з тим самим днем показу (--day, за замовчуванням сьогодні). Працює лише з DEBUG=True.
 """
 
@@ -162,6 +163,7 @@ class Command(BaseCommand):
             call_command("load_demo_tracking", day=day, stdout=self.stdout)
             call_command("load_demo_payments", stdout=self.stdout)
             call_command("load_demo_documents", day=day, stdout=self.stdout)
+            call_command("load_demo_reviews", stdout=self.stdout)
             transaction.on_commit(lambda: [f.storage.delete(f.name) for f in files])
 
         self.stdout.write(self.style.SUCCESS(

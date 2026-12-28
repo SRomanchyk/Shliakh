@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import MapView, { type MapMarker } from "@/components/MapView";
+import { TripReview } from "@/components/Reviews";
 import ShareTracking from "@/components/ShareTracking";
 import TripActions from "@/components/TripActions";
 import TripInvoices from "@/components/TripInvoices";
@@ -213,6 +214,7 @@ export default function TripView() {
           {t.disputes.length > 0 && <Disputes items={t.disputes} />}
           <TripActions t={t} onDone={reload} />
           <TripInvoices key={`inv-${t.status}`} tripId={t.id} />
+          <TripReview key={`rev-${t.status}`} tripId={t.id} carrierTitle={t.carrier.title} />
           <ShareTracking t={t} />
           <section className="sheet">
             <h2 className="mb-2 text-[13px] font-semibold text-plum">Етапи</h2>

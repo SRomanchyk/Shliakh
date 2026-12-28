@@ -1,0 +1,143 @@
+"use client";
+
+import { useState } from "react";
+import { useApi } from "@/lib/api";
+import { fmtDate, fmtDateTime } from "@/lib/format";
+import { useAction } from "@/lib/useAction";
+import type { CarrierRating, CarrierReviews, Review, TripReviewState } from "@/lib/types";
+
+const fmtAvg = (v: number) => v.toLocaleString("uk-UA", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
+/** Рейтинг перевізника коротко: «★ 4,5 · 12 відгуків» або «відгуків ще немає». */
+export function RatingBadge({ rating }: { rating: CarrierRating }) {
+  if (!rating.count || rating.average == null) return <span className="text-[12px] text-quiet">відгуків ще немає</span>;
+  const n = rating.count % 100;
+  const word = n % 10 === 1 && n !== 11 ? "відгук" : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n) ? "відгуки" : "відгуків";
+  return (
+    <span className="whitespace-nowrap text-[12px]" title="Середня оцінка замовників після рейсів">
+      <span className="text-amber-600">★</span> {fmtAvg(rating.average)} <span className="text-quiet">· {rating.count} {word}</span>
+    </span>
+  );
+}
+
+function Stars({ value }: { value: number }) {
+  return (
+    <span className="text-amber-600" aria-label={`${value} з 5`}>
+      {"★".repeat(value)}
+      <span className="text-neutral-300">{"★".repeat(5 - value)}</span>
+    </span>
+  );
+}
+
+function ReviewItem({ r }: { r: Review }) {
+  return (
+    <li className="py-2 first:pt-0 last:pb-0">
+      <div className="flex flex-wrap items-center gap-2">
+        <Stars value={r.rating} />
+        {r.customer && <span className="text-[12px]">{r.customer}</span>}
+        <span className="ml-auto text-[12px] text-quiet">{fmtDate(r.created_at)}</span>
+      </div>
+      {r.comment && <div className="whitespace-pre-line">{r.comment}</div>}
+      <div className="text-[12px] text-quiet">{r.cargo_name}{r.ttn_number && ` · ТТН ${r.ttn_number}`}</div>
+    </li>
+  );
+}
+
+/** Відгуки про перевізника: бачить сам перевізник і замовник, якому перевізник подав пропозицію чи везе. */
+export function CarrierReviewsList({ carrierId, limit }: { carrierId: number; limit?: number }) {
+  const { data, error } = useApi<CarrierReviews>(`companies/${carrierId}/reviews`);
+  if (error) return <p className="text-[12px] text-quiet">{error.message}</p>;
+  if (!data) return <p className="text-[12px] text-quiet">Завантаження…</p>;
+  const items = limit ? data.reviews.slice(0, limit) : data.reviews;
+  return (
+    <div>
+      <div className="mb-2"><RatingBadge rating={data.rating} /></div>
+      {items.length ? (
+        <ul className="flex flex-col divide-y divide-line">{items.map((r) => <ReviewItem key={r.id} r={r} />)}</ul>
+      ) : (
+        <p className="text-quiet">Відгуків ще немає. Замовники залишають їх після доставки рейсу.</p>
+      )}
+    </div>
+  );
+}
+
+/** Відгук замовника про перевізника за рейсом: оцінка 1–5 і коментар; змінити — протягом 7 днів. */
+export function TripReview({ tripId, carrierTitle }: { tripId: number; carrierTitle: string }) {
+  const { data, reload } = useApi<TripReviewState>(`trips/${tripId}/review`);
+  const { run, busy, error } = useAction(reload);
+  const [editing, setEditing] = useState(false);
+  const [rating, setRating] = useState(0);
+  const [comment, setComment] = useState("");
+  if (!data) return null;
+  const { review } = data;
+  if (!review && !data.can_write) return null; // відгук ще не можна залишити (рейс не доставлено)
+
+  const startEdit = () => {
+    setRating(review?.rating ?? 0);
+    setComment(review?.comment ?? "");
+    setEditing(true);
+  };
+
+  return (
+    <section className="sheet">
+      <h2 className="mb-2 text-[13px] font-semibold text-plum">Відгук про перевізника</h2>
+      {review && !editing && (
+        <>
+          <ul><ReviewItem r={review} /></ul>
+          {data.can_edit && (
+            <div className="mt-2 flex items-center gap-2">
+              <button className="btn-secondary" onClick={startEdit}>Змінити</button>
+              <span className="text-[12px] text-quiet">можна до {fmtDateTime(review.editable_until)}</span>
+            </div>
+          )}
+        </>
+      )}
+      {!review && !editing && (
+        <>
+          <p className="mb-2 text-[12px] text-quiet">
+            Рейс доставлено. Оцініть перевізника {carrierTitle}: оцінку побачать інші замовники, коли обиратимуть перевізника.
+          </p>
+          <button className="btn" onClick={startEdit}>Залишити відгук</button>
+        </>
+      )}
+      {editing && (
+        <form
+          className="flex flex-col gap-2"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (await run(`trips/${tripId}/review`, { rating, comment })) setEditing(false);
+          }}
+        >
+          <div className="flex gap-1" role="radiogroup" aria-label="Оцінка від 1 до 5">
+            {[1, 2, 3, 4, 5].map((v) => (
+              <button
+                key={v}
+                type="button"
+                role="radio"
+                aria-checked={rating === v}
+                aria-label={`${v} з 5`}
+                className={`text-[22px] leading-none ${v <= rating ? "text-amber-600" : "text-neutral-300"}`}
+                onClick={() => setRating(v)}
+              >
+                ★
+              </button>
+            ))}
+          </div>
+          <textarea
+            className="field"
+            rows={3}
+            maxLength={500}
+            placeholder="Коротко: вчасність, стан вантажу, документи, зв’язок з водієм"
+            value={comment}
+            onChange={(e) => setComment(e.target.value)}
+          />
+          {error && <p role="alert" className="text-[12px] text-red-700">{error}</p>}
+          <div className="flex gap-2">
+            <button className="btn" disabled={busy || rating < 1}>Зберегти</button>
+            <button type="button" className="btn-secondary" onClick={() => setEditing(false)}>Скасувати</button>
+          </div>
+        </form>
+      )}
+    </section>
+  );
+}

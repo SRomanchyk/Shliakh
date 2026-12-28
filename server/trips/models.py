@@ -6,6 +6,7 @@
 завантаження вони «заморожуються» в ttn_data, щоб документ більше не змінювався.
 """
 
+from datetime import timedelta
 from decimal import Decimal
 
 from django.conf import settings
@@ -340,6 +341,57 @@ class Dispute(models.Model):
     @property
     def is_active(self) -> bool:
         return self.state in self.ACTIVE
+
+
+class Review(models.Model):
+    """Відгук замовника про перевізника після доставленого рейсу: оцінка 1–5 і короткий коментар.
+    Один відгук на рейс; змінити можна протягом EDIT_DAYS днів після створення.
+    Рейтинг перевізника — середня оцінка всіх його відгуків."""
+
+    EDIT_DAYS = 7
+
+    trip = models.OneToOneField(Trip, on_delete=models.CASCADE, related_name="review", verbose_name="рейс")
+    carrier = models.ForeignKey(
+        "companies.Company", on_delete=models.PROTECT, related_name="reviews_received", verbose_name="перевізник",
+    )
+    customer = models.ForeignKey(
+        "companies.Company", on_delete=models.PROTECT, related_name="reviews_written", verbose_name="замовник",
+    )
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+",
+        verbose_name="автор",
+    )
+    rating = models.PositiveSmallIntegerField(
+        "оцінка", validators=[MinValueValidator(1), MaxValueValidator(5)],
+    )
+    comment = models.CharField("коментар", max_length=500, blank=True)
+    created_at = models.DateTimeField("створено", auto_now_add=True)
+    updated_at = models.DateTimeField("змінено", auto_now=True)
+
+    class Meta:
+        verbose_name = "відгук про перевізника"
+        verbose_name_plural = "відгуки про перевізників"
+        ordering = ["-created_at"]
+        constraints = [
+            models.CheckConstraint(condition=models.Q(rating__gte=1, rating__lte=5), name="review_rating_1_5"),
+        ]
+
+    def __str__(self):
+        return f"{self.rating}★ {self.carrier} за {self.trip}"
+
+    @property
+    def editable_until(self):
+        return self.created_at + timedelta(days=self.EDIT_DAYS)
+
+    def can_edit(self, now=None) -> bool:
+        return (now or timezone.now()) <= self.editable_until
+
+
+def carrier_rating(carrier_id) -> dict:
+    """Рейтинг перевізника: середня оцінка (до десятих) і кількість відгуків."""
+    agg = Review.objects.filter(carrier_id=carrier_id).aggregate(avg=models.Avg("rating"), n=models.Count("id"))
+    avg = agg["avg"]
+    return {"average": round(float(avg), 1) if avg is not None else None, "count": agg["n"]}
 
 
 def order_progress(order) -> dict:
