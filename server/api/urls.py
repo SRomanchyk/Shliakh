@@ -8,6 +8,8 @@ from . import (
     team_views, views, write_views,
 )
 from . import notification_views  # сповіщення (С-4) — окремим рядком, щоб не конфліктувати з іншими гілками
+from . import counterparty_views  # контрагенти (С-5)
+from tracking import views as tracking_views  # П-6: дані публічної сторінки трекінгу
 
 app_name = "api"
 
@@ -41,6 +43,11 @@ urlpatterns = [
     path("notifications/read-all/", notification_views.mark_all_read, name="notifications-read-all"),
     path("notifications/settings/", notification_views.notification_settings, name="notifications-settings"),
     path("notifications/<int:pk>/read/", notification_views.mark_read, name="notification-read"),
+    # Контрагенти (С-5)
+    path("counterparties/", counterparty_views.counterparties, name="counterparties"),
+    path("counterparties/<int:pk>/", counterparty_views.counterparty, name="counterparty"),
+    # П-6: трекінг за посиланням — без входу, лише за кодом посилання
+    path("tracking/<str:token>/", tracking_views.public_data, name="tracking-public"),
     # Дії угоди (до роутера, щоб не перекривались адресами переглядів)
     path("catalog/", actions.catalog, name="catalog"),
     path("companies/<int:pk>/documents/", company_views.documents, name="company-documents"),
