@@ -21,7 +21,7 @@ const EMPTY: Form = {
   shipper: "", loading_point: "", consignee: "", unloading_point: "", cargo_type: "", cargo_name: "",
   cargo_price_per_t: "", packaging: "Навалом", accompanying_docs: "", total_t: "", trip_t: "25", body: "",
   temperature: "", date_from: "", date_to: "", rate_unit: "per_t", budget_rate: "", distance_km: "", notes: "",
-  free_hours: "3", idle_rate: "0",
+  loading_free_hours: "3", loading_idle_rate: "0", unloading_free_hours: "3", unloading_idle_rate: "0",
 };
 
 function Row({ label, error, children, hint }: { label: string; error?: string; children: React.ReactNode; hint?: string }) {
@@ -186,18 +186,29 @@ export default function NewOrderView() {
             <Row label={`Бюджет, ${f.rate_unit === "per_t" ? "грн/т" : "грн/рейс"}`} error={err("budget_rate")} hint="Порожньо — перевізники самі запропонують ціну">
               <input className="field" inputMode="decimal" value={f.budget_rate} onChange={(e) => set("budget_rate", e.target.value)} />
             </Row>
-            <Row label="Безкоштовний час, год" error={err("free_hours")} hint="На кожній точці окремо: завантаження й вивантаження">
-              <input className="field" inputMode="decimal" value={f.free_hours} onChange={(e) => set("free_hours", e.target.value)} />
-            </Row>
-            <Row
-              label="Ставка простою, грн/год"
-              error={err("idle_rate")}
-              hint={Number(f.idle_rate) > 0
-                ? "За кожну годину понад безкоштовний час; окремим рядком у рахунку на фрахт, без комісії"
-                : "0 — простій фіксується в ТТН, але не оплачується. Умову бачать перевізники до пропозиції"}
-            >
-              <input className="field" inputMode="decimal" value={f.idle_rate} onChange={(e) => set("idle_rate", e.target.value)} />
-            </Row>
+            {([["loading", "Простій на завантаженні"], ["unloading", "Простій на вивантаженні"]] as const).map(([point, label]) => {
+              const free = `${point}_free_hours`;
+              const rate = `${point}_idle_rate`;
+              return (
+                <Row
+                  key={point}
+                  label={label}
+                  error={err(free) || err(rate)}
+                  hint={Number(f[rate]) > 0
+                    ? "За кожну годину понад безкоштовний час; окремим рядком у рахунку на фрахт, без комісії"
+                    : `Ставка 0 — простій фіксується в ТТН, але не оплачується.${point === "unloading" ? " На вивантаженні час рахується до приймання." : ""} Умову бачать перевізники до пропозиції`}
+                >
+                  <span className="flex flex-wrap items-center gap-2 text-[13px]">
+                    <input className="field w-20 text-right" inputMode="decimal" aria-label={`${label}: безкоштовний час, год`}
+                      value={f[free]} onChange={(e) => set(free, e.target.value)} />
+                    <span>год безкоштовно, понад норму</span>
+                    <input className="field w-24 text-right" inputMode="decimal" aria-label={`${label}: ставка, грн/год`}
+                      value={f[rate]} onChange={(e) => set(rate, e.target.value)} />
+                    <span>грн/год</span>
+                  </span>
+                </Row>
+              );
+            })}
             <Row label="Примітки" error={err("notes")} hint="Бачить лише ваша компанія">
               <textarea className="field h-16 py-1" value={f.notes} onChange={(e) => set("notes", e.target.value)} />
             </Row>

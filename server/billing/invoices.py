@@ -3,12 +3,14 @@
 Рахунок виставляється один раз, коли рейс доставлено: тоді відома фактична вага, і сума
 більше не зміниться. Номер послідовний у межах виставника й року (для платформи — свій ряд).
 
-Сума рахунку на фрахт = фрахт (той самий, що в резерві) + простій понад норму окремим рядком
-(при доставці обидва простої вже відомі). Простій у резерв не входить — замовник доплачує його
+Сума рахунку на фрахт = фрахт (той самий, що в резерві) + простій понад норму окремими рядками
+для завантаження й вивантаження — у кожної точки своя норма й ставка (при доставці обидва простої
+вже відомі). Простій у резерв не входить — замовник доплачує його
 понад резерв; комісія платформи на простій не нараховується. Ставки договору вже включають ПДВ,
 якщо виставник — платник ПДВ; ПДВ виділяється з суми (20/120).
 
-Реквізити платформи — налаштування (змінні середовища), див. PLATFORM_FIELDS.
+Реквізити платформи — налаштування (змінні середовища), див. PLATFORM_FIELDS. Реквізити обох сторін
+фіксуються знімком у рахунку при виставленні (snapshot_requisites) і далі не змінюються.
 """
 
 import os
@@ -68,6 +70,50 @@ def company_requisites(company) -> dict:
     }
 
 
+SNAPSHOT_FIELDS = ("name", "code", "vat_number", "address", "iban", "bank", "vat_payer")
+
+
+def _snapshot(requisites: dict) -> dict:
+    return {f: requisites.get(f, "") for f in SNAPSHOT_FIELDS}
+
+
+def snapshot_requisites(issuer, payer) -> dict:
+    """Знімок реквізитів сторін для нового рахунку: виставник (компанія або платформа) і платник."""
+    return {
+        "issuer_details": _snapshot(company_requisites(issuer) if issuer is not None else platform_requisites()),
+        "payer_details": _snapshot(company_requisites(payer)),
+    }
+
+
+def _from_snapshot(details: dict, required: tuple) -> dict:
+    data = {f: details.get(f, "") for f in SNAPSHOT_FIELDS}
+    data["vat_payer"] = bool(details.get("vat_payer"))
+    data["configured"] = all(data[f] for f in required)
+    return data
+
+
+def invoice_requisites(invoice: Invoice) -> tuple[dict, dict]:
+    """Реквізити виставника й платника для документа — зі знімка в рахунку.
+
+    Якщо в момент виставлення реквізитів виставника бракувало (не вказано IBAN чи банк, платформа
+    не налаштована), рахунок ще не можна було сплатити: тоді беремо поточні реквізити й, коли вони
+    вже повні, фіксуємо їх у рахунку один раз. Повний знімок більше ніколи не змінюється."""
+    issuer_required = PLATFORM_REQUIRED if invoice.issuer_id is None else ("iban", "bank")
+    issuer = _from_snapshot(invoice.issuer_details or {}, issuer_required)
+    payer = _from_snapshot(invoice.payer_details or {}, ())
+    if not invoice.payer_details:
+        payer = company_requisites(invoice.payer)
+    if not issuer["configured"]:
+        current = company_requisites(invoice.issuer) if invoice.issuer_id else platform_requisites()
+        if current["configured"]:
+            Invoice.objects.filter(pk=invoice.pk).update(issuer_details=_snapshot(current))
+            invoice.issuer_details = _snapshot(current)
+            issuer = current
+        elif not invoice.issuer_details:
+            issuer = current
+    return issuer, payer
+
+
 def vat_of(total: Decimal, vat_payer: bool) -> Decimal:
     """ПДВ, що міститься в сумі з ПДВ: total × 20 / 120."""
     if not vat_payer:
@@ -96,7 +142,7 @@ def _create(trip: Trip, kind: str, issuer, payer, **fields) -> Invoice:
             with transaction.atomic():
                 return Invoice.objects.create(
                     trip=trip, kind=kind, issuer=issuer, payer=payer, year=date.year, seq=seq,
-                    number=f"{seq}/{date:%y}", date=date, **fields,
+                    number=f"{seq}/{date:%y}", date=date, **snapshot_requisites(issuer, payer), **fields,
                 )
         except IntegrityError:
             existing = Invoice.objects.filter(trip=trip, kind=kind).first()
@@ -109,21 +155,25 @@ def _hours(h: Decimal) -> str:
     return num(h).replace(".", ",")
 
 
-def idle_line(trip: Trip) -> dict:
-    """Другий рядок рахунку на фрахт: простій понад норму на завантаженні й вивантаженні.
-    Порожній (нулі), якщо простою немає або ставка простою 0."""
+IDLE_POINTS = (("loading", "idle_", "завантаженні"), ("unloading", "unloading_idle_", "вивантаженні"))
+
+
+def idle_lines(trip: Trip) -> dict:
+    """Рядки рахунку на фрахт: простій понад норму на завантаженні (поля idle_*) і на вивантаженні
+    (поля unloading_idle_*) — у кожної точки своя норма й ставка. Рядок порожній (нулі), якщо простою
+    на точці немає або ставка 0."""
     idle = idle_time(trip)
-    if not idle["amount"]:
-        return {"idle_description": "", "idle_hours": Decimal(0), "idle_price": Decimal(0),
-                "idle_total": Decimal(0)}
-    parts = [f"{label} {_hours(idle[key]['over_hours'])} год"
-             for key, label in (("loading", "завантаження"), ("unloading", "вивантаження"))
-             if idle[key]["over_hours"]]
-    return {
-        "idle_description": (f"Простій понад норму ({_hours(idle['free_hours'])} год безкоштовно на точці): "
-                             f"{', '.join(parts)}, ТТН № {trip.ttn_number}")[:300],
-        "idle_hours": idle["over_hours"], "idle_price": idle["rate"], "idle_total": idle["amount"],
-    }
+    result = {}
+    for key, prefix, label in IDLE_POINTS:
+        p = idle[key]
+        if p["amount"]:
+            description = (f"Простій понад норму на {label}: {_hours(p['over_hours'])} год "
+                           f"(норма {_hours(p['free_hours'])} год безкоштовно), ТТН № {trip.ttn_number}")[:300]
+            values = (description, p["over_hours"], p["rate"], p["amount"])
+        else:
+            values = ("", Decimal(0), Decimal(0), Decimal(0))
+        result.update(zip((f"{prefix}{f}" for f in ("description", "hours", "price", "total")), values))
+    return result
 
 
 def issue_invoices(trip: Trip) -> list[Invoice]:
@@ -140,7 +190,8 @@ def issue_invoices(trip: Trip) -> list[Invoice]:
     ttn = f"ТТН № {trip.ttn_number} від {trip.date:%d.%m.%Y}"
 
     if Invoice.Kind.FREIGHT not in existing:
-        idle = idle_line(trip)
+        idle = idle_lines(trip)
+        idle_sum = idle["idle_total"] + idle["unloading_idle_total"]
         if order.rate_unit == Order.RateUnit.PER_T:
             quantity, unit, price = a["weight_t"], "т", trip.allocation.rate
         else:
@@ -151,8 +202,8 @@ def issue_invoices(trip: Trip) -> list[Invoice]:
                          f"за маршрутом {route}, {ttn}"
                          + (f", договір-заявка № {trip.allocation.contract_number}"
                             if trip.allocation.contract_number else ""))[:500],
-            quantity=quantity, unit=unit, price=price, **idle, total=a["freight"] + idle["idle_total"],
-            vat=vat_of(a["freight"] + idle["idle_total"], carrier.is_vat_payer), vat_payer=carrier.is_vat_payer,
+            quantity=quantity, unit=unit, price=price, **idle, total=a["freight"] + idle_sum,
+            vat=vat_of(a["freight"] + idle_sum, carrier.is_vat_payer), vat_payer=carrier.is_vat_payer,
         )
     if Invoice.Kind.COMMISSION not in existing:
         vat_payer = platform_is_vat_payer()
@@ -179,20 +230,23 @@ def visible_kinds(trip: Trip, company_ids: set[int]) -> list[str]:
 
 
 def lines(invoice: Invoice) -> list[dict]:
-    """Рядки рахунку: послуга (фрахт чи комісія) і, якщо є, простій понад норму."""
-    first = invoice.total - invoice.idle_total
+    """Рядки рахунку: послуга (фрахт чи комісія) і, якщо є, простій понад норму на завантаженні
+    й на вивантаженні."""
+    first = invoice.total - invoice.idle_sum
     result = [{"description": invoice.description, "quantity": invoice.quantity, "unit": invoice.unit,
                "price": invoice.price, "total": first}]
-    if invoice.idle_total:
-        result.append({"description": invoice.idle_description, "quantity": invoice.idle_hours, "unit": "год",
-                       "price": invoice.idle_price, "total": invoice.idle_total})
+    for _, prefix, _ in IDLE_POINTS:
+        if getattr(invoice, f"{prefix}total"):
+            result.append({"description": getattr(invoice, f"{prefix}description"),
+                           "quantity": getattr(invoice, f"{prefix}hours"), "unit": "год",
+                           "price": getattr(invoice, f"{prefix}price"), "total": getattr(invoice, f"{prefix}total")})
     return result
 
 
 def document(invoice: Invoice) -> dict:
     """Усе для друкованої форми рахунку."""
     trip = invoice.trip
-    issuer = company_requisites(invoice.issuer) if invoice.issuer_id else platform_requisites()
+    issuer, payer = invoice_requisites(invoice)  # знімок на момент виставлення
     return {
         "id": invoice.id,
         "kind": invoice.kind,
@@ -201,7 +255,7 @@ def document(invoice: Invoice) -> dict:
         "date": invoice.date,
         "issuer": issuer,
         "issuer_is_platform": invoice.issuer_id is None,
-        "payer": company_requisites(invoice.payer),
+        "payer": payer,
         "trip": {"id": trip.id, "ttn_number": trip.ttn_number, "order_id": trip.allocation.order_id,
                  "order_number": trip.allocation.order.number},
         "contract_number": trip.allocation.contract_number,

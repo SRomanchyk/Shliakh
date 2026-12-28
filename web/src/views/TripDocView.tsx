@@ -2,7 +2,7 @@
 
 import { useParams } from "next/navigation";
 import DocSheet, { DocTable, Signatures } from "@/components/DocSheet";
-import { fmtHours, fmtMinutes, idleTerms } from "@/components/IdleTime";
+import { fmtHours, fmtMinutes, tripIdleTerms } from "@/components/IdleTime";
 import { Loading } from "@/components/ui";
 import { useApi } from "@/lib/api";
 import { fmtDate, fmtDateTime, fmtNum, fmtUah } from "@/lib/format";
@@ -81,7 +81,7 @@ export default function TripDocView({ doc }: { doc: "ttn" | "act" }) {
           ["Вивантажено", fmtDateTime(t.delivered_at, true)],
           ["Простій на вивантаженні", idleText(idle.unloading)],
           ["Вага на вивантаженні (талон)", t.unloaded_t != null ? `${fmtNum(t.unloaded_t, 3)} т${t.unloading_ticket ? `, талон ${t.unloading_ticket}` : ""}` : ""],
-          ["Умова простою", idleTerms(idle.free_hours, idle.rate)],
+          ["Умова простою", tripIdleTerms(idle)],
         ]} />
         <Signatures parties={[
           { role: "Вантажовідправник", name: ttn.shipper.name, signedAt: t.signed_shipper_at },

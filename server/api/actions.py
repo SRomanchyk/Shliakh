@@ -96,7 +96,8 @@ def catalog(request):
 ORDER_FIELDS = [
     "cargo_name", "cargo_price_per_t", "packaging", "accompanying_docs", "total_t", "trip_t", "body",
     "temperature", "date_from", "date_to", "rate_unit", "budget_rate", "distance_km", "notes",
-    "free_hours", "idle_rate",  # умови простою (розділ 5)
+    # умови простою (розділ 5): окремо для завантаження й вивантаження
+    "loading_free_hours", "loading_idle_rate", "unloading_free_hours", "unloading_idle_rate",
 ]
 ORDER_FKS = ["shipper", "consignee", "loading_point", "unloading_point", "cargo_type"]
 

@@ -46,15 +46,19 @@ def offers_decided(accepted, allocation, rejected, actor=None):
 
 def order_closed(order, carriers, actor=None):
     """Замовлення завершено (само чи замовником) або скасовано → перевізникам з договорами й
-    пропозиціями: логіст і диспетчер мають знати, що рейсів за ним більше не буде. Автоматичне
-    завершення (actor=None) — ще й замовнику."""
+    пропозиціями: логіст і диспетчер мають знати, що рейсів за ним більше не буде; вантажовідправнику
+    й вантажоодержувачу — щоб не чекали нових машин на точках. Автоматичне завершення (actor=None) —
+    ще й замовнику. Компанія в кількох ролях отримує одне сповіщення."""
     done = order.status == order.Status.COMPLETED
     if done:
         text = f"Замовлення №{order.number} ({order.cargo_name}) завершено. Нові рейси за ним не призначаються."
     else:
         text = (f"Замовлення №{order.number} ({order.cargo_name}) скасовано замовником {order.customer}: "
                 f"{order.close_reason}")
-    to = list(carriers) + ([order.customer] if actor is None else [])
+    # Замовник, що сам закрив замовлення, сповіщення не отримує — і тоді, коли він ще й відправник чи одержувач
+    parties = [c for c in (order.shipper, order.consignee) if c is not None
+               and (actor is None or c.pk != order.customer_id)]
+    to = list(carriers) + parties + ([order.customer] if actor is None else [])
     notify_companies(to, K.ORDER_CLOSED, text, _order_link(order), exclude=actor)
 
 

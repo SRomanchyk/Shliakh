@@ -98,11 +98,16 @@ export type Order = {
   progress: Progress;
   my_roles: Role[];
   carriers: string[];
-  /** Простої: безкоштовний час на кожній точці, год. */
-  free_hours: number;
-  /** Ставка простою понад норму, грн/год (0 — не оплачується); null — не видно (відправник, одержувач). */
-  idle_rate: number | null;
-} & Insurance;
+} & IdleTerms & Insurance;
+
+/** Умови простою замовлення — окремо для завантаження й вивантаження. Безкоштовний час, год;
+ * ставка понад норму, грн/год (0 — не оплачується; null — не видно: відправник, одержувач). */
+export type IdleTerms = {
+  loading_free_hours: number;
+  loading_idle_rate: number | null;
+  unloading_free_hours: number;
+  unloading_idle_rate: number | null;
+};
 
 export type Allocation = {
   id: number;
@@ -204,6 +209,9 @@ export type Ttn = {
 
 /** Простій на одній точці. over_hours — понад норму (повними чвертями години); null, поки машина ще на точці. */
 export type IdlePoint = {
+  /** Норма цієї точки: безкоштовний час, год, і ставка, грн/год (null — не видно). */
+  free_hours: number;
+  rate: number | null;
   arrived_at: string | null;
   departed_at: string | null;
   stay_min: number | null;
@@ -212,10 +220,8 @@ export type IdlePoint = {
   amount: number | null;
 };
 
-/** Простої рейсу. rate й amount — null для тих, хто не бачить ціни фрахту. final — обидва простої відомі. */
+/** Простої рейсу. Ставки й суми — null для тих, хто не бачить ціни фрахту. final — обидва простої відомі. */
 export type Idle = {
-  free_hours: number;
-  rate: number | null;
   loading: IdlePoint;
   unloading: IdlePoint;
   over_hours: number;

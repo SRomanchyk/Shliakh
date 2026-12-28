@@ -132,10 +132,12 @@ def trips_report(request):
     header = [
         "ТТН", "Дата", "Замовлення", "Вантаж", "Звідки", "Куди", "Тягач", "Причіп", "Водій",
         "Перевізник", "Замовник", "Вантажовідправник", "Вантажоодержувач",
-        "План, т", "Завантажено, т", "Вивантажено, т", "Недостача, т", "Простій понад норму, год", "Статус",
+        "План, т", "Завантажено, т", "Вивантажено, т", "Недостача, т",
+        "Простій понад норму на завантаженні, год", "Простій понад норму на вивантаженні, год", "Статус",
     ]
     if money:
-        header += ["Ставка, грн", "Одиниця ставки", "Фрахт, грн", "Простій, грн"]
+        header += ["Ставка, грн", "Одиниця ставки", "Фрахт, грн", "Простій на завантаженні, грн",
+                   "Простій на вивантаженні, грн", "Простій разом, грн"]
 
     def rows():
         for t in qs.iterator(chunk_size=CHUNK):
@@ -145,14 +147,16 @@ def trips_report(request):
                 t.ttn_number, t.date, o.number, o.cargo_name, o.loading_point.name, o.unloading_point.name,
                 t.tractor.plate, t.trailer.plate if t.trailer_id else "", t.driver.full_name if t.driver_id else "",
                 t.allocation.carrier, o.customer, o.shipper, o.consignee,
-                t.planned_t, t.loaded_t, t.unloaded_t, t.shortage_t, idle["over_hours"], t.get_status_display(),
+                t.planned_t, t.loaded_t, t.unloaded_t, t.shortage_t,
+                idle["loading"]["over_hours"], idle["unloading"]["over_hours"], t.get_status_display(),
             ]
             if money:
                 if access.sees_freight_price(user, o, t.allocation):
                     a = billing.amounts(t)
-                    row += [t.allocation.rate, o.rate_suffix, a["freight"], idle["amount"]]
+                    row += [t.allocation.rate, o.rate_suffix, a["freight"], idle["loading"]["amount"],
+                            idle["unloading"]["amount"], idle["amount"]]
                 else:
-                    row += ["", "", "", ""]
+                    row += [""] * 6
             yield row
 
     return _response("reisy", header, rows())
@@ -235,10 +239,13 @@ def invoices_report(request):
 
     def rows():
         for i in qs.iterator(chunk_size=CHUNK):
+            # Назви й коди — зі знімка реквізитів у рахунку (як у документі рахунку)
+            issuer, payer = i.issuer_details or {}, i.payer_details or {}
             yield [
                 i.number, i.date, i.get_kind_display(),
-                i.issuer if i.issuer_id else "Платформа «Шлях»", i.issuer.code if i.issuer_id else "",
-                i.payer, i.payer.code, i.trip.ttn_number, i.trip.allocation.order.number,
+                issuer.get("name") or (i.issuer if i.issuer_id else "Платформа «Шлях»"),
+                issuer.get("code") or (i.issuer.code if i.issuer_id else ""),
+                payer.get("name") or i.payer, payer.get("code") or i.payer.code, i.trip.ttn_number, i.trip.allocation.order.number,
                 i.total, i.vat, i.total - i.vat, i.vat_payer,
             ]
 

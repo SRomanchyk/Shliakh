@@ -115,15 +115,25 @@ class Order(models.Model):
     notes = models.TextField("примітки", blank=True)
 
     # Простої (розділ 5 структури) — умова угоди: замовник задає в замовленні, перевізник погоджується
-    # пропозицією, умова переходить у договір-заявку. Норма діє на кожній точці окремо (завантаження й
-    # вивантаження). Ставка 0 — простій фіксується в ТТН, але не оплачується.
-    free_hours = models.DecimalField(
-        "безкоштовний час на точці, год", max_digits=4, decimal_places=1, default=Decimal("3"),
+    # пропозицією, умова переходить у договір-заявку. Норма окрема для завантаження й вивантаження
+    # (рішення 28.12.2026). Ставка 0 — простій фіксується в ТТН, але не оплачується.
+    loading_free_hours = models.DecimalField(
+        "безкоштовний час на завантаженні, год", max_digits=4, decimal_places=1, default=Decimal("3"),
         validators=[MinValueValidator(Decimal("0")), MaxValueValidator(Decimal("72"))],
-        help_text="Скільки годин машина стоїть на завантаженні чи вивантаженні без оплати",
+        help_text="Скільки годин машина стоїть на завантаженні без оплати",
     )
-    idle_rate = models.DecimalField(
-        "ставка простою, грн/год", max_digits=8, decimal_places=2, default=Decimal("0"),
+    loading_idle_rate = models.DecimalField(
+        "ставка простою на завантаженні, грн/год", max_digits=8, decimal_places=2, default=Decimal("0"),
+        validators=[MinValueValidator(Decimal("0"))],
+        help_text="Оплата кожної години понад безкоштовний час; 0 — простій не оплачується",
+    )
+    unloading_free_hours = models.DecimalField(
+        "безкоштовний час на вивантаженні, год", max_digits=4, decimal_places=1, default=Decimal("3"),
+        validators=[MinValueValidator(Decimal("0")), MaxValueValidator(Decimal("72"))],
+        help_text="Скільки годин машина стоїть на вивантаженні (до приймання) без оплати",
+    )
+    unloading_idle_rate = models.DecimalField(
+        "ставка простою на вивантаженні, грн/год", max_digits=8, decimal_places=2, default=Decimal("0"),
         validators=[MinValueValidator(Decimal("0"))],
         help_text="Оплата кожної години понад безкоштовний час; 0 — простій не оплачується",
     )

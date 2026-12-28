@@ -214,6 +214,47 @@ class OrderClosingTests(TestCase):
         self.assertEqual(self.post("order-cancel", order.pk, {"reason": "Чернетка зайва"}).status_code, 200)
         self.assertFalse(Notification.objects.filter(kind=Notification.Kind.ORDER_CLOSED).exists())
 
+    # --- сповіщення відправнику й одержувачу (рішення 28.12.2026) ---
+
+    def closed_to(self, order):
+        return set(Notification.objects.filter(kind=Notification.Kind.ORDER_CLOSED, link=f"/cabinet/orders/{order.pk}")
+                   .values_list("company_id", flat=True))
+
+    def test_auto_completion_notifies_shipper_and_consignee(self):
+        order, a = self.in_progress()
+        self.drive(self.trip(a, 0), "25")
+        self.drive(self.trip(a, 1), "25")
+        self.assertEqual(self.status(order), Order.Status.COMPLETED)
+        self.assertTrue({order.shipper_id, order.consignee_id, order.customer_id, self.pt.pk} <= self.closed_to(order))
+        n = Notification.objects.filter(kind=Notification.Kind.ORDER_CLOSED, company=order.consignee).first()
+        self.assertIn("завершено", n.text)
+
+    def test_manual_completion_notifies_shipper_and_consignee(self):
+        order, a = self.in_progress()
+        self.drive(self.trip(a, 0), "25")
+        self.login(AGRO)
+        self.assertEqual(self.post("order-complete", order.pk, {"reason": "Залишок продано"}).status_code, 200)
+        to = self.closed_to(order)
+        self.assertTrue({order.shipper_id, order.consignee_id, self.pt.pk} <= to)
+        self.assertNotIn(order.customer_id, to)
+
+    def test_cancel_notifies_shipper_and_consignee(self):
+        order = self.published()
+        self.login(AGRO)
+        self.assertEqual(self.post("order-cancel", order.pk, {"reason": "Покупець відмовився"}).status_code, 200)
+        to = self.closed_to(order)
+        self.assertEqual(to, {order.shipper_id, order.consignee_id})  # пропозицій не було — перевізникам нічого
+        n = Notification.objects.get(kind=Notification.Kind.ORDER_CLOSED, company=order.shipper)
+        self.assertIn("скасовано", n.text)
+        self.assertIn("Покупець відмовився", n.text)
+
+    def test_customer_as_shipper_not_notified_of_own_cancel(self):
+        order = self.published()
+        Order.objects.filter(pk=order.pk).update(shipper=order.customer)
+        self.login(AGRO)
+        self.assertEqual(self.post("order-cancel", order.pk, {"reason": "Покупець відмовився"}).status_code, 200)
+        self.assertEqual(self.closed_to(order), {order.consignee_id})
+
     # --- картка замовлення ---
 
     def test_closing_block_in_order_card(self):
