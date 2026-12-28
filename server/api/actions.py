@@ -151,6 +151,34 @@ def publish_order(request, pk):
 
 @api_view(["POST"])
 @validation_errors
+def complete_order(request, pk):
+    """Замовник завершує замовлення вручну з причиною: вага не добрана, але нових рейсів не буде.
+    Коли обсяг доставлено, замовлення завершується само (trips.services.complete_order_if_done)."""
+    order = _own_order(request, pk)
+    access.require_writable(request.user)
+    with transaction.atomic():
+        order = trip_services.complete_order(order, request.data.get("reason") or "", request.user)
+        notify.order_closed(order, trip_services.order_carriers(order), request.user)
+    return Response({"ok": True, "status": order.status})
+
+
+@api_view(["POST"])
+@validation_errors
+def cancel_order(request, pk):
+    """Замовник скасовує замовлення з причиною, доки не призначено жодного рейсу. Перевізники з
+    договорами й пропозиціями отримують сповіщення."""
+    order = _own_order(request, pk)
+    access.require_writable(request.user)
+    with transaction.atomic():
+        was_draft = order.status == Order.Status.DRAFT
+        order = trip_services.cancel_order(order, request.data.get("reason") or "", request.user)
+        if not was_draft:
+            notify.order_closed(order, trip_services.order_carriers(order, with_offers=True), request.user)
+    return Response({"ok": True, "status": order.status})
+
+
+@api_view(["POST"])
+@validation_errors
 def accept_offer(request, pk):
     """Замовник приймає пропозицію повністю або на частину рейсів."""
     offer = get_object_or_404(Offer.objects.select_related("order"), pk=pk)
@@ -299,6 +327,8 @@ def cancel_trip(request, pk):
         trip.save(update_fields=["status"])
         log(request.user, "trip_cancelled", trip, f"Скасовано запланований рейс ТТН {trip.ttn_number}",
             company=trip.allocation.carrier)
+        # останній незавершений рейс скасовано, а обсяг уже доставлено — замовлення завершується
+        trip_services.complete_order_if_done(trip.order)
     return Response({"ok": True})
 
 

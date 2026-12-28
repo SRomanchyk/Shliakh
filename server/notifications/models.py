@@ -19,6 +19,7 @@ class Notification(models.Model):
         DISPUTE_OPENED = "dispute_opened", "Відкрито спір"
         DISPUTE_DECIDED = "dispute_decided", "Рішення за спором"
         PAYMENT_RESERVED = "payment_reserved", "Резерв оплати"
+        ORDER_CLOSED = "order_closed", "Замовлення закрито"
         ACCREDITATION = "accreditation", "Акредитація"
         DOCUMENT_REJECTED = "document_rejected", "Документ відхилено"
 

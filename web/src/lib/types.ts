@@ -130,7 +130,19 @@ export type Offer = {
   created_at: string;
 };
 
-export type OrderDetail = Order & { allocations: Allocation[]; offers: Offer[]; notes: string };
+/** Закриття замовлення: коли й чому закрито; замовнику — чи можна завершити або скасувати. */
+export type OrderClosing = {
+  closed_at: string | null;
+  reason: string;
+  /** Завершилось само: доставлено обсяг або всі рейси за договорами. */
+  auto: boolean;
+  can_complete?: boolean;
+  can_cancel?: boolean;
+  blockers?: string[];
+  tolerance_percent?: number;
+};
+
+export type OrderDetail = Order & { allocations: Allocation[]; offers: Offer[]; notes: string; closing: OrderClosing };
 
 export type Trip = {
   id: number;

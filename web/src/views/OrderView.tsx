@@ -27,6 +27,8 @@ export default function OrderView() {
   const [assigning, setAssigning] = useState<number | null>(null);
   const [acceptTrips, setAcceptTrips] = useState<Record<number, string>>({});
   const [reviewsOf, setReviewsOf] = useState<number | null>(null); // пропозиція, для якої відкрито відгуки
+  const [closing, setClosing] = useState<"complete" | "cancel" | null>(null); // форма причини закриття
+  const [reason, setReason] = useState("");
   const refresh = () => {
     reload();
     trips.reload();
@@ -63,8 +65,52 @@ export default function OrderView() {
             <button className="btn" disabled={action.busy} onClick={() => action.run(`orders/${o.id}/publish`)}>Опублікувати</button>
           </CanDo>
         )}
+        {o.closing.can_complete && (
+          <CanDo hide>
+            <button className="btn-secondary" onClick={() => setClosing(closing === "complete" ? null : "complete")}>Завершити замовлення</button>
+          </CanDo>
+        )}
+        {o.closing.can_cancel && (
+          <CanDo hide>
+            <button className="btn-secondary" onClick={() => setClosing(closing === "cancel" ? null : "cancel")}>Скасувати замовлення</button>
+          </CanDo>
+        )}
       </ControlPanel>
       {action.error && <p role="alert" className="border-b border-red-200 bg-red-50 px-4 py-2 text-red-800">{action.error}</p>}
+      {closing && (
+        <form
+          className="flex flex-wrap items-end gap-2 border-b border-line bg-amber-50 px-4 py-3"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (await action.run(`orders/${o.id}/${closing}`, { reason })) {
+              setClosing(null);
+              setReason("");
+            }
+          }}
+        >
+          <label className="flex min-w-64 flex-1 flex-col gap-1 text-[12px]">
+            {closing === "complete"
+              ? `Чому завершуєте без повного обсягу? Доставлено ${fmtNum(o.progress.delivered_t, 3)} з ${fmtNum(o.total_t, 3)} т. Нові рейси за замовленням більше не призначатимуться, перевізники отримають сповіщення.`
+              : "Причина скасування. Перевізники з пропозиціями й договорами отримають сповіщення."}
+            <input className="field" required minLength={5} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
+          </label>
+          <button className="btn" disabled={action.busy || reason.trim().length < 5}>
+            {closing === "complete" ? "Завершити" : "Скасувати замовлення"}
+          </button>
+          <button type="button" className="btn-secondary" onClick={() => setClosing(null)}>Не зараз</button>
+        </form>
+      )}
+      {o.closing.closed_at && (
+        <p className="border-b border-line bg-neutral-50 px-4 py-2 text-[12px]">
+          {o.status === "cancelled" ? "Скасовано" : o.closing.auto ? "Завершено автоматично" : "Завершено замовником"} {fmtDateTime(o.closing.closed_at)}
+          {o.closing.reason && <span className="text-quiet"> · {o.closing.reason}</span>}
+        </p>
+      )}
+      {isCustomer && o.status === "in_progress" && !o.closing.can_complete && (o.closing.blockers?.length ?? 0) > 0 && (
+        <p className="border-b border-line px-4 py-1.5 text-[12px] text-quiet">
+          Замовлення завершиться само, коли всі рейси буде доставлено (допуск недобору ваги — {fmtNum(o.closing.tolerance_percent ?? 2)} %). Зараз: {o.closing.blockers?.join("; ")}.
+        </p>
+      )}
 
       <div className="flex flex-col gap-3 p-3 sm:gap-4 sm:p-4">
         <section className="sheet">
