@@ -10,6 +10,7 @@ from rest_framework.decorators import api_view
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 
+from companies import roles as perm
 from notifications import events as notify
 from trips import services as trip_services
 
@@ -28,6 +29,7 @@ def open_dispute(request, pk):
     roles = trip_roles(request.user, trip)
     if not roles:
         raise PermissionDenied("Спір відкриває лише учасник рейсу.")
+    access.require(request.user, perm.TRIPS)
     wanted = request.data.get("role")
     role = wanted if wanted in roles else next(r for r in ROLE_ORDER if r in roles)
     o = trip.order

@@ -119,13 +119,13 @@ export default function MarketView() {
                         </td>
                         <td className="text-right whitespace-nowrap">
                           {pending ? (
-                            <CanDo>
+                            <CanDo action="offers">
                               <button className="btn-secondary" disabled={withdraw.busy} onClick={() => withdraw.run(`offers/${pending.id}/withdraw`)}>
                                 Відкликати
                               </button>
                             </CanDo>
                           ) : (
-                            <CanDo trade>
+                            <CanDo trade action="offers">
                               <button className="btn" onClick={() => setOpen(open === o.id ? null : o.id)}>
                                 {open === o.id ? "Сховати" : "Запропонувати"}
                               </button>

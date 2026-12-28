@@ -28,6 +28,7 @@ from rest_framework.exceptions import ValidationError
 from billing import services as billing
 from billing.invoices import visible_kinds
 from billing.models import Invoice
+from companies import roles as perm
 from trips.models import Trip
 from trips.services import idle_time
 
@@ -120,8 +121,10 @@ TRIP_RELATED = (
 # --- Звіти ----------------------------------------------------------------------------------------
 
 def _sees_money(user) -> bool:
-    """Чи є в користувача взагалі доступ до сум: лише замовник і перевізник."""
-    return access.companies(user).filter(Q(is_customer=True) | Q(is_carrier=True)).exists()
+    """Чи є в користувача взагалі доступ до сум: лише замовник і перевізник, і лише посади, що бачать
+    суми (диспетчер — ні, рішення 28.12.2026)."""
+    return access.sees_money(user) and \
+        access.companies(user).filter(Q(is_customer=True) | Q(is_carrier=True)).exists()
 
 
 def trips_report(request):
@@ -161,6 +164,7 @@ def trips_report(request):
 def finance_report(request):
     """Як екран «Фінанси»: рейси, де компанія — замовник (з комісією) або перевізник (без неї)."""
     user = request.user
+    access.require(user, perm.MONEY)
     ids = access.company_ids(user)
     qs = Trip.objects.filter(Q(allocation__order__customer_id__in=ids) | Q(allocation__carrier_id__in=ids))
     qs = filter_trips(qs, request.query_params, request.user).select_related(*TRIP_RELATED)
@@ -202,6 +206,7 @@ def finance_report(request):
 def invoices_report(request):
     """Рахунки, де компанія — виставник або платник (як у картці рейсу)."""
     user = request.user
+    access.require(user, perm.MONEY)
     ids = access.company_ids(user)
     params = request.query_params
     qs = Invoice.objects.filter(Q(issuer_id__in=ids) | Q(payer_id__in=ids))

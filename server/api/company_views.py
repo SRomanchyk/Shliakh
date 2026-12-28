@@ -11,7 +11,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.parsers import JSONParser, MultiPartParser
 from rest_framework.response import Response
 
-from companies import services
+from companies import roles as perm, services
 from companies.models import CompanyDocument
 
 from . import access
@@ -40,6 +40,7 @@ def _doc(d: CompanyDocument) -> dict:
 def documents(request, pk):
     company = get_object_or_404(access.companies(request.user), pk=pk)
     if request.method == "POST":
+        access.require(request.user, perm.DOCUMENTS)
         valid_to = request.data.get("valid_to") or None
         try:
             if valid_to:

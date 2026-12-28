@@ -12,6 +12,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
 from audit.services import log
+from companies import roles as perm
 from orders.models import Order
 
 from . import access
@@ -31,6 +32,7 @@ def order_insurance(request, pk):
     """Замовник вмикає/вимикає «застраховано» і вносить суму, страховика й номер поліса."""
     access.require_writable(request.user)
     order = get_object_or_404(Order.objects.filter(customer_id__in=access.company_ids(request.user)), pk=pk)
+    access.require(request.user, perm.ORDERS)
     if order.status == Order.Status.CANCELLED:
         raise ValidationError({"detail": "Замовлення скасовано."})
     data = request.data

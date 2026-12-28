@@ -15,6 +15,8 @@ type Member = {
   position: string;
   position_display: string;
   is_admin: boolean;
+  /** «Має право підпису»: логіст підписує договір-заявку лише з цією позначкою. */
+  can_sign?: boolean;
   is_active: boolean;
   is_me: boolean;
   created_at: string;
@@ -111,7 +113,8 @@ function InviteForm({ positions, onDone }: { positions: Team["positions"]; onDon
 }
 
 /** С-2. Колеги компанії: список, запрошення, посада, права адміністратора, вимкнення доступу,
- *  звільнення (керує адміністратор компанії). Посада поки лише інформаційна: права за посадами не діють. */
+ *  звільнення (керує адміністратор компанії). Від посади залежать права (docs/roles-draft.md); позначку
+ *  «має право підпису» для логіста бачить і ставить лише адміністратор. */
 export default function TeamView() {
   const { data, error, loading, reload } = useApi<Team>("team");
   const act = useAction(reload);
@@ -124,6 +127,13 @@ export default function TeamView() {
         ? "Зняти з себе права адміністратора? Ви більше не зможете керувати колегами."
         : `Зняти права адміністратора з ${m.name}?`;
     if (window.confirm(question)) act.run(`team/members/${m.id}/update`, { is_admin: isAdmin });
+  }
+
+  function toggleSign(m: Member, canSign: boolean) {
+    const question = canSign
+      ? `Надати ${m.name} право підписувати договори-заявки від імені компанії?`
+      : `Зняти з ${m.name} право підпису договорів-заявок?`;
+    if (window.confirm(question)) act.run(`team/members/${m.id}/update`, { can_sign: canSign });
   }
 
   if (!data) return <Loading error={error} loading={loading} />;
@@ -143,6 +153,12 @@ export default function TeamView() {
             Запрошувати й звільняти колег, змінювати посади й права може адміністратор вашої компанії.
           </p>
         )}
+        <p className="text-[12px] text-quiet">
+          Права за посадою: <b>керівник</b> — усе; <b>логіст</b> — замовлення, пропозиції, рейси, суми (договір
+          підписує лише з правом підпису); <b>диспетчер</b> — пропозиції, рейси, автопарк і точки, без сум;{" "}
+          <b>бухгалтер</b> — суми, рахунки, резерв оплати, документи. Якщо в компанії працює одна людина, їй можна все.
+          Реквізити й колег змінює адміністратор компанії.
+        </p>
         {manage && <InviteForm positions={data.positions} onDone={reload} />}
         {act.error && <p role="alert" className="text-[12px] text-red-700">{act.error}</p>}
 
@@ -178,6 +194,13 @@ export default function TeamView() {
                             onChange={(e) => toggleAdmin(m, e.target.checked)} />
                           адміністратор компанії
                         </label>
+                        {m.position === "logist" && (
+                          <label className="flex items-center gap-1 text-[12px]" title="Логіст підписує договір-заявку лише з цією позначкою; керівник — завжди">
+                            <input type="checkbox" checked={!!m.can_sign} disabled={act.busy}
+                              onChange={(e) => toggleSign(m, e.target.checked)} />
+                            має право підпису
+                          </label>
+                        )}
                       </div>
                     ) : (
                       <>

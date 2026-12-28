@@ -341,7 +341,9 @@ def driver_login_verify(request):
 # --- Кабінет перевізника: запрошення водія (А-3) -------------------------------------------
 
 def _own_driver(request, pk):
-    return get_object_or_404(access.drivers(request.user), pk=pk)
+    driver = get_object_or_404(access.drivers(request.user), pk=pk)
+    access.require(request.user, "trips")  # посилання водію — дія рейсу (companies/roles.py)
+    return driver
 
 
 @api_view(["POST"])

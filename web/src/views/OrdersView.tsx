@@ -64,7 +64,7 @@ export default function OrdersView() {
         />
         <DateRange label="Період" from={range.from} to={range.to} onChange={(from, to) => setRange({ from, to })} />
         {company.is_customer && (
-          <CanDo>
+          <CanDo action="orders">
             <Link href="/cabinet/orders/new" className="btn hover:text-white">Нове замовлення</Link>
           </CanDo>
         )}

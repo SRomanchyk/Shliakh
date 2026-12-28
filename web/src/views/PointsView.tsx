@@ -30,7 +30,7 @@ export default function PointsView() {
     <>
       <ControlPanel title="Мої точки">
         {canEdit && (
-          <CanDo>
+          <CanDo action="points">
             <button className="btn" onClick={() => setEditing(null)}>Додати точку</button>
           </CanDo>
         )}
@@ -53,7 +53,7 @@ export default function PointsView() {
                       <div className="text-[12px] text-quiet">{p.kind_display} · {p.use_display.toLowerCase()}</div>
                     </div>
                     {canEdit && (
-                      <CanDo hide>
+                      <CanDo hide action="points">
                         <button className="btn-secondary shrink-0" onClick={() => setEditing(p)}>Змінити</button>
                       </CanDo>
                     )}
@@ -105,7 +105,7 @@ export default function PointsView() {
                       <td>{p.queue_required ? "запис обов’язковий" : "—"}</td>
                       {canEdit && (
                         <td>
-                          <CanDo hide>
+                          <CanDo hide action="points">
                             <button className="btn-secondary h-6 px-2 text-[12px] pointer-coarse:h-9 pointer-coarse:px-3" onClick={() => setEditing(p)}>Змінити</button>
                           </CanDo>
                         </td>

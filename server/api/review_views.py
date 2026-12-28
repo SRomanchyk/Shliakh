@@ -49,8 +49,8 @@ def _trip_state(user, trip: Trip) -> dict:
     delivered = trip.status == Trip.Status.DELIVERED
     return {
         "review": review_data(review, show_customer=True) if review else None,
-        "can_write": is_customer and delivered and review is None,
-        "can_edit": is_customer and review is not None and review.can_edit(),
+        "can_write": is_customer and delivered and review is None and access.can(user, "review"),
+        "can_edit": is_customer and review is not None and review.can_edit() and access.can(user, "review"),
         "is_customer": is_customer,
         "rating": carrier_rating(trip.allocation.carrier_id),
     }
@@ -90,6 +90,7 @@ def trip_review(request, pk):
     order = trip.allocation.order
     if order.customer_id not in access.company_ids(request.user):
         raise PermissionDenied("Відгук про перевізника залишає замовник.")
+    access.require(request.user, "review")  # посада: керівник або логіст (companies/roles.py)
     rating, comment = _clean(request.data)
     with transaction.atomic():
         locked = Trip.objects.select_for_update().get(pk=trip.pk)

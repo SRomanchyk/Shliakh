@@ -70,7 +70,7 @@ export default function CompanyView() {
           <div className="mb-2 flex items-center">
             <h2 className="font-semibold">Реквізити</h2>
             <span className="ml-auto">
-              <CanDo>
+              <CanDo action="requisites">
                 <button className="btn-secondary h-6 px-2 text-[12px] pointer-coarse:h-9 pointer-coarse:px-3" onClick={() => setEditing(true)}>Змінити</button>
               </CanDo>
             </span>
@@ -139,7 +139,7 @@ export default function CompanyView() {
           )}
 
           {data && (
-            <CanDo hide>
+            <CanDo hide action="documents">
               <form ref={formRef} onSubmit={upload} className="mt-4 border-t border-line pt-3">
                 <h3 className="mb-2 font-semibold">Додати документ</h3>
                 <div className="grid gap-2 sm:grid-cols-2">

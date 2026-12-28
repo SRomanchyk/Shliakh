@@ -12,6 +12,7 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 
 from audit.services import log
+from companies import roles as perm
 from tracking.models import ShareLink
 from tracking.services import VISIBLE, share_link
 
@@ -45,6 +46,7 @@ def trip_share(request, pk):
         link = ShareLink.objects.filter(trip=trip).first()
         return Response({"path": link.path if link and trip.status in VISIBLE else None,
                          "can_share": trip.status in VISIBLE})
+    access.require(request.user, perm.TRIPS)
     if trip.status not in VISIBLE:
         raise PermissionDenied("Трекінгом можна поділитися від прибуття на завантаження до кінця розвантаження.")
     existed = ShareLink.objects.filter(trip=trip).exists()

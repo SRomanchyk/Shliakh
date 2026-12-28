@@ -19,9 +19,9 @@ export default function ShareTracking({ t }: { t: TripDetail }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  const { canWrite } = useAccess();
+  const { canWrite, can } = useAccess();
 
-  if (!canShareTracking(t) || !canWrite) return null;
+  if (!canShareTracking(t) || !canWrite || !can("trips")) return null;
 
   async function share() {
     setBusy(true);

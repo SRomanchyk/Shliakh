@@ -11,15 +11,18 @@ from rest_framework.response import Response
 
 from billing import invoices
 from billing.models import Invoice
+from companies import roles as perm
 from trips.models import Trip
 
 from . import access
 
 
 def _trip(user, pk) -> Trip:
-    return get_object_or_404(
+    trip = get_object_or_404(
         access.trips(user).select_related("allocation__order__customer", "allocation__carrier"), pk=pk,
     )
+    access.require(user, perm.MONEY)  # рахунки — це суми: диспетчер їх не бачить (рішення 28.12.2026)
+    return trip
 
 
 def _visible(user, trip: Trip) -> list[Invoice]:

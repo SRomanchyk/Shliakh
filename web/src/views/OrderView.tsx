@@ -11,7 +11,7 @@ import TripsTable from "@/components/TripsTable";
 import { Badge, ControlPanel, Empty, Field, Loading, ProgressBar } from "@/components/ui";
 import { useApi } from "@/lib/api";
 import { fmtDateTime, fmtNum, fmtPeriod, fmtUah } from "@/lib/format";
-import { CanDo, useSession } from "@/lib/session";
+import { CanDo, useAccess, useSession } from "@/lib/session";
 import { useAction } from "@/lib/useAction";
 import type { OrderDetail, Trip } from "@/lib/types";
 
@@ -21,6 +21,7 @@ type Tab = "allocations" | "offers" | "trips";
 export default function OrderView() {
   const { id } = useParams<{ id: string }>();
   const { me } = useSession();
+  const { can, seesMoney } = useAccess();
   const { data: o, error, loading, reload } = useApi<OrderDetail>(`orders/${id}`);
   const trips = useApi<Trip[]>(`trips?order=${id}`);
   const [chosenTab, setTab] = useState<Tab | null>(null);
@@ -61,7 +62,7 @@ export default function OrderView() {
       <ControlPanel crumbs={[{ label: "Замовлення", href: "/cabinet/orders" }]} title={`№${o.number}`}>
         <Badge code={o.status}>{o.status_display}</Badge>
         {isCustomer && o.status === "draft" && (
-          <CanDo trade>
+          <CanDo trade action="orders">
             <button className="btn" disabled={action.busy} onClick={() => action.run(`orders/${o.id}/publish`)}>Опублікувати</button>
           </CanDo>
         )}
@@ -142,12 +143,12 @@ export default function OrderView() {
               <Field label="Період завантаження">{fmtPeriod(o.date_from, o.date_to)}</Field>
               <Field label="Кузов">{o.body_display}{o.temperature && `, ${o.temperature}`}</Field>
               <Field label="Ставка">{o.rate_unit_display}</Field>
-              {isCustomer && <Field label="Бюджет">{o.budget_rate ? `${fmtNum(o.budget_rate)} ${suffix}` : "запит цін"}</Field>}
+              {isCustomer && seesMoney && <Field label="Бюджет">{o.budget_rate ? `${fmtNum(o.budget_rate)} ${suffix}` : "запит цін"}</Field>}
               <Field label="Простої">{idleTerms(o.free_hours, o.idle_rate)}</Field>
             </dl>
           </div>
           {o.notes && <p className="mt-3 border-t border-line pt-2 text-[12px] text-neutral-700">{o.notes}</p>}
-          <OrderInsurance order={o} canEdit={isCustomer && o.status !== "cancelled"} onSaved={reload} />
+          <OrderInsurance order={o} canEdit={isCustomer && can("orders") && o.status !== "cancelled"} onSaved={reload} />
 
           <div className="mt-4 border-t border-line pt-3">
             <div className="mb-1 flex flex-wrap justify-between gap-2 text-[12px]">
@@ -219,7 +220,7 @@ export default function OrderView() {
                       </td>
                       <td className="text-right whitespace-nowrap">
                         {canSign && (
-                          <CanDo trade>
+                          <CanDo trade action="sign">
                             <button className="btn" disabled={action.busy} onClick={() => action.run(`allocations/${a.id}/sign`)}
                               title="Імітація підпису КЕП; справжній підпис — після договору з Вчасно">
                               Підписати{isCustomer ? " як замовник" : " як перевізник"}
@@ -228,7 +229,7 @@ export default function OrderView() {
                         )}
                         {/* Підписаний договір — уже можна планувати рейси, навіть якщо решту обсягу ще не розподілено */}
                         {mine && a.contract_status === "signed" && !["completed", "cancelled"].includes(o.status) && (
-                          <CanDo hide>
+                          <CanDo hide action="trips">
                             <button className="btn-secondary" onClick={() => setAssigning(assigning === a.id ? null : a.id)}>
                               {assigning === a.id ? "Сховати" : "Призначити рейс"}
                             </button>
@@ -288,7 +289,7 @@ export default function OrderView() {
                           )}
                         </div>
                       </td>
-                      <td className="num whitespace-nowrap">{fmtNum(f.rate)} {suffix}</td>
+                      <td className="num whitespace-nowrap">{f.rate == null ? <span className="text-quiet">прихована</span> : `${fmtNum(f.rate)} ${suffix}`}</td>
                       <td className="num">{f.trips}</td>
                       <td>{f.comment}</td>
                       <td className="whitespace-nowrap">{fmtDateTime(f.created_at)}</td>
@@ -296,7 +297,7 @@ export default function OrderView() {
                       {isCustomer && o.status === "published" && (
                         <td className="text-right whitespace-nowrap">
                           {f.status === "pending" && (
-                            <CanDo trade>
+                            <CanDo trade action="decide">
                               <span className="inline-flex items-center gap-2">
                                 <input
                                   className="field w-16 text-right"

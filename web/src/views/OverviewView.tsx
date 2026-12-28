@@ -5,7 +5,7 @@ import { NAV } from "@/components/TopBar";
 import Until, { isExpiring } from "@/components/Until";
 import { useApi, withParams } from "@/lib/api";
 import { fmtUah } from "@/lib/format";
-import { useSession } from "@/lib/session";
+import { useAccess, useSession } from "@/lib/session";
 import type { Driver, Tractor, Trailer } from "@/lib/types";
 
 function Row({ label, value }: { label: string; value: React.ReactNode }) {
@@ -69,6 +69,7 @@ function expiringDocs(tractors: Tractor[] | null, trailers: Trailer[] | null, dr
 /** Огляд: головне для ролі компанії одним поглядом, рівень акредитації й профіль (С-1). */
 export default function OverviewView() {
   const { company, membership } = useSession();
+  const { can, seesMoney } = useAccess();
   const isSite = company.is_shipper || company.is_consignee;
 
   // Лише те, що потрібно ролям компанії; решта запитів не робиться (null).
@@ -77,7 +78,7 @@ export default function OverviewView() {
   const active = ACTIVE.join(",");
   const onRoad = useCount("trips", { status: active });
   const ordersInWork = useCount(company.is_customer ? "orders" : null, { role: "customer", status: ORDER_IN_WORK.join(",") });
-  const finance = useApi<Finance>(company.is_customer ? "finance?side=customer&limit=1" : null);
+  const finance = useApi<Finance>(company.is_customer && seesMoney ? "finance?side=customer&limit=1" : null);
   const market = useCount(company.is_carrier ? "market" : null);
   const carrierToday = useCount(company.is_carrier ? "trips" : null, {
     role: "carrier", status: `planned,${active}`, date_from: day, date_to: day,
@@ -95,7 +96,7 @@ export default function OverviewView() {
   const expiring = company.is_carrier ? expiringDocs(tractors.data, trailers.data, drivers.data) : [];
   const fleetLoaded = tractors.data && trailers.data && drivers.data;
 
-  const sections = NAV.filter((i) => i.ready && i.href !== "/cabinet" && i.show(company));
+  const sections = NAV.filter((i) => i.ready && i.href !== "/cabinet" && i.show(company) && (!i.perm || can(i.perm)));
 
   return (
     <>
@@ -127,13 +128,15 @@ export default function OverviewView() {
                 href="/cabinet/orders"
               />
               <Stat label="Машини в дорозі" value={onRoad.value} hint="завантаження, у дорозі, розвантаження" href="/cabinet/trips" />
-              <Stat
-                label="Потрібно зарезервувати"
-                value={awaiting}
-                hint={awaiting ? `рейсів на ${fmtUah(finance.data?.customer?.totals.awaiting)}` : "оплата рейсів"}
-                href="/cabinet/finance"
-                warn
-              />
+              {seesMoney && (
+                <Stat
+                  label="Потрібно зарезервувати"
+                  value={awaiting}
+                  hint={awaiting ? `рейсів на ${fmtUah(finance.data?.customer?.totals.awaiting)}` : "оплата рейсів"}
+                  href="/cabinet/finance"
+                  warn
+                />
+              )}
             </div>
           </div>
         )}

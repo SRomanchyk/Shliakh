@@ -26,7 +26,18 @@ export type Membership = {
   position: string;
   position_display: string;
   is_admin: boolean;
+  /** Позначка «має право підпису» (логіст підписує договір-заявку лише з нею). */
+  can_sign?: boolean;
+  /** Компанія з однієї працюючої людини: можна все, незалежно від посади. */
+  solo?: boolean;
+  /** Права за посадою (server/companies/roles.py). */
+  permissions?: Partial<Record<Permission, boolean>>;
 };
+
+/** Дії, право на які залежить від посади (docs/roles-draft.md). */
+export type Permission =
+  | "orders" | "offers" | "decide" | "sign" | "review" | "trips" | "trip_cancel" | "money" | "reserve"
+  | "fleet" | "points" | "documents" | "requisites" | "team";
 
 export type Me = {
   id: number;
