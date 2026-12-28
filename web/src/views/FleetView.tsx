@@ -3,8 +3,9 @@
 import { useState } from "react";
 import { DriverForm, LinkForm, TractorForm, TrailerForm } from "@/components/FleetForms";
 import { ControlPanel, Empty, Loading } from "@/components/ui";
+import Until from "@/components/Until";
 import { api, ApiError, useApi } from "@/lib/api";
-import { daysUntil, fmtDate, fmtDateTime, fmtNum } from "@/lib/format";
+import { fmtDate, fmtDateTime, fmtNum } from "@/lib/format";
 import { useSession } from "@/lib/session";
 import { useAction } from "@/lib/useAction";
 import type { Driver, DriverAssignment, Tractor, Trailer, TrailerCoupling } from "@/lib/types";
@@ -22,20 +23,6 @@ type Editing =
 const EditBtn = ({ onClick }: { onClick: () => void }) => (
   <button className="btn-secondary h-6 px-2 text-[12px]" onClick={onClick}>Змінити</button>
 );
-
-/** Дата з попередженням: жовта — менше 30 днів, червона — прострочено. */
-function Until({ date }: { date: string | null }) {
-  if (!date) return <span className="text-quiet">—</span>;
-  const d = daysUntil(date);
-  const tone = d < 0 ? "text-red-700 font-semibold" : d <= 30 ? "text-amber-800 font-semibold" : "";
-  const hint = d < 0 ? "прострочено" : d <= 30 ? `залишилось ${d} дн.` : undefined;
-  return (
-    <span className={tone} title={hint}>
-      {fmtDate(date)}
-      {hint && <span className="ml-1 text-[11px]">({hint})</span>}
-    </span>
-  );
-}
 
 const Scan = ({ has }: { has: boolean }) =>
   has ? <span className="text-teal-dark">скан є</span> : <span className="text-amber-800">немає скану</span>;
@@ -139,6 +126,12 @@ export default function FleetView() {
     if (kind === "driver-assignments") assignments.reload();
     if (kind === "trailer-couplings") couplings.reload();
     if (kind === "driver-assignments" || kind === "trailer-couplings") tractors.reload(); // «водій/причіп сьогодні»
+    if (kind === "tractors" || kind === "trailers" || kind === "drivers") {
+      // виведення з роботи закриває прив'язки на сервері
+      assignments.reload();
+      couplings.reload();
+      if (kind !== "tractors") tractors.reload();
+    }
   }
   const close = () => setEditing(null);
   const addLabel: Record<Exclude<Tab, "links">, string> = { tractors: "Додати тягач", trailers: "Додати причіп", drivers: "Додати водія" };
