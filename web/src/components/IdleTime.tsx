@@ -1,5 +1,5 @@
 import { fmtDateTime, fmtNum, fmtUah } from "@/lib/format";
-import type { Idle, IdlePoint } from "@/lib/types";
+import type { Idle, IdlePoint, IdleTerms } from "@/lib/types";
 
 /** 1.5 → «1,5 год». */
 export const fmtHours = (h: number | null | undefined) => (h == null ? "—" : `${fmtNum(h)} год`);
@@ -12,11 +12,33 @@ export function fmtMinutes(min: number | null | undefined): string {
   return [h && `${h} год`, (m || !h) && `${m} хв`].filter(Boolean).join(" ");
 }
 
-/** Умова угоди про простій одним реченням: як у замовленні, договорі-заявці й ТТН. */
-export function idleTerms(freeHours: number, rate: number | null): string {
-  const free = `${fmtHours(freeHours)} безкоштовно на кожній точці (завантаження й вивантаження)`;
-  if (rate == null) return free;
-  return rate > 0 ? `${free}; понад норму — ${fmtUah(rate)}/год` : `${free}; простій не оплачується`;
+function rateText(rate: number | null): string {
+  if (rate == null) return "";
+  return rate > 0 ? `понад норму — ${fmtUah(rate)}/год` : "простій не оплачується";
+}
+
+/** Норма однієї точки: «3 год безкоштовно, понад норму — 350 грн/год». */
+export function pointTerms(freeHours: number, rate: number | null): string {
+  return [`${fmtHours(freeHours)} безкоштовно`, rateText(rate)].filter(Boolean).join(", ");
+}
+
+/** Умова угоди про простій одним реченням: як у замовленні, договорі-заявці й ТТН. Норма окрема для
+ * завантаження й вивантаження; якщо вони однакові — одним реченням «на кожній точці». */
+export function idleTerms(t: IdleTerms): string {
+  if (t.loading_free_hours === t.unloading_free_hours && t.loading_idle_rate === t.unloading_idle_rate) {
+    const free = `${fmtHours(t.loading_free_hours)} безкоштовно на кожній точці (завантаження й вивантаження)`;
+    return [free, rateText(t.loading_idle_rate)].filter(Boolean).join("; ");
+  }
+  return `завантаження — ${pointTerms(t.loading_free_hours, t.loading_idle_rate)}; `
+    + `вивантаження — ${pointTerms(t.unloading_free_hours, t.unloading_idle_rate)}`;
+}
+
+/** Та сама умова з простоїв рейсу (норма в кожній точці). */
+export function tripIdleTerms(idle: Idle): string {
+  return idleTerms({
+    loading_free_hours: idle.loading.free_hours, loading_idle_rate: idle.loading.rate,
+    unloading_free_hours: idle.unloading.free_hours, unloading_idle_rate: idle.unloading.rate,
+  });
 }
 
 function stayText(p: IdlePoint): string {
@@ -31,43 +53,46 @@ export function TripIdle({ idle }: { idle: Idle }) {
     ["Завантаження", idle.loading],
     ["Вивантаження", idle.unloading],
   ];
-  const paid = idle.rate != null && idle.rate > 0;
+  const money = idle.amount != null; // ставки й суми бачать лише замовник і перевізник
+  const paid = rows.some(([, p]) => p.rate != null && p.rate > 0);
   return (
     <section className="sheet">
       <div className="mb-2 flex flex-wrap items-baseline gap-x-3">
         <h2 className="text-[13px] font-semibold text-plum">Простої</h2>
-        <span className="text-[12px] text-quiet">{idleTerms(idle.free_hours, idle.rate)}</span>
+        <span className="text-[12px] text-quiet">{tripIdleTerms(idle)}</span>
       </div>
       <div className="overflow-x-auto">
         <table className="list">
           <thead>
             <tr>
               <th>Точка</th>
+              <th>Норма</th>
               <th>Прибув</th>
               <th>Виїхав</th>
               <th>На точці</th>
               <th className="num">Понад норму</th>
-              {idle.rate != null && <th className="num">Сума</th>}
+              {money && <th className="num">Сума</th>}
             </tr>
           </thead>
           <tbody>
             {rows.map(([label, p]) => (
               <tr key={label}>
                 <td>{label}</td>
+                <td className="text-[12px]">{pointTerms(p.free_hours, p.rate)}</td>
                 <td>{fmtDateTime(p.arrived_at)}</td>
                 <td>{fmtDateTime(p.departed_at)}</td>
                 <td className="whitespace-nowrap">{stayText(p)}</td>
                 <td className={`num whitespace-nowrap ${p.over_hours ? "font-semibold text-amber-800" : ""}`}>
                   {p.over_hours == null ? "—" : fmtHours(p.over_hours)}
                 </td>
-                {idle.rate != null && <td className="num whitespace-nowrap">{p.amount == null ? "—" : fmtUah(p.amount)}</td>}
+                {money && <td className="num whitespace-nowrap">{p.amount == null ? "—" : fmtUah(p.amount)}</td>}
               </tr>
             ))}
           </tbody>
-          {idle.rate != null && (
+          {money && (
             <tfoot>
               <tr className="font-semibold">
-                <td colSpan={4}>Разом{idle.final ? "" : " (поки відомо)"}</td>
+                <td colSpan={5}>Разом{idle.final ? "" : " (поки відомо)"}</td>
                 <td className="num whitespace-nowrap">{fmtHours(idle.over_hours)}</td>
                 <td className="num whitespace-nowrap">{fmtUah(idle.amount ?? 0)}</td>
               </tr>
@@ -78,7 +103,7 @@ export function TripIdle({ idle }: { idle: Idle }) {
       <p className="mt-2 text-[11px] text-quiet">
         Час — з кроків рейсу: від прибуття до виїзду (на вивантаженні — до приймання). Понад норму рахуємо повними
         15 хвилинами.
-        {paid && " Сума простою додається окремим рядком у рахунок на фрахт; у резерв оплати вона не входить і доплачується понад нього, без комісії платформи."}
+        {paid && " Сума простою додається окремими рядками (завантаження й вивантаження) у рахунок на фрахт; у резерв оплати вона не входить і доплачується понад нього, без комісії платформи."}
         {" "}Не згодні з простоєм — відкрийте спір із причиною «Простій або запізнення».
       </p>
     </section>

@@ -47,9 +47,10 @@ DEMO = [
 ]
 
 
-# Умови простою (безкоштовний час на точці, год; ставка, грн/год). Інші замовлення — значення за
-# замовчуванням: 3 год і 0 (простій фіксується, але не оплачується).
-IDLE_TERMS = {1036: (3, 300), 1042: (3, 350), 1048: (4, 400)}
+# Умови простою: (безкоштовний час на завантаженні, год; ставка, грн/год; те саме на вивантаженні).
+# Інші замовлення — значення за замовчуванням: 3 год і 0 на кожній точці (простій фіксується, але не
+# оплачується). №1048 показує різні норми для завантаження й вивантаження.
+IDLE_TERMS = {1036: (3, 300, 3, 300), 1042: (3, 350, 3, 350), 1048: (4, 400, 2, 500)}
 
 
 class Command(BaseCommand):
@@ -81,7 +82,8 @@ class Command(BaseCommand):
                 date_from=c.offset(start), date_to=c.offset(end), distance_km=km,
             )
             if number in IDLE_TERMS:
-                order.free_hours, order.idle_rate = (Decimal(v) for v in IDLE_TERMS[number])
+                (order.loading_free_hours, order.loading_idle_rate,
+                 order.unloading_free_hours, order.unloading_idle_rate) = (Decimal(v) for v in IDLE_TERMS[number])
             order.full_clean()
             order.save()
             services.publish(order)

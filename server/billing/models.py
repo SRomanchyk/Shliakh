@@ -31,12 +31,14 @@ class Invoice(models.Model):
     """Рахунок за рейсом. Два види: на фрахт (від перевізника замовнику) і на комісію платформи
     (від платформи замовнику). Виставляється, коли рейс доставлено й відома фактична вага.
 
-    Рахунок на фрахт має другий рядок — простій понад норму (поля idle_*), якщо він оплачується;
-    комісія платформи на простій не нараховується.
+    Рахунок на фрахт має рядки простою понад норму, якщо він оплачується: на завантаженні (поля idle_*)
+    і на вивантаженні (поля unloading_idle_*) — у кожної точки своя ставка. Комісія платформи на простій
+    не нараховується.
 
     Номер — послідовний у межах виставника й календарного року; разом із датою й сумами
-    фіксується при створенні й більше не змінюється. Реквізити сторін беруться з профілів
-    компаній (і налаштувань платформи) на момент друку.
+    фіксується при створенні й більше не змінюється. Реквізити сторін (назва, ЄДРПОУ, ІПН, адреса,
+    IBAN, банк) теж фіксуються знімком при створенні (рішення 28.12.2026): якщо компанія згодом
+    змінить IBAN, виставлений рахунок лишається таким, яким був.
     """
 
     class Kind(models.TextChoices):
@@ -60,16 +62,30 @@ class Invoice(models.Model):
     quantity = models.DecimalField("кількість", max_digits=10, decimal_places=3, editable=False)
     unit = models.CharField("од.", max_length=10, editable=False)
     price = models.DecimalField("ціна, грн", max_digits=12, decimal_places=2, editable=False)
-    # Другий рядок рахунку на фрахт — оплата простою понад норму (години × ставка з замовлення).
-    # 0 — простою немає або він не оплачується; тоді рахунок має один рядок.
-    idle_description = models.CharField("рядок 2: найменування (простій)", max_length=300, blank=True,
+    # Рядок рахунку на фрахт — оплата простою понад норму на завантаженні (години × ставка з замовлення).
+    # 0 — простою немає або він не оплачується. У рахунках, виставлених до розділення норм, тут
+    # простій обох точок одним рядком.
+    idle_description = models.CharField("простій на завантаженні: найменування", max_length=300, blank=True,
                                         editable=False)
-    idle_hours = models.DecimalField("рядок 2: простій, год", max_digits=7, decimal_places=2,
+    idle_hours = models.DecimalField("простій на завантаженні, год", max_digits=7, decimal_places=2,
                                      default=Decimal("0"), editable=False)
-    idle_price = models.DecimalField("рядок 2: ставка простою, грн/год", max_digits=10, decimal_places=2,
+    idle_price = models.DecimalField("ставка простою на завантаженні, грн/год", max_digits=10, decimal_places=2,
                                      default=Decimal("0"), editable=False)
-    idle_total = models.DecimalField("рядок 2: сума простою, грн", max_digits=12, decimal_places=2,
+    idle_total = models.DecimalField("сума простою на завантаженні, грн", max_digits=12, decimal_places=2,
                                      default=Decimal("0"), editable=False)
+    # Те саме для вивантаження (до моменту приймання) — своя норма й ставка.
+    unloading_idle_description = models.CharField("простій на вивантаженні: найменування", max_length=300,
+                                                  blank=True, editable=False)
+    unloading_idle_hours = models.DecimalField("простій на вивантаженні, год", max_digits=7, decimal_places=2,
+                                               default=Decimal("0"), editable=False)
+    unloading_idle_price = models.DecimalField("ставка простою на вивантаженні, грн/год", max_digits=10,
+                                               decimal_places=2, default=Decimal("0"), editable=False)
+    unloading_idle_total = models.DecimalField("сума простою на вивантаженні, грн", max_digits=12,
+                                               decimal_places=2, default=Decimal("0"), editable=False)
+    # Знімок реквізитів сторін на момент виставлення: name, code (ЄДРПОУ/РНОКПП), vat_number (ІПН),
+    # address, iban, bank, vat_payer. Для рахунку на комісію виставник — платформа (з налаштувань).
+    issuer_details = models.JSONField("реквізити виставника (знімок)", default=dict, blank=True, editable=False)
+    payer_details = models.JSONField("реквізити платника (знімок)", default=dict, blank=True, editable=False)
     total = models.DecimalField("разом до сплати, грн", max_digits=12, decimal_places=2, editable=False)
     vat = models.DecimalField("у т. ч. ПДВ, грн", max_digits=12, decimal_places=2, editable=False,
                               help_text="0 — виставник не платник ПДВ")
@@ -90,3 +106,8 @@ class Invoice(models.Model):
 
     def __str__(self):
         return f"{self.get_kind_display()} № {self.number} від {self.date:%d.%m.%Y}"
+
+    @property
+    def idle_sum(self) -> Decimal:
+        """Простій разом (завантаження й вивантаження)."""
+        return (self.idle_total or Decimal(0)) + (self.unloading_idle_total or Decimal(0))

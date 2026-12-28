@@ -239,13 +239,19 @@ class OrderListSerializer(serializers.ModelSerializer):
     my_roles = serializers.SerializerMethodField()
     budget_rate = serializers.SerializerMethodField()
     carriers = serializers.SerializerMethodField()
-    idle_rate = serializers.SerializerMethodField()
+    loading_idle_rate = serializers.SerializerMethodField()
+    unloading_idle_rate = serializers.SerializerMethodField()
 
-    def get_idle_rate(self, obj):
-        # Ставка простою — умова угоди між замовником і перевізником; відправник і одержувач бачать
-        # лише норму безкоштовного часу (free_hours).
-        roles = access.roles_in_order(_user(self.context), obj)
-        return obj.idle_rate if roles & {access.CUSTOMER, access.CARRIER} else None
+    def _sees_idle_rate(self, obj) -> bool:
+        # Ставки простою — умова угоди між замовником і перевізником; відправник і одержувач бачать
+        # лише норми безкоштовного часу (loading_free_hours, unloading_free_hours).
+        return bool(access.roles_in_order(_user(self.context), obj) & {access.CUSTOMER, access.CARRIER})
+
+    def get_loading_idle_rate(self, obj):
+        return obj.loading_idle_rate if self._sees_idle_rate(obj) else None
+
+    def get_unloading_idle_rate(self, obj):
+        return obj.unloading_idle_rate if self._sees_idle_rate(obj) else None
 
     def get_allocated_trips(self, obj) -> int:
         bulk = _bulk(self.context, "allocated")
@@ -277,7 +283,8 @@ class OrderListSerializer(serializers.ModelSerializer):
             "packaging", "accompanying_docs", "total_t", "trip_t", "body", "body_display",
             "temperature", "date_from", "date_to", "rate_unit", "rate_unit_display", "budget_rate",
             "distance_km", "planned_trips", "allocated_trips", "progress", "my_roles", "carriers",
-            "insured", "insured_sum", "insurer", "policy_number", "free_hours", "idle_rate",
+            "insured", "insured_sum", "insurer", "policy_number",
+            "loading_free_hours", "loading_idle_rate", "unloading_free_hours", "unloading_idle_rate",
         ]
 
 
@@ -428,9 +435,9 @@ class TripDetailSerializer(TripListSerializer):
         лише ті, хто бачить ціну фрахту (замовник і перевізник рейсу)."""
         data = idle_time(obj)
         if not access.sees_freight_price(_user(self.context), obj.order, obj.allocation):
-            data["rate"] = data["amount"] = None
+            data["amount"] = None
             for key in ("loading", "unloading"):
-                data[key] = {**data[key], "amount": None}
+                data[key] = {**data[key], "rate": None, "amount": None}
         return data
 
     def get_insurance(self, obj):
@@ -485,7 +492,9 @@ class MarketOrderSerializer(OrderListSerializer):
     """Р-1. Відкрите замовлення для перевізника: бюджет як орієнтир, лише власна пропозиція."""
 
     budget_rate = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True)
-    idle_rate = serializers.DecimalField(max_digits=8, decimal_places=2, read_only=True)  # умова для пропозиції
+    # Умови простою для пропозиції: перевізник бачить їх до того, як погодиться
+    loading_idle_rate = serializers.DecimalField(max_digits=8, decimal_places=2, read_only=True)
+    unloading_idle_rate = serializers.DecimalField(max_digits=8, decimal_places=2, read_only=True)
     free_trips = serializers.SerializerMethodField()
     my_offers = serializers.SerializerMethodField()
 

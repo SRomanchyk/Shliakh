@@ -231,11 +231,12 @@ _CENT = Decimal("0.01")
 def _idle_point(arrived, departed, free_hours: Decimal, rate: Decimal, now=None) -> dict:
     """Простій на одній точці. Час на точці = виїзд − прибуття; понад норму — округлено вниз до 15 хв.
 
+    free_hours і rate — норма цієї точки (у замовленні окремо для завантаження й вивантаження).
     Поки машина ще на точці (виїзду немає), понаднормовий час не остаточний: over_hours = None,
     а elapsed_min показує, скільки вона стоїть зараз.
     """
-    result = {"arrived_at": arrived, "departed_at": departed, "stay_min": None, "elapsed_min": None,
-              "over_hours": None, "amount": None}
+    result = {"arrived_at": arrived, "departed_at": departed, "free_hours": free_hours, "rate": rate,
+              "stay_min": None, "elapsed_min": None, "over_hours": None, "amount": None}
     if arrived is None:
         return result
     if departed is None:
@@ -250,20 +251,20 @@ def _idle_point(arrived, departed, free_hours: Decimal, rate: Decimal, now=None)
 
 
 def idle_time(trip: Trip, now=None) -> dict:
-    """Простої рейсу на завантаженні й вивантаженні за умовами замовлення.
+    """Простої рейсу на завантаженні й вивантаженні за умовами замовлення (норма й ставка — окремо
+    для кожної точки, у словнику точки: free_hours, rate).
 
     Час — з кроків рейсу: завантаження — від «прибув» до «завантажено/виїхав», вивантаження — від
     «прибув на вивантаження» до «вивантажено» (приймання). final=True, коли обидва простої відомі
     (рейс доставлено) — тоді сума йде окремим рядком у рахунок на фрахт.
     """
     order = trip.order
-    free, rate = order.free_hours, order.idle_rate
-    loading = _idle_point(trip.arrived_loading_at, trip.departed_loading_at, free, rate, now)
-    unloading = _idle_point(trip.arrived_unloading_at, trip.delivered_at, free, rate, now)
+    loading = _idle_point(trip.arrived_loading_at, trip.departed_loading_at,
+                          order.loading_free_hours, order.loading_idle_rate, now)
+    unloading = _idle_point(trip.arrived_unloading_at, trip.delivered_at,
+                            order.unloading_free_hours, order.unloading_idle_rate, now)
     parts = [p for p in (loading, unloading) if p["over_hours"] is not None]
     return {
-        "free_hours": free,
-        "rate": rate,
         "loading": loading,
         "unloading": unloading,
         "over_hours": sum((p["over_hours"] for p in parts), Decimal(0)),
