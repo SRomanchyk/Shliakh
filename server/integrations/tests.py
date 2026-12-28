@@ -111,9 +111,10 @@ class BackendSelectionTests(SimpleTestCase):
                         getter()
 
     def test_real_backends_with_keys_still_refuse_until_implemented(self):
-        with override_settings(INTEGRATION_REGISTRY_BACKEND="youscore", YOUSCORE_API_KEY="test-not-a-key"):
+        # YouScore уже реалізовано (див. test_registry.py); Opendatabot — ще ні.
+        with override_settings(INTEGRATION_REGISTRY_BACKEND="opendatabot", OPENDATABOT_API_KEY="test-not-a-key"):
             r = registry.get_registry()
-            self.assertIsInstance(r, registry.YouScoreRegistry)
+            self.assertIsInstance(r, registry.OpendatabotRegistry)
             with self.assertRaises(NotConnected):
                 r.lookup("12345678")
 
