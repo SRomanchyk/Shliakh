@@ -106,7 +106,7 @@ export default function PointsView() {
                       {canEdit && (
                         <td>
                           <CanDo hide>
-                            <button className="btn-secondary h-6 px-2 text-[12px]" onClick={() => setEditing(p)}>Змінити</button>
+                            <button className="btn-secondary h-6 px-2 text-[12px] pointer-coarse:h-9 pointer-coarse:px-3" onClick={() => setEditing(p)}>Змінити</button>
                           </CanDo>
                         </td>
                       )}

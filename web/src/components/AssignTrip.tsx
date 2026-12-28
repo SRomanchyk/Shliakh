@@ -37,7 +37,7 @@ export default function AssignTrip({ order, allocation, onDone }: { order: Order
         <span className="label">Дата завантаження</span>
         <input className="field w-40" type="date" min={order.date_from} max={order.date_to} value={date} onChange={(e) => setDate(e.target.value)} />
       </label>
-      <label className="flex min-w-80 flex-1 flex-col gap-0.5">
+      <label className="flex min-w-0 flex-1 basis-full flex-col gap-0.5 sm:min-w-80 sm:basis-auto">
         <span className="label">Тягач (водій і причіп — з прив’язок на цю дату)</span>
         <select className="field" value={tractor} onChange={(e) => setTractor(e.target.value)}>
           <option value="">— оберіть —</option>

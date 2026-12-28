@@ -35,7 +35,7 @@ function OfferForm({ order, onDone }: { order: MarketOrder; onDone: () => void }
         <span className="label">Рейсів (з {order.free_trips})</span>
         <input className="field w-20 text-right" inputMode="numeric" required value={trips} onChange={(e) => setTrips(e.target.value)} />
       </label>
-      <label className="flex min-w-60 flex-1 flex-col gap-0.5">
+      <label className="flex min-w-0 flex-1 basis-full flex-col gap-0.5 sm:min-w-60 sm:basis-auto">
         <span className="label">Коментар для замовника</span>
         <input className="field" placeholder="Напр. можемо почати 28.12" value={comment} onChange={(e) => setComment(e.target.value)} />
       </label>

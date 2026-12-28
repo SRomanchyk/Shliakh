@@ -73,7 +73,7 @@ function InviteForm({ positions, onDone }: { positions: Team["positions"]; onDon
   }
 
   return (
-    <form onSubmit={submit} className="sheet p-4">
+    <form onSubmit={submit} className="sheet">
       <h2 className="mb-2 font-semibold">Запросити колегу</h2>
       <div className="grid gap-2 sm:grid-cols-[1fr_180px_auto] sm:items-end">
         <label className="block">
@@ -99,7 +99,7 @@ function InviteForm({ positions, onDone }: { positions: Team["positions"]; onDon
           </div>
           <div className="flex items-center gap-2">
             <input className="field h-6 flex-1 text-[12px]" readOnly value={result.link} onFocus={(e) => e.target.select()} />
-            <button type="button" className="btn h-6 px-2 text-[12px]"
+            <button type="button" className="btn h-6 px-2 text-[12px] pointer-coarse:h-9 pointer-coarse:px-3"
               onClick={() => navigator.clipboard.writeText(result.link).then(() => setCopied(true))}>
               {copied ? "Скопійовано" : "Копіювати"}
             </button>
@@ -136,7 +136,7 @@ export default function TeamView() {
       <ControlPanel title="Колеги">
         <span className="text-[12px] text-quiet">{data.company}</span>
       </ControlPanel>
-      <div className="grid gap-4 p-4">
+      <div className="grid gap-3 p-3 sm:gap-4 sm:p-4">
         {!canWrite && <p className="text-[12px] text-quiet">{BLOCKED_HINT}.</p>}
         {canWrite && !manage && (
           <p className="text-[12px] text-quiet">
@@ -147,7 +147,8 @@ export default function TeamView() {
         {act.error && <p role="alert" className="text-[12px] text-red-700">{act.error}</p>}
 
         <section className="sheet p-0">
-          <table className="list">
+          <div className="overflow-x-auto">
+          <table className="list min-w-[600px]">
             <thead>
               <tr>
                 <th>Працівник</th>
@@ -194,18 +195,18 @@ export default function TeamView() {
                       {!m.is_me && (
                         <div className="flex justify-end gap-1">
                           {m.is_active ? (
-                            <button className="btn-secondary h-6 px-2 text-[12px]" disabled={act.busy}
+                            <button className="btn-secondary h-6 px-2 text-[12px] pointer-coarse:h-9 pointer-coarse:px-3" disabled={act.busy}
                               onClick={() => window.confirm(`Вимкнути доступ: ${m.name}? Людина більше не зможе увійти в кабінет компанії.`)
                                 && act.run(`team/members/${m.id}/disable`)}>
                               Вимкнути доступ
                             </button>
                           ) : (
-                            <button className="btn-secondary h-6 px-2 text-[12px]" disabled={act.busy}
+                            <button className="btn-secondary h-6 px-2 text-[12px] pointer-coarse:h-9 pointer-coarse:px-3" disabled={act.busy}
                               onClick={() => act.run(`team/members/${m.id}/enable`)}>
                               Увімкнути доступ
                             </button>
                           )}
-                          <button className="btn-secondary h-6 px-2 text-[12px] text-red-700" disabled={act.busy}
+                          <button className="btn-secondary h-6 px-2 text-[12px] pointer-coarse:h-9 pointer-coarse:px-3 text-red-700" disabled={act.busy}
                             onClick={() => window.confirm(
                               `Звільнити ${m.name} з компанії ${data.company}?\n\nЛюдина зникне зі списку колег і більше не зможе ` +
                               "увійти в кабінет вашої компанії. Її обліковий запис лишиться: згодом її можна запросити знову " +
@@ -221,12 +222,14 @@ export default function TeamView() {
               ))}
             </tbody>
           </table>
+          </div>
         </section>
 
-        <section className="sheet p-4">
+        <section className="sheet">
           <h2 className="mb-2 font-semibold">Запрошення</h2>
           {pending.length ? (
-            <table className="list">
+            <div className="overflow-x-auto">
+            <table className="list min-w-[520px]">
               <thead>
                 <tr>
                   <th>E-mail</th>
@@ -251,7 +254,7 @@ export default function TeamView() {
                     {manage && (
                       <td className="text-right">
                         {i.status === "pending" && (
-                          <button className="btn-secondary h-6 px-2 text-[12px]" disabled={act.busy}
+                          <button className="btn-secondary h-6 px-2 text-[12px] pointer-coarse:h-9 pointer-coarse:px-3" disabled={act.busy}
                             onClick={() => window.confirm(`Відкликати запрошення для ${i.email}?`) && act.run(`team/invitations/${i.id}/revoke`)}>
                             Відкликати
                           </button>
@@ -262,6 +265,7 @@ export default function TeamView() {
                 ))}
               </tbody>
             </table>
+            </div>
           ) : (
             <Empty>Неприйнятих запрошень немає.</Empty>
           )}
