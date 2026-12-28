@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import MapView, { type MapMarker } from "@/components/MapView";
+import ShareTracking from "@/components/ShareTracking";
 import TripActions from "@/components/TripActions";
 import { Badge, ControlPanel, Field, Loading } from "@/components/ui";
 import { useApi } from "@/lib/api";
@@ -210,6 +211,7 @@ export default function TripView() {
         <aside className="flex flex-col gap-4">
           {t.disputes.length > 0 && <Disputes items={t.disputes} />}
           <TripActions t={t} onDone={reload} />
+          <ShareTracking t={t} />
           <section className="sheet">
             <h2 className="mb-2 text-[13px] font-semibold text-plum">Етапи</h2>
             <ol className="flex flex-col gap-2">

@@ -300,3 +300,6 @@ export type Point = {
   queue_required: boolean;
   is_active: boolean;
 };
+
+/** Публічне посилання на трекінг рейсу для стороннього складу (П-6). */
+export type TripShare = { path: string | null; can_share: boolean };
