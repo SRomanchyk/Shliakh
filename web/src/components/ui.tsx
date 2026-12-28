@@ -28,6 +28,10 @@ const TONE: Record<string, string> = {
   reserved: "bg-sky-100 text-sky-900",
   paid: "bg-emerald-100 text-emerald-900",
   refund: "bg-neutral-200 text-neutral-700",
+  // спори (rejected — як у пропозицій)
+  open: "bg-red-100 text-red-800",
+  review: "bg-amber-100 text-amber-900",
+  resolved: "bg-emerald-100 text-emerald-900",
   // документи компанії
   approved: "bg-emerald-100 text-emerald-900",
   expired: "bg-red-100 text-red-800",
