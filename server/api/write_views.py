@@ -14,6 +14,7 @@ from django.core.exceptions import ValidationError
 from django.db import models, transaction
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.decorators import api_view, parser_classes
 from rest_framework.exceptions import PermissionDenied
@@ -25,6 +26,7 @@ from companies.models import Company
 from companies.validators import validate_scan
 from fleet.models import Driver, DriverAssignment, Tractor, Trailer, TrailerCoupling
 from points.models import Point
+from trips.models import Trip
 
 from . import access, serializers as s
 from .actions import acting_company, validation_errors
@@ -117,15 +119,69 @@ FLEET = {
 }
 
 
+# Рейси, що тримають машину чи водія: ще не почалися (з датою від сьогодні) або вже в дорозі
+BUSY_STATUSES = [Trip.Status.PLANNED, *Trip.ACTIVE]
+
+
+def _busy_trips(obj, today):
+    """Незавершені рейси, на які призначено цей тягач, причіп чи водія."""
+    field = {Tractor: "tractor", Trailer: "trailer", Driver: "driver"}[type(obj)]
+    return (
+        Trip.objects.filter(**{field: obj}, status__in=BUSY_STATUSES)
+        .filter(models.Q(date__gte=today) | models.Q(status__in=Trip.ACTIVE))
+        .order_by("date", "ttn_number")
+    )
+
+
+def _open_links(obj):
+    """Прив'язки, які ще діють сьогодні або почнуться пізніше."""
+    if isinstance(obj, Tractor):
+        return [obj.driver_assignments.all(), obj.trailer_couplings.all()]
+    if isinstance(obj, Trailer):
+        return [obj.couplings.all()]
+    return [obj.assignments.all()]
+
+
+def _retire(request, obj) -> list[str]:
+    """Виведення з роботи (рішення Сергія 28.12.2026, п. 10): відкриті прив'язки закриваються
+    сьогоднішнім днем (дати включно — сьогодні ще діє), майбутні скасовуються. Якщо на машину
+    чи водія вже призначено незавершені рейси — виводити не можна, доки їх не переназначать."""
+    today = timezone.localdate()
+    busy = list(_busy_trips(obj, today).values_list("ttn_number", flat=True))
+    if busy:
+        raise ValidationError(
+            f"Не можна вивести з роботи: {obj} призначено на незавершені рейси (ТТН {', '.join(busy)}). "
+            "Спершу призначте на них іншу машину чи водія або скасуйте рейси."
+        )
+    done = []
+    for qs in _open_links(obj):
+        for link in qs.select_related("tractor").filter(models.Q(date_to__isnull=True) | models.Q(date_to__gt=today)):
+            if link.date_from > today:
+                done.append(f"скасовано майбутню {link}")
+                link.delete()
+            else:
+                link.date_to = today
+                link.save(update_fields=["date_to"])
+                done.append(f"закрито {link}")
+    return done
+
+
 def _fleet_save(request, kind: str, pk=None):
     model, scope, fields, files, serializer, noun = FLEET[kind]
     if pk is None:
         carrier = acting_company(request.user, "carrier", request.data.get("carrier"))
         obj = model(carrier=carrier)
+        was_active = False
     else:
         obj = get_object_or_404(scope(request.user), pk=pk)
+        was_active = obj.is_active
     changed = _apply(obj, request, fields, files)
-    _save_and_log(request, obj, obj.carrier, created=pk is None, changed=changed, noun=noun)
+    with transaction.atomic():
+        closed = _retire(request, obj) if was_active and not obj.is_active else []
+        _save_and_log(request, obj, obj.carrier, created=pk is None, changed=changed, noun=noun)
+        if closed:
+            log(request.user, "changed", obj, f"Виведено з роботи — прив'язки: {'; '.join(closed)}.",
+                company=obj.carrier)
     return _done(serializer, obj, request, created=pk is None)
 
 

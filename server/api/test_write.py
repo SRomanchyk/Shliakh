@@ -15,6 +15,7 @@ from audit.models import AuditEntry
 from companies.models import Company
 from fleet.models import Driver, DriverAssignment, Tractor, Trailer, TrailerCoupling
 from points.models import Point
+from trips.models import Trip
 
 ZL = "dispatch@zernolog.example"            # перевізник Зерно-Логістик
 DK = "dispatch@dnipro-cargo.example"        # інший перевізник
@@ -98,6 +99,8 @@ class OwnDataTests(TestCase):
 
     def test_edit_and_retire_own_trailer_only(self):
         trailer = Trailer.objects.filter(carrier=self.zl).first()
+        # рейси цього причепа завершено (із незавершеними вивести не дасть — окремий тест нижче)
+        Trip.objects.filter(trailer=trailer).update(status=Trip.Status.DELIVERED)
         self.login(DK)
         self.assertEqual(self.post("trailers-update", {"make_model": "Чужий"}, trailer.pk).status_code, 404)
         self.login(ZL)
@@ -105,8 +108,8 @@ class OwnDataTests(TestCase):
         self.assertEqual(r.status_code, 200, r.content)
         trailer.refresh_from_db()
         self.assertEqual((float(trailer.capacity_t), trailer.is_active), (26.5, False))
-        entry = AuditEntry.objects.filter(action="changed", object_id=str(trailer.pk), company=self.zl).latest("id")
-        self.assertIn("Виведено з експлуатації", entry.message)
+        entries = AuditEntry.objects.filter(action="changed", object_id=str(trailer.pk), company=self.zl)
+        self.assertTrue(entries.filter(message__contains="Виведено з експлуатації").exists())
         self.assertTrue(Trailer.objects.filter(pk=trailer.pk).exists())  # не видалено
 
     def test_driver_create_and_update(self):
@@ -116,6 +119,65 @@ class OwnDataTests(TestCase):
         self.assertEqual(r.json()["license_categories"], "B, C, CE")
         r = self.post("drivers-update", {"license_categories": "Z"}, r.json()["id"])
         self.assertIn("license_categories", r.json()["errors"])
+
+    # --- Виведення з роботи закриває прив'язки (рішення 28.12.2026, п. 10) ---
+
+    def _free_tractor(self):
+        """Тягач ЗЛ без незавершених рейсів, з водієм і причепом, прив'язаними досі."""
+        self.login(ZL)
+        tractor = Tractor.objects.get(pk=self.post("tractors-create", TRACTOR).json()["id"])
+        driver = Driver.objects.get(pk=self.post("drivers-create", DRIVER).json()["id"])
+        trailer = Trailer.objects.filter(carrier=self.zl, is_active=True).first()
+        Trip.objects.filter(trailer=trailer).update(status=Trip.Status.DELIVERED)
+        today = datetime.date.today()
+        past = today - datetime.timedelta(days=10)
+        da = DriverAssignment.objects.create(tractor=tractor, driver=driver, date_from=past)
+        tc = TrailerCoupling.objects.create(tractor=tractor, trailer=trailer, date_from=past)
+        return tractor, driver, trailer, da, tc
+
+    def test_retire_tractor_closes_open_links_today(self):
+        tractor, driver, trailer, da, tc = self._free_tractor()
+        future = DriverAssignment.objects.create(
+            tractor=tractor, driver=driver, date_from=datetime.date.today() + datetime.timedelta(days=30))
+        r = self.post("tractors-update", {"is_active": "0"}, tractor.pk)
+        self.assertEqual(r.status_code, 200, r.content)
+        da.refresh_from_db()
+        tc.refresh_from_db()
+        self.assertEqual((da.date_to, tc.date_to), (datetime.date.today(), datetime.date.today()))
+        self.assertFalse(DriverAssignment.objects.filter(pk=future.pk).exists())
+        entry = AuditEntry.objects.filter(object_id=str(tractor.pk), company=self.zl).latest("id")
+        self.assertIn("прив'язки", entry.message)
+        self.assertIn("закрито", entry.message)
+
+    def test_retire_driver_and_trailer_close_their_links(self):
+        tractor, driver, trailer, da, tc = self._free_tractor()
+        self.assertEqual(self.post("drivers-update", {"is_active": "0"}, driver.pk).status_code, 200)
+        self.assertEqual(self.post("trailers-update", {"is_active": "0"}, trailer.pk).status_code, 200)
+        da.refresh_from_db()
+        tc.refresh_from_db()
+        self.assertEqual((da.date_to, tc.date_to), (datetime.date.today(), datetime.date.today()))
+        # повторне збереження вже виведеного — без нових записів про прив'язки
+        before = AuditEntry.objects.latest("id").pk
+        self.post("drivers-update", {"phone": "+380670002222"}, driver.pk)
+        self.assertFalse(AuditEntry.objects.filter(pk__gt=before, message__contains="прив'язки").exists())
+
+    def test_cannot_retire_with_unfinished_trips(self):
+        trip = Trip.objects.filter(allocation__carrier=self.zl).first()
+        Trip.objects.filter(pk=trip.pk).update(status=Trip.Status.PLANNED, date=datetime.date.today())
+        open_links = DriverAssignment.objects.filter(tractor=trip.tractor, date_to__isnull=True).count()
+        self.login(ZL)
+        r = self.post("tractors-update", {"is_active": "0"}, trip.tractor_id)
+        self.assertEqual(r.status_code, 400)
+        self.assertIn(trip.ttn_number, r.json()["detail"])
+        trip.tractor.refresh_from_db()
+        self.assertTrue(trip.tractor.is_active)
+        self.assertEqual(DriverAssignment.objects.filter(tractor=trip.tractor, date_to__isnull=True).count(), open_links)
+        # водій у дорозі з учорашнім рейсом — теж зайнятий
+        Trip.objects.filter(pk=trip.pk).update(
+            status=Trip.Status.IN_TRANSIT, date=datetime.date.today() - datetime.timedelta(days=1))
+        r = self.post("drivers-update", {"is_active": "0"}, trip.driver_id)
+        self.assertEqual(r.status_code, 400)
+        self.assertIn(trip.ttn_number, r.json()["detail"])
 
     # --- Прив'язки ---
 
