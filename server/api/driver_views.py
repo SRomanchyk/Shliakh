@@ -1,6 +1,7 @@
 """Мобільна сторінка водія (Д-1…Д-4) і запрошення водія з кабінету перевізника.
 
-Водій не має облікового запису: він входить за особистим посиланням /d/<токен>.
+Водій не має облікового запису: він входить за особистим посиланням /d/<токен> — його видає диспетчер
+або водій отримує сам на /driver за номером телефону й кодом з SMS (П-5).
 Токен — єдиний ключ, тому сесія Django тут не потрібна. Водій бачить і змінює лише свої рейси.
 
 Поганий зв'язок. Телефон складає дії водія в чергу й надсилає їх, коли з'являється мережа. Тому кожна дія
@@ -26,6 +27,7 @@ from rest_framework.response import Response
 
 from accounts import throttle
 from companies.models import Membership
+from fleet import login as driver_login
 from fleet.models import DriverAccess
 from notifications import events as notify
 from tracking.models import Position
@@ -107,8 +109,7 @@ def _access(token: str, request=None) -> DriverAccess:
         if ip:
             throttle.DRIVER_TOKEN_IP.fail(ip)
         raise Http404("Посилання недійсне або відкликане. Попросіть диспетчера надіслати нове.")
-    acc.last_seen_at = timezone.now()
-    acc.save(update_fields=["last_seen_at"])
+    acc.touch()
     return acc
 
 
@@ -261,6 +262,70 @@ def _do_step(trip: Trip, step: str, data, files, at, cid: str):
             note=(data.get("note") or "Фото").strip()[:300], client_id=cid,
         )
     return None
+
+
+@api_view(["POST"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def driver_logout(request, token):
+    """Кнопка «Вийти»: посилання на цьому телефоні перестає діяти. Увійти знову — за кодом з SMS
+    або за новим посиланням від диспетчера."""
+    acc = _access(token, request)
+    acc.is_active = False
+    acc.save(update_fields=["is_active"])
+    return Response({"ok": True})
+
+
+# --- П-5. Вхід водія за номером телефону й кодом з SMS (fleet/login.py) ----------------------
+
+# Кожен запит коду надсилає SMS (гроші й спам), тому рахуємо всі запити, а не лише невдалі.
+DRIVER_SMS_PHONE = throttle.Limiter("driver-sms-phone", limit=3, window=60 * 60)  # 3 коди на номер за годину
+DRIVER_SMS_IP = throttle.Limiter("driver-sms-ip", limit=10, window=60 * 60)       # 10 номерів з однієї IP за годину
+DRIVER_CODE_IP = throttle.Limiter("driver-code-ip", limit=20)                     # 20 неправильних кодів з IP за 15 хв
+
+SENT_TEXT = ("Якщо номер є в автопарку перевізника, на нього надіслано SMS з кодом. "
+             "Код діє {minutes} хв. Не прийшло — перевірте номер або зверніться до диспетчера.")
+BAD_PHONE = "Вкажіть номер мобільного у форматі +380 XX XXX XX XX."
+
+
+def _by_phone(phone: str) -> tuple[str, str]:
+    return ("phone", phone)
+
+
+@api_view(["POST"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def driver_login_request(request):
+    """Крок 1: номер телефону → SMS з кодом. Відповідь однакова, чи є номер у базі, чи ні."""
+    phone = driver_login.normalize_phone(request.data.get("phone"))
+    if phone is None:
+        return Response({"phone": [BAD_PHONE]}, status=status.HTTP_400_BAD_REQUEST)
+    ip = throttle.by_ip(request)
+    throttle.ensure_allowed((DRIVER_SMS_IP, ip), (DRIVER_SMS_PHONE, _by_phone(phone)),
+                            what="Забагато запитів коду.")
+    DRIVER_SMS_IP.fail(ip)
+    DRIVER_SMS_PHONE.fail(_by_phone(phone))
+    driver_login.request_code(phone)
+    return Response({"phone": phone, "detail": SENT_TEXT.format(minutes=driver_login.code_minutes())})
+
+
+@api_view(["POST"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def driver_login_verify(request):
+    """Крок 2: номер і код → особисте посилання водія /d/<токен>."""
+    phone = driver_login.normalize_phone(request.data.get("phone"))
+    if phone is None:
+        return Response({"phone": [BAD_PHONE]}, status=status.HTTP_400_BAD_REQUEST)
+    ip = throttle.by_ip(request)
+    throttle.ensure_allowed((DRIVER_CODE_IP, ip))
+    try:
+        result = driver_login.verify_code(phone, request.data.get("code"))
+    except driver_login.LoginError as e:
+        if e.wrong:
+            DRIVER_CODE_IP.fail(ip)
+        return Response({"code": [str(e)]}, status=status.HTTP_400_BAD_REQUEST)
+    return Response({"path": f"/d/{result.token}", "driver": result.driver.full_name})
 
 
 # --- Кабінет перевізника: запрошення водія (А-3) -------------------------------------------

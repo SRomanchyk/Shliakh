@@ -98,11 +98,11 @@ class TrailerCouplingAdmin(admin.ModelAdmin):
 class DriverAccessAdmin(admin.ModelAdmin):
     """Посилання створює перевізник у кабінеті; оператор лише бачить і може відкликати."""
 
-    list_display = ("driver", "is_active", "created_at", "last_seen_at")
-    list_filter = ("is_active",)
+    list_display = ("driver", "is_active", "method", "created_at", "last_seen_at", "expires_at")
+    list_filter = ("is_active", "method")
     search_fields = ("driver__last_name", "driver__carrier__name")
-    readonly_fields = ("driver", "created_at", "created_by", "last_seen_at")
-    fields = ("driver", "is_active", "created_at", "created_by", "last_seen_at")
+    readonly_fields = ("driver", "method", "created_at", "created_by", "last_seen_at", "expires_at")
+    fields = ("driver", "is_active", "method", "created_at", "created_by", "last_seen_at", "expires_at")
 
     def has_add_permission(self, request):
         return False

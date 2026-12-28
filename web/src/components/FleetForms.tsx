@@ -186,7 +186,10 @@ export function DriverForm({ item, carrierId, onClose, onSaved }: Props<Driver>)
       <Row label="Прізвище" error={f.err("last_name")}><Text f={f} name="last_name" maxLength={100} /></Row>
       <Row label="Ім’я" error={f.err("first_name")}><Text f={f} name="first_name" maxLength={100} /></Row>
       <Row label="По батькові" error={f.err("middle_name")}><Text f={f} name="middle_name" maxLength={100} /></Row>
-      <Row label="Телефон" error={f.err("phone")}><Text f={f} name="phone" type="tel" maxLength={20} placeholder="+380…" /></Row>
+      <Row label="Телефон" error={f.err("phone")}
+        hint={`Водій може входити сам на ${typeof window === "undefined" ? "" : window.location.host}/driver за цим номером і кодом з SMS. Один номер — один водій.`}>
+        <Text f={f} name="phone" type="tel" maxLength={20} placeholder="+380…" />
+      </Row>
       <h3 className="mt-3 mb-1 text-[13px] font-semibold text-plum">Посвідчення водія</h3>
       <Row label="Серія й номер" error={f.err("license_number")} hint="Напр. ВХК 418230"><Text f={f} name="license_number" maxLength={20} /></Row>
       <Row label="Категорії" error={f.err("license_categories")} hint="Для тягача з напівпричепом потрібна CE">
