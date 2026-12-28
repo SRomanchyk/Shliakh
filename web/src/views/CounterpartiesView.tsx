@@ -37,18 +37,18 @@ export default function CounterpartiesView() {
           type="search"
           placeholder="Пошук: назва, код, телефон…"
           aria-label="Пошук контрагентів"
-          className="field w-64"
+          className="field w-full sm:w-64"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
       </ControlPanel>
-      <div className="flex gap-1 overflow-x-auto border-b border-line bg-white px-4" role="group" aria-label="Фільтр за роллю">
+      <div className="flex gap-1 overflow-x-auto border-b border-line bg-white px-2 sm:px-4" role="group" aria-label="Фільтр за роллю">
         {FILTERS.map((f) => (
           <button
             key={f.key}
             aria-pressed={filter === f.key}
             onClick={() => setFilter(f.key)}
-            className={`-mb-px border-b-2 px-3 py-1.5 text-[13px] whitespace-nowrap ${filter === f.key ? "border-teal font-semibold text-teal" : "border-transparent text-neutral-600 hover:text-neutral-900"}`}
+            className={`-mb-px shrink-0 border-b-2 px-3 py-1.5 text-[13px] whitespace-nowrap pointer-coarse:py-2.5 ${filter === f.key ? "border-teal font-semibold text-teal" : "border-transparent text-neutral-600 hover:text-neutral-900"}`}
           >
             {f.label} <span className="text-quiet">{(data ?? []).filter((c) => has(c, f.key)).length}</span>
           </button>

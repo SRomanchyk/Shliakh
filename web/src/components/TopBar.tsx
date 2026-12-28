@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
 import Logo from "./Logo";
 import NotificationBell from "./NotificationBell";
 import { useSession } from "@/lib/session";
@@ -33,16 +34,45 @@ export default function TopBar() {
   const { me, company, membership, logout } = useSession();
   const path = usePathname();
   const items = NAV.filter((i) => i.show(company));
+  const [menu, setMenu] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const isActive = (href: string) => (href === "/cabinet" ? path === "/cabinet" : path.startsWith(href));
+
+  // Меню на телефоні: закрити кліком поза ним або клавішею Esc
+  useEffect(() => {
+    if (!menu) return;
+    const onClick = (e: MouseEvent) => box.current && !box.current.contains(e.target as Node) && setMenu(false);
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setMenu(false);
+    document.addEventListener("mousedown", onClick);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onClick);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [menu]);
 
   return (
-    <header className="bg-plum text-white print:hidden">
-      <div className="flex h-10 items-center gap-1 px-3">
-        <Link href="/cabinet" className="mr-3" aria-label="Шлях — огляд">
+    <header className="sticky top-0 z-[1500] bg-plum text-white print:hidden lg:static">
+      <div ref={box} className="relative flex h-11 items-center gap-1 px-2 sm:px-3 lg:h-10">
+        {/* Телефон і планшет: розділи — у випадному меню «☰» */}
+        <button
+          type="button"
+          onClick={() => setMenu(!menu)}
+          aria-expanded={menu}
+          aria-controls="cabinet-menu"
+          aria-label={menu ? "Закрити меню" : "Відкрити меню розділів"}
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded text-white hover:bg-plum-dark lg:hidden"
+        >
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
+            {menu ? <path d="M6 6l12 12M18 6L6 18" /> : <path d="M4 7h16M4 12h16M4 17h16" />}
+          </svg>
+        </button>
+        <Link href="/cabinet" className="mr-1 shrink-0 lg:mr-3" aria-label="Шлях — огляд" onClick={() => setMenu(false)}>
           <Logo light size={20} />
         </Link>
-        <nav aria-label="Розділи кабінету" className="flex items-center overflow-x-auto">
+        <nav aria-label="Розділи кабінету" className="hidden items-center overflow-x-auto lg:flex">
           {items.map((i) => {
-            const active = i.href === "/cabinet" ? path === "/cabinet" : path.startsWith(i.href);
+            const active = isActive(i.href);
             return i.ready ? (
               <Link
                 key={i.href}
@@ -60,14 +90,50 @@ export default function TopBar() {
           })}
         </nav>
 
-        <div className="ml-auto flex items-center gap-3 text-[12px]">
+        <div className="ml-auto flex min-w-0 items-center gap-1 text-[12px] sm:gap-3">
           <NotificationBell />
-          <span className="font-semibold">{company.title}</span>
-          <span className="hidden text-white/80 sm:inline">
+          <span className="truncate font-semibold" title={company.title}>{company.title}</span>
+          <span className="hidden whitespace-nowrap text-white/80 xl:inline">
             {me.first_name} {me.last_name} · {membership.position_display.toLowerCase()}
           </span>
-          <button onClick={logout} className="h-7 rounded px-2 text-white hover:bg-plum-dark">Вийти</button>
+          <button onClick={logout} className="hidden h-7 shrink-0 rounded px-2 text-white hover:bg-plum-dark sm:block">Вийти</button>
         </div>
+
+        {menu && (
+          <nav
+            id="cabinet-menu"
+            aria-label="Розділи кабінету"
+            className="absolute inset-x-0 top-full max-h-[calc(100dvh-2.75rem)] overflow-y-auto border-t border-plum-dark bg-plum pb-2 shadow-lg lg:hidden"
+          >
+            <ul className="sm:grid sm:grid-cols-2">
+              {items.map((i) => {
+                const active = isActive(i.href);
+                return (
+                  <li key={i.href}>
+                    {i.ready ? (
+                      <Link
+                        href={i.href}
+                        aria-current={active ? "page" : undefined}
+                        onClick={() => setMenu(false)}
+                        className={`flex h-11 items-center px-4 text-[14px] text-white hover:bg-plum-dark hover:text-white ${active ? "bg-plum-dark font-semibold" : ""}`}
+                      >
+                        {i.label}
+                      </Link>
+                    ) : (
+                      <span className="flex h-11 items-center px-4 text-[14px] text-white/45">{i.label} · незабаром</span>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+            <div className="mt-1 flex items-center gap-3 border-t border-white/20 px-4 pt-2 text-[12px]">
+              <span className="min-w-0 flex-1 text-white/80">
+                {me.first_name} {me.last_name} · {membership.position_display.toLowerCase()}
+              </span>
+              <button onClick={logout} className="h-10 shrink-0 rounded border border-white/40 px-4 text-[13px] text-white hover:bg-plum-dark">Вийти</button>
+            </div>
+          </nav>
+        )}
       </div>
     </header>
   );

@@ -65,13 +65,13 @@ export default function CompanyView() {
       <ControlPanel title={company.title}>
         <Badge code={company.accreditation ? "approved" : "pending"}>{company.accreditation_display}</Badge>
       </ControlPanel>
-      <div className="grid gap-4 p-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
-        <section className="sheet p-4">
+      <div className="grid gap-3 p-3 sm:gap-4 sm:p-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
+        <section className="sheet">
           <div className="mb-2 flex items-center">
             <h2 className="font-semibold">Реквізити</h2>
             <span className="ml-auto">
               <CanDo>
-                <button className="btn-secondary h-6 px-2 text-[12px]" onClick={() => setEditing(true)}>Змінити</button>
+                <button className="btn-secondary h-6 px-2 text-[12px] pointer-coarse:h-9 pointer-coarse:px-3" onClick={() => setEditing(true)}>Змінити</button>
               </CanDo>
             </span>
           </div>
@@ -93,14 +93,15 @@ export default function CompanyView() {
           </p>
         </section>
 
-        <section className="sheet p-4">
+        <section className="sheet">
           <h2 className="mb-1 font-semibold">Акредитація й документи</h2>
           <p className="mb-3 text-[12px] text-quiet">{LEVEL_HINT[company.accreditation] ?? ""}</p>
 
           {!data ? (
             <Loading error={error} loading={loading} />
           ) : data.documents.length ? (
-            <table className="list">
+            <div className="overflow-x-auto">
+            <table className="list min-w-[480px]">
               <thead>
                 <tr>
                   <th>Документ</th>
@@ -132,6 +133,7 @@ export default function CompanyView() {
                 ))}
               </tbody>
             </table>
+            </div>
           ) : (
             <Empty>Документів ще немає.</Empty>
           )}
@@ -168,7 +170,7 @@ export default function CompanyView() {
           )}
         </section>
         {company.is_carrier && (
-          <section className="sheet p-4 lg:col-span-2">
+          <section className="sheet lg:col-span-2">
             <h2 className="mb-1 font-semibold">Відгуки замовників</h2>
             <p className="mb-3 text-[12px] text-quiet">
               Після доставки рейсу замовник ставить оцінку 1–5. Рейтинг бачать замовники, коли обирають серед пропозицій.

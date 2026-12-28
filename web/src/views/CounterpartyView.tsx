@@ -26,7 +26,7 @@ export default function CounterpartyView() {
   return (
     <>
       <ControlPanel crumbs={crumbs} title={c.title} />
-      <div className="grid gap-4 p-4 lg:grid-cols-[minmax(0,420px)_1fr]">
+      <div className="grid gap-3 p-3 sm:gap-4 sm:p-4 lg:grid-cols-[minmax(0,420px)_minmax(0,1fr)]">
         <div className="flex flex-col gap-4">
           <section className="sheet">
             <h2 className="mb-2 text-[13px] font-semibold text-plum">Реквізити</h2>

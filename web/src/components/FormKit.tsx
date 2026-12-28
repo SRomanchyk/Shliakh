@@ -50,9 +50,9 @@ export function useForm<V extends FormValues>(initial: V) {
 /** Рядок форми: підпис ліворуч, поле, підказка або помилка під полем. */
 export function Row({ label, error, hint, children }: { label: string; error?: string; hint?: string; children: React.ReactNode }) {
   return (
-    <label className="grid grid-cols-[170px_1fr] items-start gap-3 py-1">
-      <span className="label pt-1.5">{label}</span>
-      <span className="flex flex-col gap-0.5">
+    <label className="grid grid-cols-1 items-start gap-1 py-1 sm:grid-cols-[170px_minmax(0,1fr)] sm:gap-3">
+      <span className="label sm:pt-1.5">{label}</span>
+      <span className="flex min-w-0 flex-col gap-0.5">
         {children}
         {hint && !error && <span className="text-[11px] text-quiet">{hint}</span>}
         {error && <span className="text-[12px] text-red-700">{error}</span>}
@@ -106,14 +106,15 @@ export function Dialog({
   }, [onClose]);
 
   return (
-    <div className="fixed inset-0 z-[2000] flex items-start justify-center overflow-y-auto bg-black/30 p-4 sm:p-8" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div role="dialog" aria-modal="true" aria-label={title} className={`w-full ${wide ? "max-w-4xl" : "max-w-2xl"} rounded border border-line bg-white shadow-lg`}>
-        <div className="flex items-center border-b border-line px-4 py-2">
+    <div className="fixed inset-0 z-[2000] flex items-start justify-center overflow-y-auto bg-black/30 sm:p-8" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      {/* На телефоні вікно — на весь екран; кнопки внизу завжди видно */}
+      <div role="dialog" aria-modal="true" aria-label={title} className={`flex min-h-full w-full flex-col bg-white shadow-lg sm:block sm:min-h-0 sm:rounded sm:border sm:border-line ${wide ? "max-w-4xl" : "max-w-2xl"}`}>
+        <div className="sticky top-0 z-10 flex items-center border-b border-line bg-white px-3 py-2 sm:static sm:px-4">
           <h2 className="text-[15px] font-semibold">{title}</h2>
-          <button type="button" className="ml-auto text-[18px] leading-none text-quiet hover:text-neutral-900" onClick={onClose} aria-label="Закрити">×</button>
+          <button type="button" className="-my-1 ml-auto flex h-9 w-9 items-center justify-center text-[22px] leading-none text-quiet hover:text-neutral-900 sm:h-auto sm:w-auto sm:text-[18px]" onClick={onClose} aria-label="Закрити">×</button>
         </div>
-        <div className="px-4 py-3">{children}</div>
-        <div className="flex flex-wrap items-center gap-2 border-t border-line px-4 py-2">{footer}</div>
+        <div className="flex-1 px-3 py-3 sm:px-4">{children}</div>
+        <div className="sticky bottom-0 flex flex-wrap items-center gap-2 border-t border-line bg-white px-3 py-2 sm:static sm:px-4">{footer}</div>
       </div>
     </div>
   );

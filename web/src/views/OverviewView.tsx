@@ -10,7 +10,7 @@ import type { Driver, Order, Tractor, Trailer, Trip } from "@/lib/types";
 
 function Row({ label, value }: { label: string; value: React.ReactNode }) {
   return (
-    <div className="grid grid-cols-[180px_1fr] gap-3 py-1">
+    <div className="grid grid-cols-[120px_minmax(0,1fr)] gap-2 py-1 sm:grid-cols-[180px_minmax(0,1fr)] sm:gap-3">
       <dt className="label pt-px">{label}</dt>
       <dd>{value || <span className="text-quiet">—</span>}</dd>
     </div>
@@ -32,7 +32,7 @@ function today(): string {
 /** Плитка з цифрою, що веде в розділ. null — дані ще вантажаться. */
 function Stat({ label, value, hint, href, warn }: { label: string; value: number | null; hint?: string; href: string; warn?: boolean }) {
   return (
-    <Link href={href} className="sheet block min-w-40 flex-1 p-3 text-neutral-900 hover:border-teal hover:text-neutral-900">
+    <Link href={href} className="sheet block min-w-36 flex-1 p-3 text-neutral-900 hover:border-teal hover:text-neutral-900">
       <div className="text-[12px] text-quiet">{label}</div>
       <div className={`text-[20px] font-semibold tabular-nums ${warn && value ? "text-amber-800" : ""}`}>{value ?? "…"}</div>
       {hint && <div className="text-[11px] text-quiet">{hint}</div>}
@@ -102,7 +102,7 @@ export default function OverviewView() {
         </p>
       )}
 
-      <div className="flex flex-col gap-4 p-4">
+      <div className="flex flex-col gap-4 p-3 sm:p-4">
         {trips.error && <p role="alert" className="text-red-700">{trips.error.message}</p>}
 
         {company.is_customer && (
@@ -225,7 +225,7 @@ export default function OverviewView() {
             <h3 className="mt-3 mb-1 text-[12px] font-semibold text-neutral-700">Розділи</h3>
             <div className="flex flex-wrap gap-2">
               {sections.map((i) => (
-                <Link key={i.href} href={i.href} className="btn-secondary h-6 px-2 text-[12px]">{i.label}</Link>
+                <Link key={i.href} href={i.href} className="btn-secondary h-6 px-2 text-[12px] pointer-coarse:h-9 pointer-coarse:px-3">{i.label}</Link>
               ))}
             </div>
           </section>

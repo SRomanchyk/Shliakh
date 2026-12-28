@@ -73,7 +73,8 @@ export default function MapView({
   }, [markers, track]);
 
   return (
-    <div className="relative overflow-hidden rounded border border-line" style={{ height }}>
+    // На телефоні карта не вища за ~60 % екрана, щоб під нею було видно дані рейсу
+    <div className="relative overflow-hidden rounded border border-line" style={{ height: `clamp(220px, 60dvh, ${height}px)` }}>
       <div ref={box} className="h-full w-full" aria-label="Карта" />
       {error && <p className="absolute inset-0 flex items-center justify-center bg-white/80 text-red-700">{error}</p>}
     </div>

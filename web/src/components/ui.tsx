@@ -62,7 +62,7 @@ export function ControlPanel({
 }) {
   return (
     <div className="control-panel">
-      <h1 className="flex items-center gap-1.5 text-[15px]">
+      <h1 className="flex min-w-0 flex-wrap items-center gap-1.5 text-[15px]">
         {crumbs.map((c) => (
           <span key={c.href} className="flex items-center gap-1.5">
             <Link href={c.href}>{c.label}</Link>
@@ -71,7 +71,7 @@ export function ControlPanel({
         ))}
         <span className="font-semibold">{title}</span>
       </h1>
-      {children && <div className="ml-auto flex flex-wrap items-center gap-2">{children}</div>}
+      {children && <div className="flex w-full flex-wrap items-center gap-2 sm:ml-auto sm:w-auto">{children}</div>}
     </div>
   );
 }
@@ -86,9 +86,9 @@ export function Loading({ error, loading }: { error?: { message: string } | null
 /** Підпис і значення у формі-картці (як група полів в Odoo). */
 export function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="grid grid-cols-[160px_1fr] gap-3 py-0.5">
+    <div className="grid grid-cols-[112px_minmax(0,1fr)] gap-2 py-0.5 sm:grid-cols-[160px_minmax(0,1fr)] sm:gap-3">
       <dt className="label pt-px">{label}</dt>
-      <dd>{children === "" || children == null ? <span className="text-quiet">—</span> : children}</dd>
+      <dd className="break-words">{children === "" || children == null ? <span className="text-quiet">—</span> : children}</dd>
     </div>
   );
 }

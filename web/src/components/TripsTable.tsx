@@ -5,11 +5,66 @@ import { Badge, Empty } from "./ui";
 import { fmtDate, fmtDateTime, fmtNum } from "@/lib/format";
 import type { Trip } from "@/lib/types";
 
+/** Час прибуття: фактичний, якщо доставлено, інакше очікуваний. */
+function Arrival({ t }: { t: Trip }) {
+  if (t.delivered_at) return <span className="text-quiet">{fmtDateTime(t.delivered_at)}</span>;
+  if (t.eta) return <span title="Очікуваний час прибуття">≈ {fmtDateTime(t.eta)}</span>;
+  return <>—</>;
+}
+
+/** Телефон і планшет: рейс — картка; головне (ТТН, статус, машина, прибуття) видно без прокрутки. */
+function TripCards({ trips, showOrder }: { trips: Trip[]; showOrder: boolean }) {
+  return (
+    <ul className="grid gap-2 p-2 sm:grid-cols-2 sm:p-3 lg:hidden">
+      {trips.map((t) => (
+        <li key={t.id} className="flex flex-col gap-1 rounded border border-line bg-white p-3">
+          <div className="flex items-center gap-2">
+            <Link href={`/cabinet/trips/${t.id}`} className="-my-2 py-2 text-[15px] font-semibold">
+              {t.ttn_number}
+            </Link>
+            <span className="text-[12px] text-quiet">{fmtDate(t.date, false)}</span>
+            <span className="ml-auto"><Badge code={t.status}>{t.status_display}</Badge></span>
+          </div>
+          <div className="flex flex-wrap items-baseline gap-x-2">
+            <span className="font-semibold whitespace-nowrap">{t.tractor.plate}</span>
+            {t.trailer && <span className="whitespace-nowrap text-quiet">+ {t.trailer.plate}</span>}
+            <span className="ml-auto text-right whitespace-nowrap">
+              <span className="text-[12px] text-quiet">прибуття </span>
+              <Arrival t={t} />
+            </span>
+          </div>
+          {t.driver && (
+            <div className="text-[12px]">
+              {t.driver.name}
+              {t.driver.phone && (
+                <> · <a href={`tel:${t.driver.phone}`} className="whitespace-nowrap">{t.driver.phone}</a></>
+              )}
+            </div>
+          )}
+          {showOrder && (
+            <div className="text-[12px] text-quiet">
+              <Link href={`/cabinet/orders/${t.order.id}`}>№{t.order.number}</Link> · {t.order.from} → {t.order.to}
+            </div>
+          )}
+          <div className="flex flex-wrap gap-x-3 text-[12px] text-quiet">
+            <span>{t.carrier.title}</span>
+            <span className="ml-auto tabular-nums">
+              план {fmtNum(t.planned_t, 3)} · завант. {fmtNum(t.loaded_t, 3)} · вивант. {fmtNum(t.unloaded_t, 3)} т
+            </span>
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** Список рейсів (ТТН). Колонку замовлення ховаємо всередині картки замовлення. */
 export default function TripsTable({ trips, showOrder = true }: { trips: Trip[]; showOrder?: boolean }) {
   if (trips.length === 0) return <Empty>Рейсів поки немає.</Empty>;
   return (
-    <div className="overflow-x-auto">
+    <>
+    <TripCards trips={trips} showOrder={showOrder} />
+    <div className="hidden overflow-x-auto lg:block">
       <table className="list min-w-[900px]">
         <thead>
           <tr>
@@ -53,18 +108,13 @@ export default function TripsTable({ trips, showOrder = true }: { trips: Trip[];
               <td className="num">{fmtNum(t.unloaded_t, 3)}</td>
               <td><Badge code={t.status}>{t.status_display}</Badge></td>
               <td className="whitespace-nowrap">
-                {t.delivered_at ? (
-                  <span className="text-quiet">{fmtDateTime(t.delivered_at)}</span>
-                ) : t.eta ? (
-                  <span title="Очікуваний час прибуття">≈ {fmtDateTime(t.eta)}</span>
-                ) : (
-                  "—"
-                )}
+                <Arrival t={t} />
               </td>
             </tr>
           ))}
         </tbody>
       </table>
     </div>
+    </>
   );
 }
