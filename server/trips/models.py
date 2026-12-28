@@ -138,6 +138,9 @@ class Trip(models.Model):
         a, order = self.allocation, self.allocation.order
         errors = []
         if self._state.adding:
+            # Підписаний договір — достатня умова: чекати, доки розподілять увесь обсяг, не треба
+            if order.status in (order.Status.COMPLETED, order.Status.CANCELLED):
+                errors.append(f"Замовлення {order.get_status_display().lower()}: нові рейси не плануються.")
             if a.contract_status != Allocation.ContractStatus.SIGNED:
                 errors.append("Рейси можна планувати лише після підписання договору-заявки обома сторонами.")
             used = a.trips_set.exclude(status=self.Status.CANCELLED).count()

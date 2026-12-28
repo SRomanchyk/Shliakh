@@ -166,7 +166,8 @@ export default function OrderView() {
                             Підписати{isCustomer ? " як замовник" : " як перевізник"}
                           </button>
                         )}
-                        {mine && a.contract_status === "signed" && ["in_progress", "contracting"].includes(o.status) && (
+                        {/* Підписаний договір — уже можна планувати рейси, навіть якщо решту обсягу ще не розподілено */}
+                        {mine && a.contract_status === "signed" && !["completed", "cancelled"].includes(o.status) && (
                           <button className="btn-secondary" onClick={() => setAssigning(assigning === a.id ? null : a.id)}>
                             {assigning === a.id ? "Сховати" : "Призначити рейс"}
                           </button>
