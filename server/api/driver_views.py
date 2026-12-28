@@ -302,11 +302,28 @@ def _by_phone(phone: str) -> tuple[str, str]:
     return ("phone", phone)
 
 
+def _sms_off():
+    """SMS не підключено (заглушка): коду не буде, тож і запит не приймаємо — пояснюємо, що робити.
+    403, а не 503: це не збій сервера (503 падав би в журнал помилок і листом адміністраторам)."""
+    return Response({"detail": driver_login.SMS_OFF_TEXT, "sms": False}, status=status.HTTP_403_FORBIDDEN)
+
+
+@api_view(["GET"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def driver_login_status(request):
+    """Що показати на /driver: форму входу за номером (sms: true) чи пораду попросити посилання."""
+    enabled = driver_login.sms_login_enabled()
+    return Response({"sms": enabled, "detail": None if enabled else driver_login.SMS_OFF_TEXT})
+
+
 @api_view(["POST"])
 @authentication_classes([])
 @permission_classes([AllowAny])
 def driver_login_request(request):
     """Крок 1: номер телефону → SMS з кодом. Відповідь однакова, чи є номер у базі, чи ні."""
+    if not driver_login.sms_login_enabled():
+        return _sms_off()
     phone = driver_login.normalize_phone(request.data.get("phone"))
     if phone is None:
         return Response({"phone": [BAD_PHONE]}, status=status.HTTP_400_BAD_REQUEST)
@@ -324,6 +341,8 @@ def driver_login_request(request):
 @permission_classes([AllowAny])
 def driver_login_verify(request):
     """Крок 2: номер і код → особисте посилання водія /d/<токен>."""
+    if not driver_login.sms_login_enabled():
+        return _sms_off()
     phone = driver_login.normalize_phone(request.data.get("phone"))
     if phone is None:
         return Response({"phone": [BAD_PHONE]}, status=status.HTTP_400_BAD_REQUEST)

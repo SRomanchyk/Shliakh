@@ -6,6 +6,7 @@ from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.test import TestCase
+from django.utils import timezone
 
 from trips.models import Trip
 
@@ -53,7 +54,7 @@ class TrackingTests(TestCase):
 
         # Після вивантаження карта ховається
         trip = link.trip
-        Trip.objects.filter(pk=trip.pk).update(status="delivered")
+        Trip.objects.filter(pk=trip.pk).update(status="delivered", delivered_at=timezone.now())
         data = self.client.get(f"/api/tracking/{link.token}/").json()
         self.assertFalse(data["visible"])
         self.assertEqual(data["track"], [])
@@ -77,7 +78,6 @@ class TrackingTests(TestCase):
     def test_public_events_hide_free_text(self):
         """Аудит безпеки: причина затримки, опис інциденту, примітки й фото — не для сторонніх за посиланням."""
         from trips.models import TripEvent
-        from django.utils import timezone
         link = ShareLink.objects.get(trip__tractor__plate="BH2731EK", trip__status="in_transit")
         trip = link.trip
         now = timezone.now()

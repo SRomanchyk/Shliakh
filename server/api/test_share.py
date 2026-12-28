@@ -1,16 +1,18 @@
 """«Поділитися трекінгом» з кабінету (П-6)."""
 
+import datetime
 import io
 
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 
 from audit.models import AuditEntry
 from companies.models import Membership
 from tracking.models import ShareLink
-from trips.models import Trip
+from trips.models import Trip, TripEvent
 
 
 class ShareTrackingTests(TestCase):
@@ -67,3 +69,104 @@ class ShareTrackingTests(TestCase):
         self.assertEqual(r.status_code, 403)
         self.assertIn("завантаження", r.json()["detail"])
         self.assertFalse(self.client.get(self.url(planned)).json()["can_share"])
+
+
+class ShareLinkLifetimeTests(TestCase):
+    """Посилання гасне через 3 дні після доставки чи скасування; його можна відкликати (рішення 28.12.2026)."""
+
+    @classmethod
+    def setUpTestData(cls):
+        call_command("load_demo_trips", stdout=io.StringIO())
+        cls.trip = Trip.objects.filter(status=Trip.Status.IN_TRANSIT).select_related("allocation__order").first()
+        ShareLink.objects.filter(trip=cls.trip).delete()
+        cls.customer = cls.trip.order.customer
+        cls.carrier = cls.trip.allocation.carrier
+
+    def setUp(self):
+        self.link = ShareLink.objects.create(trip=self.trip)
+
+    def login(self, company):
+        self.client.force_login(Membership.objects.filter(company=company, is_active=True).first().user)
+
+    def public(self, token=None):
+        return self.client.get(f"/api/tracking/{token or self.link.token}/")
+
+    def deliver(self, days_ago):
+        Trip.objects.filter(pk=self.trip.pk).update(
+            status=Trip.Status.DELIVERED, delivered_at=timezone.now() - datetime.timedelta(days=days_ago))
+        self.link.refresh_from_db()
+
+    def test_works_during_trip_and_three_days_after_delivery(self):
+        self.assertIsNone(self.link.expires_at())
+        self.assertEqual(self.public().status_code, 200)
+        self.deliver(days_ago=2)
+        self.assertFalse(self.link.is_expired())
+        self.assertEqual(self.public().status_code, 200)
+        self.login(self.customer)
+        state = self.client.get(reverse("api:trip-share", args=[self.trip.pk])).json()
+        self.assertEqual(state["path"], self.link.path)  # картка ще показує посилання й до коли діє
+        self.assertTrue(state["can_revoke"])
+        self.assertFalse(state["can_share"])
+        self.assertIsNotNone(state["expires_at"])
+
+    def test_closed_after_three_days(self):
+        self.deliver(days_ago=3)
+        self.assertTrue(self.link.is_expired())
+        self.client.logout()
+        r = self.public()
+        self.assertEqual(r.status_code, 410)
+        self.assertTrue(r.json()["closed"])
+        self.assertIn("Рейс завершено", r.json()["detail"])
+        self.assertNotIn("ttn", r.json())  # жодних даних рейсу
+        self.login(self.customer)
+        state = self.client.get(reverse("api:trip-share", args=[self.trip.pk])).json()
+        self.assertEqual((state["path"], state["can_revoke"]), (None, False))
+
+    @override_settings(TRACKING_LINK_DAYS_AFTER_CLOSE=1)
+    def test_days_from_setting(self):
+        self.deliver(days_ago=1)
+        self.assertEqual(self.public().status_code, 410)
+
+    def test_cancelled_trip_closes_too(self):
+        TripEvent.objects.create(trip=self.trip, kind=TripEvent.Kind.STATUS, status=Trip.Status.CANCELLED,
+                                 at=timezone.now() - datetime.timedelta(days=4))
+        Trip.objects.filter(pk=self.trip.pk).update(status=Trip.Status.CANCELLED, delivered_at=None)
+        self.assertEqual(self.public().status_code, 410)
+
+    def test_revoke_then_create_new(self):
+        old = self.link.token
+        self.login(self.customer)
+        r = self.client.delete(reverse("api:trip-share", args=[self.trip.pk]))
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual((r.json()["path"], r.json()["can_revoke"]), (None, False))
+        self.assertTrue(AuditEntry.objects.filter(action="share_link_revoked", object_id=str(self.trip.pk)).exists())
+        self.client.logout()
+        r = self.public(old)
+        self.assertEqual(r.status_code, 404)
+        self.assertIn("відкликали", r.json()["detail"])
+        self.login(self.customer)
+        new = self.client.post(reverse("api:trip-share", args=[self.trip.pk])).json()["path"]
+        self.assertNotIn(old, new)
+        self.client.logout()
+        self.assertEqual(self.public(new.strip("/").split("/")[-1]).status_code, 200)
+
+    def test_carrier_and_outsider_cannot_revoke(self):
+        self.login(self.carrier)
+        self.assertEqual(self.client.delete(reverse("api:trip-share", args=[self.trip.pk])).status_code, 403)
+        outsider = Membership.objects.exclude(
+            company__in=[self.customer, self.trip.order.shipper, self.trip.order.consignee, self.carrier]
+        ).filter(is_active=True).first().user
+        self.client.force_login(outsider)
+        self.assertEqual(self.client.delete(reverse("api:trip-share", args=[self.trip.pk])).status_code, 404)
+        self.assertTrue(ShareLink.objects.filter(pk=self.link.pk).exists())
+
+    def test_unknown_token_json_404(self):
+        r = self.public("no-such-token")
+        self.assertEqual(r.status_code, 404)
+        self.assertTrue(r.json()["closed"])
+
+    def test_old_server_address_redirects_even_when_closed(self):
+        self.deliver(days_ago=5)
+        r = self.client.get(f"/t/{self.link.token}/")
+        self.assertEqual(r.status_code, 302)
+        self.assertTrue(r["Location"].endswith(f"/t/{self.link.token}"))

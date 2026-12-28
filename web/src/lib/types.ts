@@ -449,7 +449,8 @@ export type Point = {
 };
 
 /** Публічне посилання на трекінг рейсу для стороннього складу (П-6). */
-export type TripShare = { path: string | null; can_share: boolean };
+/** Посилання на трекінг (П-6): діюче посилання, до коли діє (null — рейс триває), чи можна створити й відкликати. */
+export type TripShare = { path: string | null; expires_at: string | null; can_share: boolean; can_revoke: boolean };
 
 /** Контрагент (С-5): компанія зі спільними угодами. Лише реквізити для партнера, без IBAN. */
 export type Counterparty = {

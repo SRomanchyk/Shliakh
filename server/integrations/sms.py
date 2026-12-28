@@ -29,6 +29,9 @@ class SmsGateway:
     """Інтерфейс SMS-шлюзу."""
 
     name = "base"
+    # Чи справді доходить SMS до людини. Заглушка — ні: тоді вхід водія за кодом вимкнено (fleet/login.py),
+    # і сторінка /driver радить попросити посилання в диспетчера.
+    delivers = True
 
     def send(self, phone: str, text: str) -> SmsResult:  # pragma: no cover - інтерфейс
         raise NotImplementedError
@@ -40,6 +43,7 @@ class StubSms(SmsGateway):
     Останні повідомлення лишаються в пам'яті (``outbox``) — для тестів."""
 
     name = "stub"
+    delivers = False
     outbox: deque = deque(maxlen=20)
 
     def send(self, phone: str, text: str) -> SmsResult:

@@ -1,6 +1,6 @@
 """Сповіщення (С-4): мої сповіщення, лічильник непрочитаних, позначка «прочитано», налаштування e-mail.
 
-Лише власні сповіщення користувача. Працює й для заблокованої компанії: прочитати сповіщення —
+Лише власні сповіщення користувача й лише від компаній, де він працює зараз. Працює й для заблокованої компанії: прочитати сповіщення —
 не зміна даних угоди, тому центральна перевірка NotBlocked тут не потрібна.
 """
 
@@ -13,13 +13,17 @@ from rest_framework.response import Response
 
 from notifications.models import Notification, NotificationSettings
 
+from . import access
 from .pagination import page_of
 
 LIMIT = 50
 
 
 def _mine(request):
-    return Notification.objects.filter(user=request.user)
+    """Свої сповіщення лише від компаній, де людина досі працює. Звільненому чи вимкненому працівникові
+    старі сповіщення (тексти про рейси, суми) більше не видно (рішення 28.12.2026); нові й так не
+    створюються (notifications.services.recipients)."""
+    return Notification.objects.filter(user=request.user, company_id__in=access.company_ids(request.user))
 
 
 def _unread(request) -> int:

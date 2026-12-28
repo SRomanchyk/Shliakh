@@ -113,6 +113,13 @@ PASSWORD_RESET_TIMEOUT = 24 * 60 * 60
 # Адреса кабінетів для посилань у листах (підтвердження пошти, новий пароль, запрошення).
 SITE_URL = env.str('SITE_URL', default='http://localhost:3000')
 
+# Вхід у кабінет діє 7 днів від входу (рішення 28.12.2026); потім — увійти знову. Вихід і зміна пароля
+# завершують вхід одразу. Скільки днів — DJANGO_SESSION_DAYS у .env.
+SESSION_COOKIE_AGE = env.int('DJANGO_SESSION_DAYS', default=7) * 24 * 60 * 60
+
+# Публічне посилання на трекінг (П-6) перестає діяти через стільки днів після доставки чи скасування рейсу.
+TRACKING_LINK_DAYS_AFTER_CLOSE = env.int('TRACKING_LINK_DAYS_AFTER_CLOSE', default=3)
+
 AUTH_PASSWORD_VALIDATORS = [
     {
         'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator',

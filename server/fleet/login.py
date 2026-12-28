@@ -10,6 +10,10 @@
 двічі в одного), вхід за кодом неможливий: на номер іде SMS «зверніться до диспетчера», а диспетчер може
 видати посилання з кабінету. Інакше ми б мусили вгадувати, чиї рейси показати.
 
+Доки SMS-шлюз — заглушка (INTEGRATION_SMS_BACKEND=stub, справжніх SMS немає, рішення 28.12.2026), вхід
+за кодом вимкнено: sms_login_enabled() — False, сервер не приймає запит коду, а сторінка /driver радить
+попросити посилання в диспетчера. Підключать справжній шлюз — вхід за кодом повернеться сам.
+
 Налаштування (необов'язкові, читаються через getattr): DRIVER_LOGIN_CODE_MINUTES (10),
 DRIVER_LOGIN_MAX_ATTEMPTS (5), DRIVER_SESSION_DAYS (30, див. DriverAccess).
 """
@@ -35,6 +39,17 @@ from .models import Driver, DriverAccess, DriverLoginCode
 log = logging.getLogger(__name__)
 
 CODE_LENGTH = 6
+
+SMS_OFF_TEXT = ("Вхід за номером телефону поки не працює: SMS ще не підключено. "
+                "Попросіть посилання у свого диспетчера: він надішле його у Viber чи Telegram.")
+
+
+def sms_login_enabled() -> bool:
+    """Чи можна входити за кодом з SMS: лише коли підключено шлюз, що справді надсилає SMS."""
+    try:
+        return bool(getattr(get_sms(), "delivers", True))
+    except IntegrationError:  # справжній шлюз обрано, але не налаштовано (немає ключа)
+        return False
 
 
 def code_minutes() -> int:

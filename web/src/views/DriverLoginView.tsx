@@ -3,14 +3,19 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Logo from "@/components/Logo";
-import { api, ApiError } from "@/lib/api";
+import { api, ApiError, useApi } from "@/lib/api";
 import { loadDriverToken, saveDriverToken } from "@/lib/driverSession";
 
 const RESEND_AFTER_S = 60;
 
-/** П-5. Вхід водія: номер телефону → код з SMS → «Мої рейси» (/d/<посилання>). Мобільна сторінка. */
+type LoginStatus = { sms: boolean; detail: string | null };
+
+/** П-5. Вхід водія: номер телефону → код з SMS → «Мої рейси» (/d/<посилання>). Мобільна сторінка.
+ *  Доки SMS не підключено (заглушка на сервері), форми немає: водій просить посилання в диспетчера. */
 export default function DriverLoginView() {
   const router = useRouter();
+  const { data: status, error: statusError } = useApi<LoginStatus>("driver-login");
+  const [smsOff, setSmsOff] = useState<string | null>(null);
   const [step, setStep] = useState<"phone" | "code">("phone");
   const [phone, setPhone] = useState("+380");
   const [code, setCode] = useState("");
@@ -47,7 +52,8 @@ export default function DriverLoginView() {
       setSentAt(t);
       setNow(t);
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Немає зв’язку із сервером. Перевірте інтернет.");
+      if (e instanceof ApiError && (e.data as { sms?: boolean } | undefined)?.sms === false) setSmsOff(e.message);
+      else setError(e instanceof ApiError ? e.message : "Немає зв’язку із сервером. Перевірте інтернет.");
     } finally {
       setBusy(false);
     }
@@ -77,7 +83,15 @@ export default function DriverLoginView() {
       <div className="flex flex-col gap-4 p-4">
         <h1 className="text-[20px] font-semibold">Вхід для водія</h1>
 
-        {step === "phone" ? (
+        {!status && !statusError ? (
+          <p className="text-quiet">Завантаження…</p>
+        ) : smsOff || status?.sms === false ? (
+          <div role="status" className="flex flex-col gap-3 rounded-lg border border-edge bg-white p-4">
+            <p className="text-[17px] font-semibold">Попросіть посилання у свого диспетчера: він надішле його у Viber чи Telegram.</p>
+            <p>Відкрийте посилання на цьому телефоні — і одразу побачите свої рейси. Пароль чи код не потрібні.</p>
+            <p className="text-[13px] text-quiet">Вхід за номером телефону й кодом з SMS поки не працює.</p>
+          </div>
+        ) : step === "phone" ? (
           <form
             className="flex flex-col gap-3"
             onSubmit={(e) => {
@@ -124,9 +138,11 @@ export default function DriverLoginView() {
           </form>
         )}
 
-        <p className="border-t border-line pt-3 text-[13px] text-quiet">
-          Не приходить SMS? Попросіть диспетчера надіслати вам особисте посилання — за ним теж можна увійти.
-        </p>
+        {status?.sms && !smsOff && (
+          <p className="border-t border-line pt-3 text-[13px] text-quiet">
+            Не приходить SMS? Попросіть диспетчера надіслати вам особисте посилання — за ним теж можна увійти.
+          </p>
+        )}
       </div>
     </main>
   );
