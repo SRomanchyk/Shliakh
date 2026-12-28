@@ -26,9 +26,9 @@ const EMPTY: Form = {
 
 function Row({ label, error, children, hint }: { label: string; error?: string; children: React.ReactNode; hint?: string }) {
   return (
-    <label className="grid grid-cols-[170px_1fr] items-start gap-3 py-1">
-      <span className="label pt-1.5">{label}</span>
-      <span className="flex flex-col gap-0.5">
+    <label className="grid grid-cols-1 items-start gap-1 py-1 sm:grid-cols-[170px_minmax(0,1fr)] sm:gap-3">
+      <span className="label sm:pt-1.5">{label}</span>
+      <span className="flex min-w-0 flex-col gap-0.5">
         {children}
         {hint && !error && <span className="text-[11px] text-quiet">{hint}</span>}
         {error && <span className="text-[12px] text-red-700">{error}</span>}

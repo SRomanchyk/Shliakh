@@ -82,6 +82,32 @@
   .badge {
     @apply inline-flex h-5 items-center rounded-full px-2 text-[11px] font-semibold whitespace-nowrap;
   }
+
+  /* Телефон і планшет: пальцем у кнопку 28 px не влучити.
+     На сенсорних екранах кнопки й поля — 40 px заввишки; на телефоні аркуші щільніші,
+     а шрифт полів 16 px, щоб iPhone не збільшував сторінку при введенні. */
+  @media (pointer: coarse) {
+    .btn,
+    .btn-secondary,
+    .field:not(textarea) {
+      height: 2.5rem;
+    }
+    .btn,
+    .btn-secondary {
+      padding-inline: 0.875rem;
+    }
+  }
+  @media (max-width: 639px) {
+    .field {
+      font-size: 16px;
+    }
+    .sheet {
+      padding: 0.75rem;
+    }
+    .control-panel {
+      padding-inline: 0.75rem;
+    }
+  }
 }
 
 /* Друк документів (ТТН, акт, договір-заявка): аркуш А4, білий фон */

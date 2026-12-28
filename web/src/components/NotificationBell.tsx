@@ -89,7 +89,7 @@ export default function NotificationBell() {
         aria-haspopup="true"
         aria-expanded={open}
         aria-label={unread ? `Сповіщення: ${unread} непрочитаних` : "Сповіщення"}
-        className="relative flex h-7 w-8 items-center justify-center rounded text-white hover:bg-plum-dark"
+        className="relative flex h-10 w-10 items-center justify-center rounded text-white hover:bg-plum-dark lg:h-7 lg:w-8"
       >
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
           <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
@@ -103,23 +103,23 @@ export default function NotificationBell() {
       </button>
 
       {open && (
-        <div className="absolute right-0 z-[1100] mt-1 w-96 max-w-[90vw] rounded border border-neutral-300 bg-white text-[13px] text-neutral-900 shadow-lg">
+        <div className="fixed inset-x-2 top-12 z-[1100] rounded border sm:absolute sm:inset-x-auto sm:top-auto sm:right-0 sm:mt-1 sm:w-96 sm:max-w-[90vw] border-neutral-300 bg-white text-[13px] text-neutral-900 shadow-lg">
           <div className="flex items-center border-b border-neutral-200 px-3 py-1.5">
             <span className="font-semibold">Сповіщення</span>
             {unread > 0 && (
-              <button onClick={readAll} className="ml-auto text-[12px] text-teal hover:underline">
+              <button onClick={readAll} className="ml-auto text-[12px] text-teal hover:underline pointer-coarse:py-2">
                 Позначити всі прочитаними
               </button>
             )}
           </div>
-          <ul className="max-h-96 overflow-y-auto">
+          <ul className="max-h-[calc(100dvh-8rem)] overflow-y-auto sm:max-h-96">
             {items === null && <li className="px-3 py-4 text-quiet">Завантаження…</li>}
             {items?.length === 0 && <li className="px-3 py-4 text-quiet">Сповіщень поки немає.</li>}
             {items?.map((n) => (
               <li key={n.id}>
                 <button
                   onClick={() => follow(n)}
-                  className={`block w-full border-b border-neutral-100 px-3 py-2 text-left hover:bg-neutral-50 ${n.read_at ? "text-neutral-600" : ""} ${n.urgent ? "border-l-4 border-l-red-600 bg-red-50" : ""}`}
+                  className={`block w-full border-b border-neutral-100 px-3 py-2 text-left pointer-coarse:py-3 hover:bg-neutral-50 ${n.read_at ? "text-neutral-600" : ""} ${n.urgent ? "border-l-4 border-l-red-600 bg-red-50" : ""}`}
                 >
                   <span className="flex items-center gap-2 text-[11px] text-quiet">
                     {!n.read_at && <span className="h-2 w-2 rounded-full bg-teal" aria-label="Непрочитане" />}
@@ -135,7 +135,7 @@ export default function NotificationBell() {
           <Link
             href="/cabinet/notifications"
             onClick={() => setOpen(false)}
-            className="block px-3 py-1.5 text-center text-[12px] text-teal hover:bg-neutral-50"
+            className="block px-3 py-1.5 text-center text-[12px] text-teal hover:bg-neutral-50 pointer-coarse:py-3"
           >
             Усі сповіщення й налаштування
           </Link>

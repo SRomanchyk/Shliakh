@@ -46,8 +46,8 @@ export default function CompanyForm({ company, onClose, onSaved }: { company: Co
         <span className="pt-1.5 font-semibold tabular-nums">{company.code}</span>
       </Row>
       {/* Поза <label> рядка: клік по підпису не має запускати платний запит до реєстру. */}
-      <div className="grid grid-cols-[170px_1fr] gap-3 pb-1">
-        <span />
+      <div className="grid grid-cols-1 gap-3 pb-1 sm:grid-cols-[170px_minmax(0,1fr)]">
+        <span className="hidden sm:block" />
         <span className="flex flex-col items-start gap-0.5">
           <button type="button" className="btn-secondary" disabled={registry.busy || f.busy} onClick={fillFromRegistry}>
             {registry.busy ? "Шукаю…" : "Заповнити з ЄДР"}
