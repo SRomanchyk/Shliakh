@@ -21,7 +21,7 @@ type Editing =
   | { kind: "trailer-couplings"; item?: TrailerCoupling };
 
 const EditBtn = ({ onClick }: { onClick: () => void }) => (
-  <CanDo hide>
+  <CanDo hide action="fleet">
     <button className="btn-secondary h-6 px-2 text-[12px] pointer-coarse:h-9 pointer-coarse:px-3" onClick={onClick}>Змінити</button>
   </CanDo>
 );
@@ -72,7 +72,7 @@ function DriverApp({ d, onChange }: { d: Driver; onChange: () => void }) {
           <span className="text-quiet">посилання відкликано</span>
         )}
       </div>
-      <CanDo hide>
+      <CanDo hide action="trips">
         <div className="flex gap-2">
           <button className="btn-secondary h-6 px-2 text-[12px] pointer-coarse:h-9 pointer-coarse:px-3" onClick={invite} disabled={!d.is_active}>
             {d.app_access?.active ? "Нове посилання" : "Запросити"}
@@ -147,7 +147,7 @@ export default function FleetView() {
   return (
     <>
       <ControlPanel title="Автопарк">
-        <CanDo>
+        <CanDo action="fleet">
           {tab === "links" ? (
             <>
               <button className="btn" onClick={() => setEditing({ kind: "driver-assignments" })}>Водія на тягач</button>

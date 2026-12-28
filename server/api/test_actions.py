@@ -79,11 +79,11 @@ class DealFlowTests(TestCase):
 
     def test_catalog_lists_points_by_purpose(self):
         self.login(AGRO)
-        data = self.client.get(reverse("api:catalog")).json()
+        self.assertTrue(self.client.get(reverse("api:catalog")).json()["cargo_types"])
+        data = self.client.get(reverse("api:catalog-parties")).json()
         shipper_points = {p["id"] for c in data["shippers"] for p in c["points"]}
         self.assertIn(self.nyva_point.id, shipper_points)
         self.assertNotIn(self.terminal_point.id, shipper_points)
-        self.assertTrue(data["cargo_types"])
 
     # --- ринок і пропозиції ---
 

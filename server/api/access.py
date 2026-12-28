@@ -11,6 +11,7 @@ from django.db.models import Q, QuerySet
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import SAFE_METHODS, BasePermission
 
+from companies import roles as perm
 from companies.models import Company, Membership
 from fleet.models import Driver, DriverAssignment, Tractor, Trailer, TrailerCoupling
 from orders.models import Allocation, Offer, Order
@@ -46,6 +47,27 @@ def membership(user) -> Membership | None:
             Membership.objects.select_related("company").filter(user=user, is_active=True).first()
         )
     return user._shliakh_membership
+
+
+# --- Права за посадами (docs/roles-draft.md; правила — companies/roles.py) ------------------
+
+def can(user, action: str) -> bool:
+    """Чи дозволена користувачеві дія за його посадою (компанія з однієї людини може все)."""
+    return perm.allowed(membership(user), action)
+
+
+def require(user, action: str) -> None:
+    """Перевірка на сервері для кожної дії: без права за посадою — 403 з поясненням."""
+    if not can(user, action):
+        raise PermissionDenied(perm.DENIED[action])
+
+
+def sees_money(user) -> bool:
+    """Суми за рейси (фрахт, комісія, рахунки, простій у грн) бачать керівник, логіст і бухгалтер.
+    Диспетчер — ні (рішення 28.12.2026); ціну своєї пропозиції й бюджет на ринку бачить, щоб подати її."""
+    if not hasattr(user, "_shliakh_money"):
+        user._shliakh_money = can(user, perm.MONEY)
+    return user._shliakh_money
 
 
 NOT_ACCREDITED = "Доступно після акредитації: завантажте документи в розділі «Компанія»."
@@ -196,7 +218,9 @@ def visible_offers(user, order: Order) -> QuerySet[Offer]:
 
 
 def sees_freight_price(user, order: Order, allocation: Allocation | None = None) -> bool:
-    """Ціну фрахту бачить замовник повністю, перевізник — лише свою."""
+    """Ціну фрахту бачить замовник повністю, перевізник — лише свою; і лише ті посади, що бачать суми."""
+    if not sees_money(user):
+        return False
     ids = company_ids(user)
     if order.customer_id in ids:
         return True

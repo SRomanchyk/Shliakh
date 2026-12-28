@@ -26,7 +26,18 @@ export type Membership = {
   position: string;
   position_display: string;
   is_admin: boolean;
+  /** Позначка «має право підпису» (логіст підписує договір-заявку лише з нею). */
+  can_sign?: boolean;
+  /** Компанія з однієї працюючої людини: можна все, незалежно від посади. */
+  solo?: boolean;
+  /** Права за посадою (server/companies/roles.py). */
+  permissions?: Partial<Record<Permission, boolean>>;
 };
+
+/** Дії, право на які залежить від посади (docs/roles-draft.md). */
+export type Permission =
+  | "orders" | "offers" | "decide" | "sign" | "review" | "trips" | "trip_cancel" | "money" | "reserve"
+  | "fleet" | "points" | "documents" | "requisites" | "team";
 
 export type Me = {
   id: number;
@@ -98,11 +109,16 @@ export type Order = {
   progress: Progress;
   my_roles: Role[];
   carriers: string[];
-  /** Простої: безкоштовний час на кожній точці, год. */
-  free_hours: number;
-  /** Ставка простою понад норму, грн/год (0 — не оплачується); null — не видно (відправник, одержувач). */
-  idle_rate: number | null;
-} & Insurance;
+} & IdleTerms & Insurance;
+
+/** Умови простою замовлення — окремо для завантаження й вивантаження. Безкоштовний час, год;
+ * ставка понад норму, грн/год (0 — не оплачується; null — не видно: відправник, одержувач). */
+export type IdleTerms = {
+  loading_free_hours: number;
+  loading_idle_rate: number | null;
+  unloading_free_hours: number;
+  unloading_idle_rate: number | null;
+};
 
 export type Allocation = {
   id: number;
@@ -204,6 +220,9 @@ export type Ttn = {
 
 /** Простій на одній точці. over_hours — понад норму (повними чвертями години); null, поки машина ще на точці. */
 export type IdlePoint = {
+  /** Норма цієї точки: безкоштовний час, год, і ставка, грн/год (null — не видно). */
+  free_hours: number;
+  rate: number | null;
   arrived_at: string | null;
   departed_at: string | null;
   stay_min: number | null;
@@ -212,10 +231,8 @@ export type IdlePoint = {
   amount: number | null;
 };
 
-/** Простої рейсу. rate й amount — null для тих, хто не бачить ціни фрахту. final — обидва простої відомі. */
+/** Простої рейсу. Ставки й суми — null для тих, хто не бачить ціни фрахту. final — обидва простої відомі. */
 export type Idle = {
-  free_hours: number;
-  rate: number | null;
   loading: IdlePoint;
   unloading: IdlePoint;
   over_hours: number;
@@ -322,6 +339,8 @@ export type Review = {
   updated_at: string;
   editable_until: string;
   cargo_name: string;
+  /** Відповідь перевізника (одна на відгук) або null */
+  reply: { text: string; created_at: string } | null;
   // лише замовнику-автору й самому перевізнику
   customer?: string;
   ttn_number?: string;
@@ -333,10 +352,18 @@ export type TripReviewState = {
   can_write: boolean;
   can_edit: boolean;
   is_customer: boolean;
+  /** Перевізник рейсу може відповісти на відгук (ще не відповідав) */
+  can_reply: boolean;
   rating: CarrierRating;
 };
 
-export type CarrierReviews = { carrier: { id: number; title: string }; rating: CarrierRating; reviews: Review[] };
+export type CarrierReviews = {
+  carrier: { id: number; title: string };
+  rating: CarrierRating;
+  /** Це відгуки про мою компанію: можна відповідати */
+  can_reply: boolean;
+  reviews: Review[];
+};
 
 type VehicleBase = {
   id: number;
@@ -433,7 +460,8 @@ export type Point = {
 };
 
 /** Публічне посилання на трекінг рейсу для стороннього складу (П-6). */
-export type TripShare = { path: string | null; can_share: boolean };
+/** Посилання на трекінг (П-6): діюче посилання, до коли діє (null — рейс триває), чи можна створити й відкликати. */
+export type TripShare = { path: string | null; expires_at: string | null; can_share: boolean; can_revoke: boolean };
 
 /** Контрагент (С-5): компанія зі спільними угодами. Лише реквізити для партнера, без IBAN. */
 export type Counterparty = {
@@ -452,6 +480,7 @@ export type Counterparty = {
 
 export type CounterpartyDetail = Counterparty & {
   legal_address: string;
+  email: string;
   platform_roles: string[];
   reviews_visible: boolean;
   orders: {

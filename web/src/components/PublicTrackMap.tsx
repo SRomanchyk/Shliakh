@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { loadLeaflet, type L } from "@/lib/leaflet";
+import { GestureHint, useTwoFingerPan } from "./mapGestures";
 import type { PublicTracking } from "@/lib/types";
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[ch]!);
@@ -26,6 +27,9 @@ type Layers = { Lf: L; map: L; track: L; truck: L | null };
  *  Карта створюється один раз; при оновленні даних змінюються лише трек і машина, масштаб лишається. */
 export default function PublicTrackMap({ data }: { data: PublicTracking }) {
   const box = useRef<HTMLDivElement>(null);
+  const wrap = useRef<HTMLDivElement>(null);
+  const gestures = useTwoFingerPan();
+  const { attach, detach } = gestures;
   const layers = useRef<Layers | null>(null);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -38,6 +42,7 @@ export default function PublicTrackMap({ data }: { data: PublicTracking }) {
       .then((Lf) => {
         if (!alive || !box.current) return;
         const map = Lf.map(box.current, { scrollWheelZoom: false });
+        attach(map, wrap.current); // на телефоні — двома пальцями
         Lf.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
           maxZoom: 18,
           attribution: "© OpenStreetMap",
@@ -53,10 +58,11 @@ export default function PublicTrackMap({ data }: { data: PublicTracking }) {
       .catch((e: Error) => alive && setError(e.message));
     return () => {
       alive = false;
+      detach();
       layers.current?.map.remove();
       layers.current = null;
     };
-  }, [from.lat, from.lng, from.name, to.lat, to.lng, to.name]);
+  }, [from.lat, from.lng, from.name, to.lat, to.lng, to.name, attach, detach]);
 
   // Трек і машина — після кожного оновлення даних
   useEffect(() => {
@@ -74,8 +80,9 @@ export default function PublicTrackMap({ data }: { data: PublicTracking }) {
   }, [ready, data.track, data.visible, data.tractor]);
 
   return (
-    <div className="relative h-[320px] overflow-hidden rounded border border-line md:h-[420px]">
+    <div ref={wrap} className="relative h-[320px] overflow-hidden rounded border border-line md:h-[420px]">
       <div ref={box} className="h-full w-full" aria-label="Карта рейсу" />
+      <GestureHint show={gestures.hint} />
       {error && <p className="absolute inset-0 flex items-center justify-center bg-white/80 p-4 text-center text-red-700">{error}</p>}
     </div>
   );

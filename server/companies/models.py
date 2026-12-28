@@ -118,6 +118,11 @@ class Membership(models.Model):
         "адміністратор компанії", default=False,
         help_text="Може запрошувати колег і змінювати їхні права",
     )
+    can_sign = models.BooleanField(
+        "має право підпису", default=False,
+        help_text="Логіст підписує договір-заявку лише з цією позначкою (ставить адміністратор компанії). "
+                  "Керівник підписує завжди.",
+    )
     is_active = models.BooleanField("доступ активний", default=True)
     created_at = models.DateTimeField("додано", auto_now_add=True)
 

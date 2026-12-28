@@ -36,6 +36,8 @@ export default function PublicTrackingView() {
   const { token } = useParams<{ token: string }>();
   const [data, setData] = useState<PublicTracking | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Посилання не діє (відкликали або минуло 3 дні після доставки): дані рейсу більше не показуємо
+  const [closed, setClosed] = useState<string | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -48,9 +50,15 @@ export default function PublicTrackingView() {
         }
       } catch (e) {
         if (!alive) return;
+        // Посилання закрито — ховаємо дані й більше не питаємо сервер
+        if (e instanceof ApiError && (e.status === 404 || e.status === 410)) {
+          setData(null);
+          setClosed(e.message || "Посилання не діє. Попросіть нове посилання у відправника чи одержувача.");
+          window.clearInterval(timer);
+          return;
+        }
         // Немає мережі — лишаємо показані дані й пробуємо наступного разу
-        if (e instanceof ApiError && e.status === 404) setError("Посилання не знайдено. Перевірте адресу або попросіть нове посилання.");
-        else setError((prev) => prev ?? "Немає зв’язку із сервером. Спробуємо ще раз за хвилину.");
+        setError((prev) => prev ?? "Немає зв’язку із сервером. Спробуємо ще раз за хвилину.");
       }
     };
     load();
@@ -60,6 +68,20 @@ export default function PublicTrackingView() {
       window.clearInterval(timer);
     };
   }, [token]);
+
+  if (closed) {
+    return (
+      <>
+        <Header />
+        <main className="mx-auto max-w-5xl p-4">
+          <section role="status" className="sheet flex flex-col gap-1">
+            <h1 className="text-[17px] font-semibold text-plum">Посилання більше не діє</h1>
+            <p>{closed}</p>
+          </section>
+        </main>
+      </>
+    );
+  }
 
   if (!data) {
     return (

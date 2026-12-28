@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { loadLeaflet, type L } from "@/lib/leaflet";
+import { GestureHint, useTwoFingerPan } from "./mapGestures";
 
 const round6 = (n: number) => Math.round(n * 1e6) / 1e6; // сервер зберігає 6 знаків після коми
 
@@ -34,6 +35,9 @@ export default function MapPicker({
   height?: number;
 }) {
   const box = useRef<HTMLDivElement>(null);
+  const wrap = useRef<HTMLDivElement>(null);
+  const gestures = useTwoFingerPan();
+  const { attach, detach } = gestures;
   const mapRef = useRef<L>(null);
   const markerRef = useRef<L>(null);
   const pickRef = useRef(onPick);
@@ -51,6 +55,7 @@ export default function MapPicker({
       .then((Lf) => {
         if (!alive || !box.current) return;
         const map = Lf.map(box.current, { scrollWheelZoom: true });
+        attach(map, wrap.current); // на телефоні — двома пальцями; дотик одним пальцем вибирає місце
         Lf.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 18, attribution: "© OpenStreetMap" }).addTo(map);
         const start = startRef.current;
         if (start) map.setView(start, 13);
@@ -63,11 +68,12 @@ export default function MapPicker({
 
     return () => {
       alive = false;
+      detach();
       if (mapRef.current) mapRef.current.remove();
       mapRef.current = null;
       markerRef.current = null;
     };
-  }, []);
+  }, [attach, detach]);
 
   // Мітка йде за значенням (клік, перетягування або ручне введення координат)
   useEffect(() => {
@@ -79,8 +85,9 @@ export default function MapPicker({
   }, [lat, lng]);
 
   return (
-    <div className="relative overflow-hidden rounded border border-line" style={{ height: `clamp(220px, 50dvh, ${height}px)` }}>
+    <div ref={wrap} className="relative overflow-hidden rounded border border-line" style={{ height: `clamp(220px, 50dvh, ${height}px)` }}>
       <div ref={box} className="h-full w-full cursor-crosshair" aria-label="Карта: клацніть, щоб вибрати місце" />
+      <GestureHint show={gestures.hint} />
       {error && <p className="absolute inset-0 flex items-center justify-center bg-white/80 text-red-700">{error}</p>}
     </div>
   );

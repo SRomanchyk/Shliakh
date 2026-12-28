@@ -16,7 +16,17 @@ from integrations.sms import StubSms
 PHONE = "+380671234567"
 
 
-@override_settings(INTEGRATION_SMS_BACKEND="stub")
+class OutboxSms(StubSms):
+    """Як справжній шлюз (SMS «доходять»), але текст лише в пам'яті: з ним вхід за кодом увімкнено."""
+
+    name = "test-outbox"
+    delivers = True
+
+
+REAL_SMS = "api.test_driver_login.OutboxSms"
+
+
+@override_settings(INTEGRATION_SMS_BACKEND=REAL_SMS)
 class DriverLoginTests(TestCase):
     @classmethod
     def setUpTestData(cls):
@@ -226,6 +236,54 @@ class DriverLoginTests(TestCase):
         self.assertIsNone(DriverAccess.objects.get().expires_at)
         self.assertEqual(self.client.get(reverse("api:driver-home", args=[token])).status_code, 200)
         self.assertIsNone(DriverAccess.objects.get().expires_at)
+
+
+@override_settings(INTEGRATION_SMS_BACKEND="stub")
+class SmsNotConnectedTests(TestCase):
+    """SMS відкладено (рішення 28.12.2026): із заглушкою вхід за кодом вимкнено, /driver радить посилання."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.driver = driver(carrier())
+        cls.driver.phone = PHONE
+        cls.driver.save()
+
+    def setUp(self):
+        cache.clear()
+        self.addCleanup(cache.clear)
+        StubSms.outbox.clear()
+
+    def test_status_says_ask_dispatcher(self):
+        data = self.client.get(reverse("api:driver-login-status")).json()
+        self.assertFalse(data["sms"])
+        self.assertIn("Viber чи Telegram", data["detail"])
+        self.assertIn("диспетчер", data["detail"])
+
+    def test_request_and_verify_refused_without_sending(self):
+        r = self.client.post(reverse("api:driver-login-request"), {"phone": PHONE}, content_type="application/json")
+        self.assertEqual(r.status_code, 403)
+        self.assertIn("Viber чи Telegram", r.json()["detail"])
+        self.assertEqual(len(StubSms.outbox), 0)
+        self.assertFalse(DriverLoginCode.objects.exists())
+        r = self.client.post(reverse("api:driver-login-verify"), {"phone": PHONE, "code": "123456"},
+                             content_type="application/json")
+        self.assertEqual(r.status_code, 403)
+        self.assertFalse(DriverAccess.objects.exists())
+
+    def test_dispatcher_link_still_works(self):
+        token = DriverAccess.issue(self.driver)
+        self.assertEqual(self.client.get(reverse("api:driver-home", args=[token])).status_code, 200)
+
+    def test_real_gateway_without_key_counts_as_off(self):
+        with override_settings(INTEGRATION_SMS_BACKEND="turbosms", TURBOSMS_API_TOKEN="", SMS_SENDER_NAME=""):
+            self.assertFalse(self.client.get(reverse("api:driver-login-status")).json()["sms"])
+
+    @override_settings(INTEGRATION_SMS_BACKEND=REAL_SMS)
+    def test_real_gateway_turns_code_login_back_on(self):
+        self.assertTrue(self.client.get(reverse("api:driver-login-status")).json()["sms"])
+        r = self.client.post(reverse("api:driver-login-request"), {"phone": PHONE}, content_type="application/json")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(len(StubSms.outbox), 1)
 
 
 class StubSmsTests(TestCase):

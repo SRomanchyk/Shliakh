@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, ApiError } from "./api";
-import type { Company, Me, Membership } from "./types";
+import type { Company, Me, Membership, Permission } from "./types";
 
 /** Поля відповіді /api/me, які додав сервер для блокування (ОП-2). */
 type MeWithNotice = Me & {
@@ -91,6 +91,24 @@ export function useSession(): Session {
 export const BLOCKED_HINT = "Компанію заблоковано — лише перегляд";
 export const NOT_ACCREDITED_HINT = "Доступно після акредитації";
 
+/** Чому посаді не можна (тексти — як у відповіді сервера, server/companies/roles.py). */
+export const ROLE_HINTS: Record<Permission, string> = {
+  orders: "Замовлення створює керівник або логіст",
+  offers: "Пропозиції подає керівник, логіст або диспетчер",
+  decide: "Приймає пропозиції керівник або логіст",
+  sign: "Підписує керівник або логіст із правом підпису",
+  review: "Відгук залишає керівник або логіст",
+  trips: "Рейсами керує керівник, логіст або диспетчер",
+  trip_cancel: "Скасовує рейс керівник або логіст",
+  money: "Суми бачать керівник, логіст і бухгалтер",
+  reserve: "Резервує оплату керівник або бухгалтер",
+  fleet: "Автопарк змінює керівник, логіст або диспетчер",
+  points: "Точки змінює керівник, логіст або диспетчер",
+  documents: "Документи завантажує керівник, логіст або бухгалтер",
+  requisites: "Реквізити змінює лише адміністратор компанії",
+  team: "Колегами керує лише адміністратор компанії",
+};
+
 type Access = {
   /** Можна змінювати свої дані (автопарк, точки, реквізити, колеги) і робити кроки рейсу. */
   canWrite: boolean;
@@ -100,22 +118,40 @@ type Access = {
   writeHint: string | null;
   /** Чому не можна торгувати (null — можна). */
   tradeHint: string | null;
+  /** Чи дозволяє посада дію (компанія з однієї людини — завжди так). */
+  can: (action: Permission) => boolean;
+  /** Чи бачить посада суми за рейси (диспетчер — ні). */
+  seesMoney: boolean;
 };
 
 /** Одна перевірка для всіх кнопок: заблокована компанія лише переглядає, до акредитації — не торгує.
  * Сервер однаково відхилить заборонену дію; тут — щоб не показувати марних кнопок. */
 export function useAccess(): Access {
-  const { blocked, company } = useSession();
+  const { blocked, company, membership } = useSession();
   const writeHint = blocked ? BLOCKED_HINT : null;
   const tradeHint = writeHint ?? (company.accreditation === 0 ? NOT_ACCREDITED_HINT : null);
-  return { canWrite: !writeHint, canTrade: !tradeHint, writeHint, tradeHint };
+  const perms = membership.permissions;
+  // Старий сервер без прав за посадами — нічого не ховаємо: сервер однаково перевіряє.
+  const can = (action: Permission) => (perms ? perms[action] !== false : true);
+  return { canWrite: !writeHint, canTrade: !tradeHint, writeHint, tradeHint, can, seesMoney: can("money") };
 }
 
 /** Показати кнопку дії лише тоді, коли її можна виконати; інакше — тиху підказку чому.
- * trade — дія торгівлі (потрібна акредитація); hide — нічого не показувати замість кнопки. */
-export function CanDo({ trade = false, hide = false, children }: { trade?: boolean; hide?: boolean; children: React.ReactNode }) {
+ * trade — дія торгівлі (потрібна акредитація); action — право за посадою (docs/roles-draft.md);
+ * hide — нічого не показувати замість кнопки. */
+export function CanDo({
+  trade = false,
+  action,
+  hide = false,
+  children,
+}: {
+  trade?: boolean;
+  action?: Permission;
+  hide?: boolean;
+  children: React.ReactNode;
+}) {
   const a = useAccess();
-  const hint = trade ? a.tradeHint : a.writeHint;
+  const hint = (trade ? a.tradeHint : a.writeHint) ?? (action && !a.can(action) ? ROLE_HINTS[action] : null);
   if (!hint) return <>{children}</>;
   if (hide) return null;
   return (

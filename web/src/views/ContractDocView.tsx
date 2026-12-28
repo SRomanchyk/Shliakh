@@ -11,8 +11,10 @@ import type { Order } from "@/lib/types";
 type Party = { title: string; code: string; address: string; iban: string; bank: string; vat: string; phone: string; email: string };
 type Contract = {
   number: string; created_at: string; status: string; status_display: string; signed_at: string | null;
-  customer: Party; carrier: Party; order: Order; trips: number; volume_t: number; rate: number;
-  rate_unit_display: string; amount: number;
+  customer: Party; carrier: Party; order: Order; trips: number; volume_t: number;
+  /** null — посада не бачить сум (диспетчер, docs/roles-draft.md). */
+  rate: number | null;
+  rate_unit_display: string; amount: number | null;
 };
 
 function PartyBlock({ role, p }: { role: string; p: Party }) {
@@ -29,6 +31,8 @@ function PartyBlock({ role, p }: { role: string; p: Party }) {
 }
 
 /** Договір-заявка на перевезення частини замовлення (дані угоди; юридичний текст — від юриста). */
+
+const HIDDEN = "приховано: суми бачать керівник, логіст і бухгалтер";
 export default function ContractDocView() {
   const { id, alloc } = useParams<{ id: string; alloc: string }>();
   const { data: c, error, loading } = useApi<Contract>(`allocations/${alloc}/contract`);
@@ -56,14 +60,14 @@ export default function ContractDocView() {
         ["Період завантаження", fmtPeriod(o.date_from, o.date_to)],
         ["Тип кузова", `${o.body_display}${o.temperature ? `, ${o.temperature}` : ""}`],
         ["Кількість рейсів", `${c.trips} по ${fmtNum(o.trip_t, 3)} т (разом ${fmtNum(c.volume_t, 3)} т)`],
-        ["Ставка", `${fmtNum(c.rate)} ${unit} (${c.rate_unit_display})`],
-        ["Сума фрахту (план)", fmtUah(c.amount)],
+        ["Ставка", c.rate == null ? HIDDEN : `${fmtNum(c.rate)} ${unit} (${c.rate_unit_display})`],
+        ["Сума фрахту (план)", c.amount == null ? HIDDEN : fmtUah(c.amount)],
         ["Супровідні документи", o.accompanying_docs],
         ["Перевезення власним автопарком", "так, залучення субпідрядників заборонено правилами платформи"],
         ["Розрахунок за фактом", "за вагою на вивантаженні за талонами зважування (ТТН кожного рейсу)"],
-        ["Простій на точках", idleTerms(o.free_hours, o.idle_rate)],
+        ["Простій на точках", idleTerms(o)],
         ["Облік простою", "час — з кроків рейсу (прибуття й виїзд, на вивантаженні — до приймання), понад норму "
-          + "повними 15 хвилинами; оплата простою — окремим рядком у рахунку на фрахт, понад резерв оплати"],
+          + "повними 15 хвилинами; оплата простою — окремими рядками (завантаження й вивантаження) у рахунку на фрахт, понад резерв оплати"],
       ]} />
       <p className="mt-4 rounded border border-dashed border-neutral-400 p-2 text-[11px] text-neutral-700">
         Типові умови перевезення (строки оплати, відповідальність, страхування, форс-мажор) додаються з оферти

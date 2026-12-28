@@ -102,11 +102,15 @@ class DealEventsTests(NotificationTestBase):
         self.assertEqual(self.kinds(ZL), [K.CONTRACT_SIGNED])
         self.assertEqual(self.kinds(AGRO), [])
         Notification.objects.all().delete()
+        # у перевізника двоє: диспетчер договір не підписує (права за посадами), підписує керівник
         self.login(ZL)
+        self.assertEqual(self.post("allocation-sign", None, allocation).status_code, 403)
+        self.client.force_login(self.zl_colleague)
         self.post("allocation-sign", None, allocation)
         self.assertEqual(self.kinds(AGRO), [K.CONTRACT_SIGNED])
-        self.assertEqual(self.kinds(ZL), [])
-        self.assertEqual(self.kinds(self.zl_colleague.email), [K.CONTRACT_SIGNED])
+        self.assertEqual(self.kinds(ZL), [K.CONTRACT_SIGNED])
+        self.assertEqual(self.kinds(self.zl_colleague.email), [])
+        self.login(ZL)
         self.assertIn("обома сторонами", Notification.objects.get(user__email=AGRO).text)
 
         # рейс призначено → замовнику, відправнику, одержувачу; чужим — ні

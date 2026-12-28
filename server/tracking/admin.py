@@ -21,7 +21,7 @@ class PositionAdmin(admin.ModelAdmin):
 
 @admin.register(ShareLink)
 class ShareLinkAdmin(admin.ModelAdmin):
-    list_display = ["trip", "open_link", "created_at"]
+    list_display = ["trip", "open_link", "created_at", "valid_until"]
     search_fields = ["trip__ttn_number", "token"]
     autocomplete_fields = ["trip"]
     readonly_fields = ["open_link"]
@@ -31,6 +31,13 @@ class ShareLinkAdmin(admin.ModelAdmin):
         if not obj.pk:
             return "—"
         return format_html('<a href="{}" target="_blank">{}</a>', obj.path, obj.path)
+
+    @admin.display(description="діє до")
+    def valid_until(self, obj):
+        expires = obj.expires_at()
+        if expires is None:
+            return "рейс триває"
+        return f"{localtime(expires):%d.%m.%Y %H:%M}" + (" (не діє)" if obj.is_expired() else "")
 
     def get_urls(self):
         extra = [path("map/", self.admin_site.admin_view(self.map_view), name="tracking_map")]

@@ -1,6 +1,8 @@
 """Простої на завантаженні й вивантаженні: розрахунок, рядок у рахунку на фрахт, хто що бачить.
 
-Демо-умови (load_demo_orders): №1042 — 3 год безкоштовно на точці, 350 грн/год понад норму.
+Норма окрема для завантаження й вивантаження (рішення 28.12.2026).
+Демо-умови (load_demo_orders): №1042 — 3 год безкоштовно й 350 грн/год на обох точках;
+№1048 — завантаження 4 год і 400 грн/год, вивантаження 2 год і 500 грн/год.
 Демо-рейси (load_demo_trips): 1042/01 без простою; 1042/02 вантажилась 3 год 30 хв;
 1042/04 вивантажувалась 4 год 35 хв; 1042/09 зараз на завантаженні.
 """
@@ -93,7 +95,55 @@ class IdleTripTests(TestCase):
 
     def test_demo_terms(self):
         order = self.plain.order
-        self.assertEqual((order.free_hours, order.idle_rate), (Decimal(3), Decimal(350)))
+        self.assertEqual((order.loading_free_hours, order.loading_idle_rate), (Decimal(3), Decimal(350)))
+        self.assertEqual((order.unloading_free_hours, order.unloading_idle_rate), (Decimal(3), Decimal(350)))
+
+    def set_terms(self, trip, **terms):
+        Order.objects.filter(pk=trip.order.pk).update(**terms)
+        return Trip.objects.select_related("allocation__order").get(pk=trip.pk)
+
+    def test_separate_norms_per_point(self):
+        """Своя норма й ставка на кожній точці: вантажилась 3 год 30 хв, вивантажувалась 50 хв."""
+        trip = self.set_terms(self.loading, loading_free_hours=Decimal(2), loading_idle_rate=Decimal(500),
+                              unloading_free_hours=Decimal("0.5"), unloading_idle_rate=Decimal(100))
+        i = idle_time(trip)
+        self.assertEqual((i["loading"]["free_hours"], i["loading"]["rate"]), (Decimal(2), Decimal(500)))
+        self.assertEqual((i["unloading"]["free_hours"], i["unloading"]["rate"]), (Decimal("0.5"), Decimal(100)))
+        self.assertEqual((i["loading"]["over_hours"], i["loading"]["amount"]), (Decimal("1.5"), Decimal("750.00")))
+        self.assertEqual(i["unloading"]["stay_min"], 50)  # понад 30 хв норми — 20 хв → 0,25 год
+        self.assertEqual((i["unloading"]["over_hours"], i["unloading"]["amount"]), (Decimal("0.25"), Decimal("25.00")))
+        self.assertEqual((i["over_hours"], i["amount"]), (Decimal("1.75"), Decimal("775.00")))
+
+    def test_separate_lines_in_invoice(self):
+        trip = self.set_terms(self.loading, loading_free_hours=Decimal(2), loading_idle_rate=Decimal(500),
+                              unloading_free_hours=Decimal("0.5"), unloading_idle_rate=Decimal(100))
+        line = invoices.idle_lines(trip)
+        self.assertEqual((line["idle_hours"], line["idle_price"], line["idle_total"]),
+                         (Decimal("1.5"), Decimal(500), Decimal("750.00")))
+        self.assertIn("на завантаженні", line["idle_description"])
+        self.assertEqual((line["unloading_idle_hours"], line["unloading_idle_price"], line["unloading_idle_total"]),
+                         (Decimal("0.25"), Decimal(100), Decimal("25.00")))
+        self.assertIn("на вивантаженні", line["unloading_idle_description"])
+        self.assertIn("норма 0,5 год", line["unloading_idle_description"])
+
+        # Рахунок, виставлений із двома рядками простою: сума, ПДВ і рядки документа
+        trip.invoices.all().delete()
+        inv = next(i for i in invoices.issue_invoices(trip) if i.kind == Invoice.Kind.FREIGHT)
+        freight = services.amounts(trip)["freight"]
+        self.assertEqual(inv.total, freight + Decimal("775.00"))
+        lines = invoices.document(inv)["lines"]
+        self.assertEqual([l["total"] for l in lines], [freight, Decimal("750.00"), Decimal("25.00")])
+        self.assertEqual([l["price"] for l in lines[1:]], [Decimal(500), Decimal(100)])
+
+    def test_unloading_paid_loading_free(self):
+        """Ставка 0 на завантаженні — простій там видно, але оплачується лише вивантаження."""
+        trip = self.set_terms(self.unloading, loading_idle_rate=Decimal(0), unloading_idle_rate=Decimal(200))
+        i = idle_time(trip)
+        self.assertEqual(i["unloading"]["amount"], Decimal("300.00"))  # 1,5 год × 200
+        self.assertEqual(i["amount"], Decimal("300.00"))
+        line = invoices.idle_lines(trip)
+        self.assertEqual((line["idle_total"], line["idle_description"]), (Decimal(0), ""))
+        self.assertEqual(line["unloading_idle_total"], Decimal("300.00"))
 
     def test_trip_idle(self):
         i = idle_time(self.plain)
@@ -123,11 +173,13 @@ class IdleTripTests(TestCase):
     def test_invoice_has_idle_line(self):
         inv = self.unloading.invoices.get(kind=Invoice.Kind.FREIGHT)
         freight = services.amounts(self.unloading)["freight"]
-        self.assertEqual((inv.idle_hours, inv.idle_price, inv.idle_total),
+        self.assertEqual(inv.idle_total, Decimal(0))  # на завантаженні простою немає
+        self.assertEqual((inv.unloading_idle_hours, inv.unloading_idle_price, inv.unloading_idle_total),
                          (Decimal("1.5"), Decimal(350), Decimal("525.00")))
+        self.assertEqual(inv.idle_sum, Decimal("525.00"))
         self.assertEqual(inv.total, freight + Decimal("525.00"))
         self.assertEqual(inv.vat, invoices.vat_of(inv.total, inv.vat_payer))
-        self.assertIn("вивантаження 1,5 год", inv.idle_description)
+        self.assertIn("на вивантаженні: 1,5 год", inv.unloading_idle_description)
         lines = invoices.document(inv)["lines"]
         self.assertEqual(len(lines), 2)
         self.assertEqual(lines[0]["total"], freight)
@@ -137,6 +189,7 @@ class IdleTripTests(TestCase):
     def test_no_idle_line_without_idle(self):
         inv = self.plain.invoices.get(kind=Invoice.Kind.FREIGHT)
         self.assertEqual((inv.idle_total, inv.idle_description), (Decimal(0), ""))
+        self.assertEqual((inv.unloading_idle_total, inv.unloading_idle_description), (Decimal(0), ""))
         self.assertEqual(len(invoices.document(inv)["lines"]), 1)
 
     def test_no_commission_on_idle_and_reserve_unchanged(self):
@@ -148,9 +201,10 @@ class IdleTripTests(TestCase):
         self.assertEqual(a["idle"], Decimal("525.00"))
 
     def test_zero_rate_no_line(self):
-        Order.objects.filter(pk=self.plain.order.pk).update(idle_rate=0)
+        Order.objects.filter(pk=self.plain.order.pk).update(loading_idle_rate=0, unloading_idle_rate=0)
         trip = Trip.objects.get(pk=self.loading.pk)
-        self.assertEqual(invoices.idle_line(trip)["idle_total"], Decimal(0))
+        line = invoices.idle_lines(trip)
+        self.assertEqual((line["idle_total"], line["unloading_idle_total"]), (Decimal(0), Decimal(0)))
         self.assertEqual(idle_time(trip)["loading"]["over_hours"], Decimal("0.5"))  # простій видно й без оплати
 
     # --- хто що бачить ---
@@ -160,14 +214,17 @@ class IdleTripTests(TestCase):
             self.login(email)
             idle = self.trip_json(self.unloading)["idle"]
             self.assertEqual(Decimal(str(idle["amount"])), Decimal("525"), email)
-            self.assertEqual(Decimal(str(idle["rate"])), Decimal("350"), email)
+            self.assertEqual(Decimal(str(idle["unloading"]["rate"])), Decimal("350"), email)
+            self.assertEqual(Decimal(str(idle["unloading"]["free_hours"])), Decimal(3), email)
 
     def test_trip_card_shipper_consignee_see_hours_only(self):
         for email in (NYVA, TERMINAL):
             self.login(email)
             idle = self.trip_json(self.unloading)["idle"]
             self.assertEqual(Decimal(str(idle["unloading"]["over_hours"])), Decimal("1.5"), email)
-            self.assertIsNone(idle["rate"], email)
+            self.assertEqual(Decimal(str(idle["unloading"]["free_hours"])), Decimal(3), email)  # норму видно
+            self.assertIsNone(idle["loading"]["rate"], email)
+            self.assertIsNone(idle["unloading"]["rate"], email)
             self.assertIsNone(idle["amount"], email)
             self.assertIsNone(idle["unloading"]["amount"], email)
 
@@ -180,17 +237,35 @@ class IdleTripTests(TestCase):
         url = reverse("api:order-detail", args=[order.id])
         self.login(AGRO)
         data = self.client.get(url).json()
-        self.assertEqual((Decimal(data["free_hours"]), Decimal(data["idle_rate"])), (Decimal(3), Decimal(350)))
+        terms = ("loading_free_hours", "loading_idle_rate", "unloading_free_hours", "unloading_idle_rate")
+        self.assertEqual([Decimal(data[k]) for k in terms], [Decimal(3), Decimal(350), Decimal(3), Decimal(350)])
         self.login(NYVA)
         data = self.client.get(url).json()
-        self.assertEqual(Decimal(data["free_hours"]), Decimal(3))
-        self.assertIsNone(data["idle_rate"])
+        self.assertEqual((Decimal(data["loading_free_hours"]), Decimal(data["unloading_free_hours"])),
+                         (Decimal(3), Decimal(3)))
+        self.assertIsNone(data["loading_idle_rate"])
+        self.assertIsNone(data["unloading_idle_rate"])
 
     def test_market_carrier_sees_terms_before_offer(self):
         self.login(ZL)
         rows = {o["number"]: o for o in self.client.get(reverse("api:market")).json()}
-        self.assertEqual((Decimal(rows[1048]["free_hours"]), Decimal(rows[1048]["idle_rate"])),
-                         (Decimal(4), Decimal(400)))
+        o = rows[1048]
+        self.assertEqual([Decimal(o[k]) for k in ("loading_free_hours", "loading_idle_rate",
+                                                   "unloading_free_hours", "unloading_idle_rate")],
+                         [Decimal(4), Decimal(400), Decimal(2), Decimal(500)])
+
+    def test_trips_report_idle_per_point(self):
+        self.login(AGRO)
+        r = self.client.get(reverse("api:report", args=["trips"]))
+        self.assertEqual(r.status_code, 200)
+        text = b"".join(r.streaming_content).decode("utf-8-sig")
+        header = text.splitlines()[0].split(";")
+        for col in ("Простій понад норму на завантаженні, год", "Простій понад норму на вивантаженні, год",
+                    "Простій на завантаженні, грн", "Простій на вивантаженні, грн", "Простій разом, грн"):
+            self.assertIn(col, header)
+        row = next(line.split(";") for line in text.splitlines() if line.startswith("1042/04;"))
+        self.assertEqual(row[header.index("Простій понад норму на вивантаженні, год")], "1,5")
+        self.assertEqual(row[header.index("Простій на вивантаженні, грн")], "525,00")
 
     def test_finance_rows_and_totals(self):
         self.login(AGRO)
@@ -229,14 +304,19 @@ class IdleTermsInOrderFormTests(TestCase):
         r = self.create()
         self.assertEqual(r.status_code, 201, r.content)
         order = Order.objects.get(pk=r.json()["id"])
-        self.assertEqual((order.free_hours, order.idle_rate), (Decimal(3), Decimal(0)))
+        self.assertEqual((order.loading_free_hours, order.loading_idle_rate), (Decimal(3), Decimal(0)))
+        self.assertEqual((order.unloading_free_hours, order.unloading_idle_rate), (Decimal(3), Decimal(0)))
 
     def test_customer_sets_terms(self):
-        r = self.create(free_hours="2.5", idle_rate="400")
+        r = self.create(loading_free_hours="2.5", loading_idle_rate="400",
+                        unloading_free_hours="4", unloading_idle_rate="250")
         self.assertEqual(r.status_code, 201, r.content)
         order = Order.objects.get(pk=r.json()["id"])
-        self.assertEqual((order.free_hours, order.idle_rate), (Decimal("2.5"), Decimal(400)))
+        self.assertEqual((order.loading_free_hours, order.loading_idle_rate), (Decimal("2.5"), Decimal(400)))
+        self.assertEqual((order.unloading_free_hours, order.unloading_idle_rate), (Decimal(4), Decimal(250)))
 
     def test_invalid_terms(self):
-        self.assertEqual(self.create(idle_rate="-5").status_code, 400)
-        self.assertEqual(self.create(free_hours="100").status_code, 400)
+        self.assertEqual(self.create(loading_idle_rate="-5").status_code, 400)
+        self.assertEqual(self.create(unloading_idle_rate="-5").status_code, 400)
+        self.assertEqual(self.create(loading_free_hours="100").status_code, 400)
+        self.assertEqual(self.create(unloading_free_hours="100").status_code, 400)

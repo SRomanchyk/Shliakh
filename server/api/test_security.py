@@ -116,7 +116,7 @@ class ForeignCompanyAttackTests(TestCase):
             ("trip-invoice", t.id, "commission"), ("trip-review", t.id), ("trip-share", t.id),
             ("trip-event-photo", self.event.id), ("company-documents", self.carrier.id),
             ("company-document-file", self.doc.id), ("counterparty", self.customer.id),
-            ("counterparty", self.carrier.id), ("carrier-reviews", self.carrier.id),
+            ("counterparty", self.carrier.id),
             ("tractors-scan", self.tractor.id, "reg_cert_scan"), ("drivers-scan", self.driver.id, "license_scan"),
         ]
         if self.assignment:
@@ -195,6 +195,8 @@ class ForeignCompanyAttackTests(TestCase):
             self.skipTest("у демо-даних немає доставленого рейсу")
         r = self.call("post", "trip-review", self.review.trip_id, data={"rating": 1, "comment": "x"})
         self.assertDenied(r, "trip-review")
+        r = self.call("post", "review-reply", self.review.id, data={"text": "чужа відповідь"})
+        self.assertDenied(r, "review-reply")
         self.review.refresh_from_db()
         self.assertEqual(self.review.rating, 5)
 

@@ -4,6 +4,7 @@
 сповіщення не надсилаємо (колегам із його компанії — так).
 """
 
+from companies import roles
 from orders.models import num
 
 from .models import Notification
@@ -25,10 +26,14 @@ def _order_link(order) -> str:
 def offer_made(offer, actor=None):
     """Нова пропозиція → замовнику."""
     o = offer.order
-    notify(o.customer, K.OFFER_NEW,
-           f"Нова пропозиція до замовлення №{o.number} ({o.cargo_name}): {offer.carrier}, "
-           f"{offer.trips} рейс(ів) за ставкою {num(offer.rate)} {o.rate_suffix}",
-           _order_link(o), exclude=actor)
+    # Ставка — сума: лише посадам, що бачать суми; решта (диспетчер) — без ставки (рішення 28.12.2026)
+    money = roles.users_with(o.customer, roles.MONEY)
+    head = f"Нова пропозиція до замовлення №{o.number} ({o.cargo_name}): {offer.carrier}, {offer.trips} рейс(ів)"
+    notify(o.customer, K.OFFER_NEW, f"{head} за ставкою {num(offer.rate)} {o.rate_suffix}",
+           _order_link(o), users=money, exclude=actor)
+    others = [u for u in roles.working(o.customer).values_list("user", flat=True) if u not in {m.pk for m in money}]
+    if others:
+        notify(o.customer, K.OFFER_NEW, head, _order_link(o), users=others, exclude=actor)
 
 
 def offers_decided(accepted, allocation, rejected, actor=None):
@@ -46,15 +51,19 @@ def offers_decided(accepted, allocation, rejected, actor=None):
 
 def order_closed(order, carriers, actor=None):
     """Замовлення завершено (само чи замовником) або скасовано → перевізникам з договорами й
-    пропозиціями: логіст і диспетчер мають знати, що рейсів за ним більше не буде. Автоматичне
-    завершення (actor=None) — ще й замовнику."""
+    пропозиціями: логіст і диспетчер мають знати, що рейсів за ним більше не буде; вантажовідправнику
+    й вантажоодержувачу — щоб не чекали нових машин на точках. Автоматичне завершення (actor=None) —
+    ще й замовнику. Компанія в кількох ролях отримує одне сповіщення."""
     done = order.status == order.Status.COMPLETED
     if done:
         text = f"Замовлення №{order.number} ({order.cargo_name}) завершено. Нові рейси за ним не призначаються."
     else:
         text = (f"Замовлення №{order.number} ({order.cargo_name}) скасовано замовником {order.customer}: "
                 f"{order.close_reason}")
-    to = list(carriers) + ([order.customer] if actor is None else [])
+    # Замовник, що сам закрив замовлення, сповіщення не отримує — і тоді, коли він ще й відправник чи одержувач
+    parties = [c for c in (order.shipper, order.consignee) if c is not None
+               and (actor is None or c.pk != order.customer_id)]
+    to = list(carriers) + parties + ([order.customer] if actor is None else [])
     notify_companies(to, K.ORDER_CLOSED, text, _order_link(order), exclude=actor)
 
 
@@ -151,10 +160,11 @@ def dispute_decided(dispute):
 
 def payment_reserved(trip, payment, freight, actor=None):
     """Замовник зарезервував оплату → перевізнику (сума фрахту; комісія замовника йому ні до чого)."""
-    notify(trip.allocation.carrier, K.PAYMENT_RESERVED,
+    carrier = trip.allocation.carrier
+    notify(carrier, K.PAYMENT_RESERVED,
            f"Замовник {trip.order.customer} зарезервував оплату рейсу ТТН {trip.ttn_number}: фрахт {freight} грн. "
            "Виплата — після підпису акта одержувачем.",
-           "/cabinet/finance", exclude=actor)
+           "/cabinet/finance", users=roles.users_with(carrier, roles.MONEY), exclude=actor)
 
 
 # --- Компанія ------------------------------------------------------------------------------
@@ -169,6 +179,24 @@ def accreditation_changed(company, old: int, new: int):
     else:
         text = f"Рівень акредитації змінено оператором: {label.lower()}. Подробиці — у розділі «Компанія»."
     notify(company, K.ACCREDITATION, text, "/cabinet/company")
+
+
+def requisites_changed(company, changed: list[str], actor=None):
+    """Адміністратор змінив реквізити компанії → усім колегам (рішення 28.12.2026 після хвилі В-1).
+    Нове значення IBAN у тексті не показуємо: хто має право, побачить його в розділі «Компанія»."""
+    who = " ".join(p for p in (getattr(actor, "first_name", ""), getattr(actor, "last_name", "")) if p) \
+        or getattr(actor, "email", "") or "Адміністратор"
+    notify(company, K.REQUISITES_CHANGED,
+           f"{who} змінив(ла) реквізити компанії: {', '.join(changed)}. Якщо це не погоджено — "
+           "одразу зверніться до адміністратора компанії й оператора платформи.",
+           "/cabinet/company", exclude=actor)
+
+
+def review_replied(review, actor=None):
+    """Перевізник відповів на відгук → замовнику, який його залишив (рішення 28.12.2026, хвиля Г-1)."""
+    notify(review.customer, K.REVIEW_REPLIED,
+           f"{review.carrier} відповів на ваш відгук за рейсом {review.trip.ttn_number}.",
+           _trip_link(review.trip), exclude=actor)
 
 
 def document_rejected(doc):

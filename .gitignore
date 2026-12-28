@@ -22,3 +22,5 @@ Thumbs.db
 *.dump
 # Резервні копії manage.py backup (BACKUP_DIR за замовчуванням)
 server/backups/
+# Журнал щоденної копії (server/ops/scripts/backup-daily.ps1)
+server/logs/

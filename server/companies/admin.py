@@ -17,7 +17,7 @@ class MembershipInline(admin.TabularInline):
     model = Membership
     extra = 0
     autocomplete_fields = ["user"]
-    fields = ["user", "position", "is_admin", "is_active"]
+    fields = ["user", "position", "is_admin", "can_sign", "is_active"]
 
 
 class DocumentInline(admin.TabularInline):
@@ -217,7 +217,7 @@ class CompanyDocumentAdmin(admin.ModelAdmin):
 
 @admin.register(Membership)
 class MembershipAdmin(admin.ModelAdmin):
-    list_display = ["user", "company", "position", "is_admin", "is_active"]
+    list_display = ["user", "company", "position", "is_admin", "can_sign", "is_active"]
     list_filter = ["position", "is_admin", "is_active"]
     search_fields = ["user__email", "user__last_name", "company__name", "company__code"]
     autocomplete_fields = ["user", "company"]

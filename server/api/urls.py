@@ -54,6 +54,7 @@ urlpatterns = [
     path("tracking/<str:token>/", tracking_views.public_data, name="tracking-public"),
     # Дії угоди (до роутера, щоб не перекривались адресами переглядів)
     path("catalog/", actions.catalog, name="catalog"),
+    path("catalog/parties/", actions.catalog_parties, name="catalog-parties"),
     path("companies/<int:pk>/documents/", company_views.documents, name="company-documents"),
     path("company-documents/<int:pk>/file/", company_views.document_file, name="company-document-file"),
     path("finance/", finance_views.finance, name="finance"),
@@ -63,6 +64,7 @@ urlpatterns = [
     path("trips/<int:pk>/invoices/<slug:kind>/", invoice_views.trip_invoice, name="trip-invoice"),
     path("trips/<int:pk>/review/", review_views.trip_review, name="trip-review"),
     path("companies/<int:pk>/reviews/", review_views.carrier_reviews, name="carrier-reviews"),
+    path("reviews/<int:pk>/reply/", review_views.review_reply, name="review-reply"),
     path("orders/<int:pk>/insurance/", insurance_views.order_insurance, name="order-insurance"),
     path("orders/new/", actions.create_order, name="order-create"),
     path("orders/<int:pk>/publish/", actions.publish_order, name="order-publish"),
@@ -85,6 +87,7 @@ urlpatterns = [
     # Водій: запрошення з кабінету перевізника і мобільна сторінка за посиланням
     path("drivers/<int:pk>/invite/", driver_views.invite_driver, name="driver-invite"),
     path("drivers/<int:pk>/revoke/", driver_views.revoke_driver, name="driver-revoke"),
+    path("driver-login/", driver_views.driver_login_status, name="driver-login-status"),
     path("driver-login/request/", driver_views.driver_login_request, name="driver-login-request"),
     path("driver-login/verify/", driver_views.driver_login_verify, name="driver-login-verify"),
     path("driver/<str:token>/", driver_views.driver_home, name="driver-home"),

@@ -13,6 +13,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
 from audit.services import log
+from companies import roles as perm
 from billing import services as billing
 from notifications import events as notify
 from trips.models import Trip
@@ -126,6 +127,7 @@ def _section(request, trips, as_customer: bool):
 def finance(request):
     """З-5 / Р-4. Параметри: side=customer|carrier (лише одна сторона), pay=awaiting,reserved,…,
     date_from, date_to, q (як у рейсах), limit/offset — сторінки рядків (без них — усі рядки)."""
+    access.require(request.user, perm.MONEY)  # диспетчер «Фінансів» не бачить (рішення 28.12.2026)
     ids = access.company_ids(request.user)
     side = request.query_params.get("side")
     data = {"commission_percent": billing.current_percent(), "customer": None, "carrier": None}
@@ -133,6 +135,9 @@ def finance(request):
         data["customer"] = _section(request, TRIPS.filter(allocation__order__customer_id__in=ids), True)
     if side in (None, "", "carrier"):
         data["carrier"] = _section(request, TRIPS.filter(allocation__carrier_id__in=ids), False)
+    if data["customer"] and not access.can(request.user, perm.RESERVE):  # резервує керівник або бухгалтер
+        for row in data["customer"]["rows"]:
+            row["can_reserve"] = False
     return Response(data)
 
 
@@ -143,6 +148,7 @@ def reserve(request, pk):
     trip = get_object_or_404(
         Trip.objects.filter(allocation__order__customer_id__in=access.company_ids(request.user)), pk=pk,
     )
+    access.require(request.user, perm.RESERVE)
     try:
         with transaction.atomic():
             payment = billing.reserve(trip, request.user)

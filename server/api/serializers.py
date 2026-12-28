@@ -4,6 +4,7 @@
 from django.utils import timezone
 from rest_framework import serializers
 
+from companies import roles as perm
 from companies.models import Company, Membership
 from fleet.models import Driver, DriverAssignment, Tractor, Trailer, TrailerCoupling
 from orders.models import Allocation, Offer, Order
@@ -53,10 +54,20 @@ class CompanySerializer(serializers.ModelSerializer):
 class MyMembershipSerializer(serializers.ModelSerializer):
     company = CompanySerializer()
     position_display = serializers.CharField(source="get_position_display")
+    solo = serializers.SerializerMethodField()
+    permissions = serializers.SerializerMethodField()
+
+    def get_solo(self, obj) -> bool:
+        """Компанія з однієї працюючої людини: їй можна все, незалежно від посади."""
+        return perm.is_solo(obj)
+
+    def get_permissions(self, obj) -> dict:
+        """Права за посадою (companies/roles.py) — кабінет ховає кнопки, сервер однаково перевіряє."""
+        return perm.permissions(obj)
 
     class Meta:
         model = Membership
-        fields = ["company", "position", "position_display", "is_admin"]
+        fields = ["company", "position", "position_display", "is_admin", "can_sign", "solo", "permissions"]
 
 
 # --- Автопарк ------------------------------------------------------------------------------
@@ -189,6 +200,17 @@ class OfferSerializer(serializers.ModelSerializer):
             return bulk[obj.carrier_id]
         return carrier_rating(obj.carrier_id)
 
+    rate = serializers.SerializerMethodField()
+
+    def get_rate(self, obj):
+        """Ставку бачать посади, що бачать суми. Диспетчер перевізника бачить ставку своєї пропозиції,
+        доки її не прийнято (сам її вводив); прийнята ставка — це вже фрахт за договором."""
+        user = _user(self.context)
+        if access.sees_money(user):
+            return obj.rate
+        own = obj.carrier_id in access.company_ids(user)
+        return obj.rate if own and obj.status != Offer.Status.ACCEPTED else None
+
     class Meta:
         model = Offer
         fields = ["id", "carrier", "carrier_rating", "rate", "trips", "comment", "status", "status_display",
@@ -239,13 +261,21 @@ class OrderListSerializer(serializers.ModelSerializer):
     my_roles = serializers.SerializerMethodField()
     budget_rate = serializers.SerializerMethodField()
     carriers = serializers.SerializerMethodField()
-    idle_rate = serializers.SerializerMethodField()
+    loading_idle_rate = serializers.SerializerMethodField()
+    unloading_idle_rate = serializers.SerializerMethodField()
 
-    def get_idle_rate(self, obj):
-        # Ставка простою — умова угоди між замовником і перевізником; відправник і одержувач бачать
-        # лише норму безкоштовного часу (free_hours).
-        roles = access.roles_in_order(_user(self.context), obj)
-        return obj.idle_rate if roles & {access.CUSTOMER, access.CARRIER} else None
+    def _sees_idle_rate(self, obj) -> bool:
+        # Ставки простою — умова угоди між замовником і перевізником; відправник і одержувач бачать
+        # лише норми безкоштовного часу (loading_free_hours, unloading_free_hours). Посада без права
+        # «суми» (диспетчер) ставок теж не бачить.
+        user = _user(self.context)
+        return bool(access.roles_in_order(user, obj) & {access.CUSTOMER, access.CARRIER}) and access.sees_money(user)
+
+    def get_loading_idle_rate(self, obj):
+        return obj.loading_idle_rate if self._sees_idle_rate(obj) else None
+
+    def get_unloading_idle_rate(self, obj):
+        return obj.unloading_idle_rate if self._sees_idle_rate(obj) else None
 
     def get_allocated_trips(self, obj) -> int:
         bulk = _bulk(self.context, "allocated")
@@ -267,7 +297,9 @@ class OrderListSerializer(serializers.ModelSerializer):
         return sorted(access.roles_in_order(_user(self.context), obj))
 
     def get_budget_rate(self, obj):
-        return obj.budget_rate if access.CUSTOMER in access.roles_in_order(_user(self.context), obj) else None
+        user = _user(self.context)
+        return obj.budget_rate if access.CUSTOMER in access.roles_in_order(user, obj) and access.sees_money(user) \
+            else None
 
     class Meta:
         model = Order
@@ -277,7 +309,8 @@ class OrderListSerializer(serializers.ModelSerializer):
             "packaging", "accompanying_docs", "total_t", "trip_t", "body", "body_display",
             "temperature", "date_from", "date_to", "rate_unit", "rate_unit_display", "budget_rate",
             "distance_km", "planned_trips", "allocated_trips", "progress", "my_roles", "carriers",
-            "insured", "insured_sum", "insurer", "policy_number", "free_hours", "idle_rate",
+            "insured", "insured_sum", "insurer", "policy_number",
+            "loading_free_hours", "loading_idle_rate", "unloading_free_hours", "unloading_idle_rate",
         ]
 
 
@@ -306,6 +339,8 @@ class OrderDetailSerializer(OrderListSerializer):
         if access.CUSTOMER in access.roles_in_order(_user(self.context), obj):
             state = completion_state(obj)
             data |= {k: state[k] for k in ("can_complete", "can_cancel", "blockers", "tolerance_percent")}
+            if not access.can(_user(self.context), perm.ORDERS):  # посада: керівник або логіст
+                data["can_complete"] = data["can_cancel"] = False
         return data
 
     class Meta(OrderListSerializer.Meta):
@@ -428,9 +463,9 @@ class TripDetailSerializer(TripListSerializer):
         лише ті, хто бачить ціну фрахту (замовник і перевізник рейсу)."""
         data = idle_time(obj)
         if not access.sees_freight_price(_user(self.context), obj.order, obj.allocation):
-            data["rate"] = data["amount"] = None
+            data["amount"] = None
             for key in ("loading", "unloading"):
-                data[key] = {**data[key], "amount": None}
+                data[key] = {**data[key], "rate": None, "amount": None}
         return data
 
     def get_insurance(self, obj):
@@ -448,6 +483,7 @@ class TripDetailSerializer(TripListSerializer):
             obj.status in Dispute.ALLOWED_TRIP_STATUSES
             and bool(self.get_my_roles(obj))
             and not any(d.is_active for d in obj.disputes.all())
+            and access.can(_user(self.context), perm.TRIPS)
         )
 
     def get_route(self, obj):
@@ -485,7 +521,9 @@ class MarketOrderSerializer(OrderListSerializer):
     """Р-1. Відкрите замовлення для перевізника: бюджет як орієнтир, лише власна пропозиція."""
 
     budget_rate = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True)
-    idle_rate = serializers.DecimalField(max_digits=8, decimal_places=2, read_only=True)  # умова для пропозиції
+    # Умови простою для пропозиції: перевізник бачить їх до того, як погодиться
+    loading_idle_rate = serializers.DecimalField(max_digits=8, decimal_places=2, read_only=True)
+    unloading_idle_rate = serializers.DecimalField(max_digits=8, decimal_places=2, read_only=True)
     free_trips = serializers.SerializerMethodField()
     my_offers = serializers.SerializerMethodField()
 

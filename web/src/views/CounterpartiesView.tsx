@@ -17,7 +17,7 @@ const FILTERS: { key: Role | "all"; label: string }[] = [
 ];
 type FilterKey = (typeof FILTERS)[number]["key"];
 
-/** С-5. Компанії, з якими моя компанія вже працювала або працює. */
+/** С-5. Компанії, з якими моя компанія має договір-заявку або рейс (лише пропозиція — не рахується). */
 export default function CounterpartiesView() {
   const [filter, setFilter] = useState<FilterKey>("all");
   const [query, setQuery] = useState("");
@@ -57,7 +57,7 @@ export default function CounterpartiesView() {
       <Loading error={error} loading={loading && !data} />
       {data &&
         (rows.length === 0 && !q && filter === "all" && !loading ? (
-          <Empty>Контрагентів ще немає. Тут з’являться компанії, з якими ви працюєте в замовленнях і рейсах.</Empty>
+          <Empty>Контрагентів ще немає. Тут з’являться компанії, з якими у вас є договір-заявка або рейс.</Empty>
         ) : rows.length === 0 ? (
           <Empty>{loading ? "Завантаження…" : "Нікого не знайдено за цим фільтром."}</Empty>
         ) : (

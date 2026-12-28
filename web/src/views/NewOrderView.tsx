@@ -11,8 +11,14 @@ type Catalog = {
   cargo_types: { id: number; name: string; needs_temperature: boolean; default_body: string }[];
   bodies: { value: string; label: string }[];
   rate_units: { value: string; label: string }[];
+};
+
+/** Відправники й одержувачі з точками — окремий довідник, лише для акредитованих компаній (403 — інакше). */
+type Parties = {
   shippers: (CompanyBrief & { points: PointBrief[] })[];
   consignees: (CompanyBrief & { points: PointBrief[] })[];
+  /** До акредитації — пояснення: у списках лише власна компанія, публікація недоступна. */
+  limited: string | null;
 };
 
 type Form = Record<string, string>;
@@ -21,7 +27,7 @@ const EMPTY: Form = {
   shipper: "", loading_point: "", consignee: "", unloading_point: "", cargo_type: "", cargo_name: "",
   cargo_price_per_t: "", packaging: "Навалом", accompanying_docs: "", total_t: "", trip_t: "25", body: "",
   temperature: "", date_from: "", date_to: "", rate_unit: "per_t", budget_rate: "", distance_km: "", notes: "",
-  free_hours: "3", idle_rate: "0",
+  loading_free_hours: "3", loading_idle_rate: "0", unloading_free_hours: "3", unloading_idle_rate: "0",
 };
 
 function Row({ label, error, children, hint }: { label: string; error?: string; children: React.ReactNode; hint?: string }) {
@@ -42,6 +48,12 @@ export default function NewOrderView() {
   const router = useRouter();
   const { company } = useSession();
   const { data: cat, error } = useApi<Catalog>("catalog");
+  const { data: parties, error: partiesError } = useApi<Parties>(company.is_customer ? "catalog/parties" : null);
+  // До акредитації сервер дає лише власну компанію (чернетка можна, публікація — ні) і пояснення
+  const partiesLocked = partiesError?.status === 403 ? partiesError.message : null;
+  const partiesLimited = parties?.limited ?? null;
+  const shippers = parties?.shippers ?? [];
+  const consignees = parties?.consignees ?? [];
   const [f, setF] = useState<Form>(EMPTY);
   const [errors, setErrors] = useState<Record<string, string[]>>({});
   const [problem, setProblem] = useState<string | null>(null);
@@ -53,8 +65,8 @@ export default function NewOrderView() {
 
   const set = (k: string, v: string) => setF((s) => ({ ...s, [k]: v }));
   const err = (k: string) => errors[k]?.[0];
-  const shipper = cat?.shippers.find((c) => String(c.id) === f.shipper);
-  const consignee = cat?.consignees.find((c) => String(c.id) === f.consignee);
+  const shipper = shippers.find((c) => String(c.id) === f.shipper);
+  const consignee = consignees.find((c) => String(c.id) === f.consignee);
   const cargo = cat?.cargo_types.find((c) => String(c.id) === f.cargo_type);
   const trips = Number(f.total_t) > 0 && Number(f.trip_t) > 0 ? Math.ceil(Number(f.total_t) / Number(f.trip_t)) : 0;
 
@@ -78,10 +90,10 @@ export default function NewOrderView() {
   return (
     <>
       <ControlPanel crumbs={[{ label: "Замовлення", href: "/cabinet/orders" }]} title="Нове">
-        <CanDo>
-          <button className="btn-secondary" disabled={busy || !cat} onClick={() => submit(false)}>Зберегти чернетку</button>
+        <CanDo action="orders">
+          <button className="btn-secondary" disabled={busy || !cat || !!partiesLocked} onClick={() => submit(false)}>Зберегти чернетку</button>
           <CanDo trade>
-            <button className="btn" disabled={busy || !cat} onClick={() => submit(true)}>Опублікувати</button>
+            <button className="btn" disabled={busy || !cat || !!partiesLocked || !!partiesLimited} title={partiesLimited ?? undefined} onClick={() => submit(true)}>Опублікувати</button>
           </CanDo>
         </CanDo>
       </ControlPanel>
@@ -89,6 +101,16 @@ export default function NewOrderView() {
       {cat && (
         <form className="grid gap-4 p-4 xl:grid-cols-2" onSubmit={(e) => e.preventDefault()}>
           {problem && <p role="alert" className="rounded border border-red-200 bg-red-50 px-3 py-2 text-red-800 xl:col-span-2">{problem}</p>}
+          {(partiesLocked || partiesLimited) && (
+            <p role="status" className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-amber-900 xl:col-span-2">
+              {partiesLocked ?? partiesLimited}
+            </p>
+          )}
+          {partiesError && !partiesLocked && (
+            <p role="alert" className="rounded border border-red-200 bg-red-50 px-3 py-2 text-red-800 xl:col-span-2">
+              Не вдалося завантажити відправників і одержувачів: {partiesError.message}
+            </p>
+          )}
 
           <section className="sheet">
             <h2 className="mb-2 text-[13px] font-semibold text-plum">Вантаж і обсяг</h2>
@@ -136,11 +158,11 @@ export default function NewOrderView() {
             <h2 className="mb-2 text-[13px] font-semibold text-plum">Маршрут, період і ставка</h2>
             <Row label="Вантажовідправник" error={err("shipper")} hint="Замовник може бути й відправником, якщо має свою точку">
               <select className="field" value={f.shipper} onChange={(e) => {
-                const c = cat.shippers.find((x) => String(x.id) === e.target.value);
+                const c = shippers.find((x) => String(x.id) === e.target.value);
                 setF((s) => ({ ...s, shipper: e.target.value, loading_point: c?.points.length === 1 ? String(c.points[0].id) : "" }));
               }}>
                 <option value="">— оберіть —</option>
-                {cat.shippers.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
+                {shippers.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
               </select>
             </Row>
             <Row label="Пункт навантаження" error={err("loading_point")}>
@@ -151,11 +173,11 @@ export default function NewOrderView() {
             </Row>
             <Row label="Вантажоодержувач" error={err("consignee")}>
               <select className="field" value={f.consignee} onChange={(e) => {
-                const c = cat.consignees.find((x) => String(x.id) === e.target.value);
+                const c = consignees.find((x) => String(x.id) === e.target.value);
                 setF((s) => ({ ...s, consignee: e.target.value, unloading_point: c?.points.length === 1 ? String(c.points[0].id) : "" }));
               }}>
                 <option value="">— оберіть —</option>
-                {cat.consignees.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
+                {consignees.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
               </select>
             </Row>
             <Row label="Пункт розвантаження" error={err("unloading_point")}>
@@ -186,18 +208,29 @@ export default function NewOrderView() {
             <Row label={`Бюджет, ${f.rate_unit === "per_t" ? "грн/т" : "грн/рейс"}`} error={err("budget_rate")} hint="Порожньо — перевізники самі запропонують ціну">
               <input className="field" inputMode="decimal" value={f.budget_rate} onChange={(e) => set("budget_rate", e.target.value)} />
             </Row>
-            <Row label="Безкоштовний час, год" error={err("free_hours")} hint="На кожній точці окремо: завантаження й вивантаження">
-              <input className="field" inputMode="decimal" value={f.free_hours} onChange={(e) => set("free_hours", e.target.value)} />
-            </Row>
-            <Row
-              label="Ставка простою, грн/год"
-              error={err("idle_rate")}
-              hint={Number(f.idle_rate) > 0
-                ? "За кожну годину понад безкоштовний час; окремим рядком у рахунку на фрахт, без комісії"
-                : "0 — простій фіксується в ТТН, але не оплачується. Умову бачать перевізники до пропозиції"}
-            >
-              <input className="field" inputMode="decimal" value={f.idle_rate} onChange={(e) => set("idle_rate", e.target.value)} />
-            </Row>
+            {([["loading", "Простій на завантаженні"], ["unloading", "Простій на вивантаженні"]] as const).map(([point, label]) => {
+              const free = `${point}_free_hours`;
+              const rate = `${point}_idle_rate`;
+              return (
+                <Row
+                  key={point}
+                  label={label}
+                  error={err(free) || err(rate)}
+                  hint={Number(f[rate]) > 0
+                    ? "За кожну годину понад безкоштовний час; окремим рядком у рахунку на фрахт, без комісії"
+                    : `Ставка 0 — простій фіксується в ТТН, але не оплачується.${point === "unloading" ? " На вивантаженні час рахується до приймання." : ""} Умову бачать перевізники до пропозиції`}
+                >
+                  <span className="flex flex-wrap items-center gap-2 text-[13px]">
+                    <input className="field w-20 text-right" inputMode="decimal" aria-label={`${label}: безкоштовний час, год`}
+                      value={f[free]} onChange={(e) => set(free, e.target.value)} />
+                    <span>год безкоштовно, понад норму</span>
+                    <input className="field w-24 text-right" inputMode="decimal" aria-label={`${label}: ставка, грн/год`}
+                      value={f[rate]} onChange={(e) => set(rate, e.target.value)} />
+                    <span>грн/год</span>
+                  </span>
+                </Row>
+              );
+            })}
             <Row label="Примітки" error={err("notes")} hint="Бачить лише ваша компанія">
               <textarea className="field h-16 py-1" value={f.notes} onChange={(e) => set("notes", e.target.value)} />
             </Row>

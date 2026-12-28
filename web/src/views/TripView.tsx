@@ -12,7 +12,7 @@ import TripInvoices from "@/components/TripInvoices";
 import { Badge, ControlPanel, Field, Loading } from "@/components/ui";
 import { useApi } from "@/lib/api";
 import { fmtDate, fmtDateTime, fmtNum, fmtT, fmtUah } from "@/lib/format";
-import { CanDo, useSession } from "@/lib/session";
+import { CanDo, useAccess, useSession } from "@/lib/session";
 import type { Dispute, TripDetail } from "@/lib/types";
 import { useAction } from "@/lib/useAction";
 
@@ -71,6 +71,7 @@ function Disputes({ items }: { items: Dispute[] }) {
 export default function TripView() {
   const { id } = useParams<{ id: string }>();
   const { me } = useSession();
+  const { seesMoney } = useAccess();
   const { data: t, error, loading, reload } = useApi<TripDetail>(`trips/${id}`);
   const cancel = useAction(reload);
 
@@ -103,7 +104,7 @@ export default function TripView() {
         <Link className="btn-secondary" href={`/cabinet/trips/${t.id}/ttn`}>ТТН для друку</Link>
         {t.status === "delivered" && <Link className="btn-secondary" href={`/cabinet/trips/${t.id}/act`}>Акт приймання</Link>}
         {t.status === "planned" && me.memberships.some((m) => m.company.id === t.carrier.id) && (
-          <CanDo hide>
+          <CanDo hide action="trip_cancel">
             <button
               className="btn-secondary"
               disabled={cancel.busy}
@@ -236,9 +237,9 @@ export default function TripView() {
           <div className="-order-1 empty:hidden xl:order-none">
             <TripActions t={t} onDone={reload} />
           </div>
-          <TripInvoices key={`inv-${t.status}`} tripId={t.id} />
+          {seesMoney && <TripInvoices key={`inv-${t.status}`} tripId={t.id} />}
           <TripReview key={`rev-${t.status}`} tripId={t.id} carrierTitle={t.carrier.title} />
-          <ShareTracking t={t} />
+          <ShareTracking key={`share-${t.status}`} t={t} />
           <section className="sheet">
             <h2 className="mb-2 text-[13px] font-semibold text-plum">Етапи</h2>
             <ol className="flex flex-col gap-2">

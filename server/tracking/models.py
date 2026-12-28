@@ -4,11 +4,17 @@
 Геолокацію показуємо лише від виїзду на рейс до вивантаження — це захищає водія.
 """
 
+import datetime
 import secrets
 
+from django.conf import settings
 from django.db import models
+from django.utils import timezone
 
 from trips.models import Trip
+
+# Рейс завершено: посилання на трекінг гасне через кілька днів після цього (рішення 28.12.2026)
+CLOSED_STATUSES = [Trip.Status.DELIVERED, Trip.Status.CANCELLED, Trip.Status.DISPUTE]
 
 
 class Position(models.Model):
@@ -55,3 +61,25 @@ class ShareLink(models.Model):
     @property
     def path(self) -> str:
         return f"/t/{self.token}/"
+
+    def closed_at(self):
+        """Коли рейс завершився для трекінгу: доставка (або спір після доставки) чи скасування.
+        Рейс ще триває — None. Для скасованого рейсу окремого часу немає — беремо останню зміну статусу."""
+        trip = self.trip
+        if trip.status not in CLOSED_STATUSES:
+            return None
+        if trip.delivered_at:
+            return trip.delivered_at
+        last = trip.events.filter(kind="status").order_by("-at").values_list("at", flat=True).first()
+        return last or self.created_at
+
+    def expires_at(self):
+        """Посилання діє ще TRACKING_LINK_DAYS_AFTER_CLOSE днів (за замовчуванням 3) після завершення рейсу."""
+        closed = self.closed_at()
+        if closed is None:
+            return None
+        return closed + datetime.timedelta(days=int(getattr(settings, "TRACKING_LINK_DAYS_AFTER_CLOSE", 3)))
+
+    def is_expired(self, now=None) -> bool:
+        expires = self.expires_at()
+        return expires is not None and (now or timezone.now()) >= expires

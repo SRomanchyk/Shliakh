@@ -113,6 +113,13 @@ PASSWORD_RESET_TIMEOUT = 24 * 60 * 60
 # Адреса кабінетів для посилань у листах (підтвердження пошти, новий пароль, запрошення).
 SITE_URL = env.str('SITE_URL', default='http://localhost:3000')
 
+# Вхід у кабінет діє 7 днів від входу (рішення 28.12.2026); потім — увійти знову. Вихід і зміна пароля
+# завершують вхід одразу. Скільки днів — DJANGO_SESSION_DAYS у .env.
+SESSION_COOKIE_AGE = env.int('DJANGO_SESSION_DAYS', default=7) * 24 * 60 * 60
+
+# Публічне посилання на трекінг (П-6) перестає діяти через стільки днів після доставки чи скасування рейсу.
+TRACKING_LINK_DAYS_AFTER_CLOSE = env.int('TRACKING_LINK_DAYS_AFTER_CLOSE', default=3)
+
 AUTH_PASSWORD_VALIDATORS = [
     {
         'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator',
@@ -256,7 +263,15 @@ CACHES = {'default': env.cache_url('DJANGO_CACHE_URL', default='locmemcache://')
 
 # Резервні копії (manage.py backup / restore, docs/backup.md).
 BACKUP_DIR = env.path('BACKUP_DIR', default=BASE_DIR / 'backups')
-BACKUP_KEEP = env.int('BACKUP_KEEP', default=14)
+# Скільки зберігати: остання копія кожного дня за BACKUP_KEEP_DAILY днів + перша копія кожного місяця
+# за BACKUP_KEEP_MONTHLY місяців. BACKUP_KEEP — стара назва BACKUP_KEEP_DAILY (працює, якщо нової немає).
+BACKUP_KEEP_DAILY = env.int('BACKUP_KEEP_DAILY', default=env.int('BACKUP_KEEP', default=14))
+BACKUP_KEEP_MONTHLY = env.int('BACKUP_KEEP_MONTHLY', default=6)
+BACKUP_KEEP = BACKUP_KEEP_DAILY
+# Друга копія — зашифрована, у папку, яку синхронізує «Google Drive для комп'ютера». Порожньо — вимкнено.
+BACKUP_CLOUD_DIR = env.str('BACKUP_CLOUD_DIR', default='')
+# Пароль шифрування хмарних копій (щонайменше 16 символів). Без нього копію з хмари не відновити.
+BACKUP_ENCRYPTION_KEY = env.str('BACKUP_ENCRYPTION_KEY', default='')
 # Папка з pg_dump / pg_restore, якщо їх немає в PATH (Windows: C:\Program Files\PostgreSQL\17\bin).
 PG_BIN_DIR = env.str('PG_BIN_DIR', default='')
 

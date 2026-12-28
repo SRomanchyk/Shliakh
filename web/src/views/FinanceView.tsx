@@ -6,7 +6,7 @@ import { fmtHours } from "@/components/IdleTime";
 import { Badge, ControlPanel, DateRange, Empty, LoadMore, Loading } from "@/components/ui";
 import { useDebounced, usePagedList, withParams } from "@/lib/api";
 import { fmtDate, fmtDateTime, fmtNum, fmtUah } from "@/lib/format";
-import { CanDo, useSession } from "@/lib/session";
+import { CanDo, ROLE_HINTS, useAccess, useSession } from "@/lib/session";
 import { useAction } from "@/lib/useAction";
 
 type Row = {
@@ -68,6 +68,7 @@ const PAY: Record<keyof typeof FILTERS, string[] | null> = {
 /** З-5 (замовник): фрахт, комісія, резерви. Р-4 (перевізник): виплати й резерв. */
 export default function FinanceView() {
   const { company } = useSession();
+  const canReserve = useAccess().can("reserve"); // резервує керівник або бухгалтер (docs/roles-draft.md)
   const [filter, setFilter] = useState<keyof typeof FILTERS>("all");
   const [query, setQuery] = useState("");
   const [range, setRange] = useState({ from: "", to: "" });
@@ -242,7 +243,7 @@ export default function FinanceView() {
                           </CanDo>
                         )}
                         {r.status === "awaiting" && !r.can_reserve && (
-                          <span className="text-[12px] text-quiet">після підпису договору</span>
+                          <span className="text-[12px] text-quiet">{canReserve ? "після підпису договору" : ROLE_HINTS.reserve}</span>
                         )}
                       </td>
                     )}

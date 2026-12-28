@@ -10,7 +10,8 @@ from django.urls import reverse
 from django.utils import timezone
 
 from audit.models import AuditEntry
-from companies.models import Company
+from companies.models import Company, Membership
+from notifications.models import Notification
 from trips.models import Review, Trip, carrier_rating
 
 AGRO = "logist@agro-shid.example"        # замовник
@@ -97,8 +98,92 @@ class ReviewTests(TestCase):
         self.login(PT)  # сам перевізник бачить, хто залишив відгук
         r = self.client.get(url).json()
         self.assertEqual(r["reviews"][0]["customer"], "ТОВ «Агро-Схід»")
-        self.login(MLYN)  # не має з перевізником справ
+        self.assertIsNone(r["reviews"][0]["reply"])
+        self.assertTrue(r["can_reply"])
+        self.login(DK)  # інший перевізник (не замовник) — не бачить
         self.assertEqual(self.client.get(url).status_code, 404)
+
+    def _customer_company(self, accreditation=Company.Accreditation.BASIC, **flags):
+        company = Company.objects.create(legal_form="ТОВ", name="Новий замовник", code="12345670",
+                                         legal_address="Київ", accreditation=accreditation, **flags)
+        user = get_user_model().objects.create_user("new-customer@test.example", "s3cret-pass-1")
+        Membership.objects.create(user=user, company=company, position="director", is_admin=True)
+        return user
+
+    def test_any_customer_sees_reviews_without_name(self):
+        """Відгуки бачать усі акредитовані замовники, навіть без спільних угод з перевізником."""
+        self.login(AGRO)
+        self.post(self.trip, 4, "Нормально")
+        self.client.force_login(self._customer_company(is_customer=True))
+        r = self.client.get(reverse("api:carrier-reviews", args=[self.pt.id]))
+        self.assertEqual(r.status_code, 200, r.content)
+        data = r.json()
+        self.assertEqual(data["rating"]["count"], 1)
+        self.assertFalse(data["can_reply"])
+        self.assertNotIn("customer", data["reviews"][0])  # хто залишив — не розкриваємо
+        self.assertNotIn("ttn_number", data["reviews"][0])
+
+    def test_not_accredited_customer_gets_explanation(self):
+        self.login(AGRO)
+        self.post(self.trip, 4, "Нормально")
+        self.client.force_login(self._customer_company(accreditation=Company.Accreditation.NONE, is_customer=True))
+        r = self.client.get(reverse("api:carrier-reviews", args=[self.pt.id]))
+        self.assertEqual(r.status_code, 403)
+        self.assertIn("акредитовані замовники", r.json()["detail"])
+        self.assertNotIn("Нормально", r.content.decode())
+
+    def test_non_customer_does_not_see_reviews(self):
+        self.client.force_login(self._customer_company(is_consignee=True))
+        self.assertEqual(self.client.get(reverse("api:carrier-reviews", args=[self.pt.id])).status_code, 404)
+
+    def reply(self, review, text):
+        return self.client.post(reverse("api:review-reply", args=[review.id]), {"text": text},
+                                content_type="application/json")
+
+    def test_carrier_replies_once(self):
+        self.login(AGRO)
+        self.post(self.trip, 2, "Запізнилися")
+        review = Review.objects.get(trip=self.trip)
+        self.assertEqual(self.reply(review, "Ми не винні").status_code, 404)  # замовник не відповідає
+        self.login(DK)  # чужий перевізник — «не знайдено»
+        self.assertEqual(self.reply(review, "Хм").status_code, 404)
+        self.login(PT)
+        state = self.client.get(reverse("api:trip-review", args=[self.trip.id])).json()
+        self.assertTrue(state["can_reply"])
+        self.assertEqual(self.reply(review, "   ").status_code, 400)
+        self.assertEqual(self.reply(review, "x" * (Review.REPLY_MAX + 1)).status_code, 400)
+        r = self.reply(review, "Черга на елеваторі, вибачте")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()["reply"]["text"], "Черга на елеваторі, вибачте")
+        self.assertTrue(AuditEntry.objects.filter(action="review_replied").exists())
+        # замовник, який залишив відгук, отримує сповіщення; сам перевізник — ні
+        note = Notification.objects.get(kind=Notification.Kind.REVIEW_REPLIED)
+        self.assertEqual(note.user.email, AGRO)
+        self.assertIn("1042/01", note.text)
+        # вдруге — ні
+        r = self.reply(review, "Ще раз")
+        self.assertEqual(r.status_code, 400)
+        review.refresh_from_db()
+        self.assertEqual(review.reply, "Черга на елеваторі, вибачте")
+        self.assertFalse(self.client.get(reverse("api:trip-review", args=[self.trip.id])).json()["can_reply"])
+        # відповідь бачать замовники під відгуком
+        self.login(AGRO)
+        state = self.client.get(reverse("api:trip-review", args=[self.trip.id])).json()
+        self.assertEqual(state["review"]["reply"]["text"], "Черга на елеваторі, вибачте")
+        self.assertFalse(state["can_reply"])
+        listing = self.client.get(reverse("api:carrier-reviews", args=[self.pt.id])).json()
+        self.assertEqual(listing["reviews"][0]["reply"]["text"], "Черга на елеваторі, вибачте")
+        self.assertIsNotNone(listing["reviews"][0]["reply"]["created_at"])
+
+    def test_blocked_carrier_cannot_reply(self):
+        self.login(AGRO)
+        self.post(self.trip, 3)
+        review = Review.objects.get(trip=self.trip)
+        Company.objects.filter(pk=self.pt.pk).update(blocked_at=timezone.now(), block_reason="тест")
+        self.login(PT)
+        self.assertEqual(self.reply(review, "Відповідь").status_code, 403)
+        review.refresh_from_db()
+        self.assertIsNone(review.replied_at)
 
     def test_rating_in_order_offers_and_allocations(self):
         self.login(AGRO)

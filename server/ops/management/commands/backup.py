@@ -1,6 +1,7 @@
-"""manage.py backup — копія бази (pg_dump -Fc) і папки media/ у BACKUP_DIR; зберігаються останні BACKUP_KEEP.
+"""manage.py backup — копія бази (pg_dump -Fc) і папки media/ у BACKUP_DIR (+ зашифрована — у BACKUP_CLOUD_DIR).
 
-Інструкція: docs/backup.md.
+Зберігаються: остання копія кожного дня за BACKUP_KEEP_DAILY днів і перша копія кожного місяця
+за BACKUP_KEEP_MONTHLY місяців — однаково в BACKUP_DIR і в хмарній папці. Інструкція: docs/backup.md.
 """
 
 from pathlib import Path
@@ -9,23 +10,35 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
-from ops import backups
+from ops import backups, encryption
 
 
 class Command(BaseCommand):
-    help = 'Резервна копія бази (pg_dump) і папки media/ з датою в назві; старі копії понад BACKUP_KEEP видаляються.'
+    help = ('Резервна копія бази (pg_dump) і папки media/ з датою в назві; зашифрована друга копія — у хмарну '
+            'папку (BACKUP_CLOUD_DIR); старі копії прибираються (14 щоденних і 6 щомісячних за замовчуванням).')
     requires_system_checks = []
 
     def add_arguments(self, parser):
         parser.add_argument('--dir', help='Куди класти копії (за замовчуванням BACKUP_DIR).')
-        parser.add_argument('--keep', type=int, help='Скільки останніх копій лишати (за замовчуванням BACKUP_KEEP).')
+        parser.add_argument('--keep', type=int, dest='keep_daily',
+                            help='Скільки днів лишати щоденні копії (за замовчуванням BACKUP_KEEP_DAILY).')
+        parser.add_argument('--keep-monthly', type=int,
+                            help='Скільки місяців лишати щомісячні копії (за замовчуванням BACKUP_KEEP_MONTHLY; '
+                                 '0 — без щомісячних).')
         parser.add_argument('--no-media', action='store_true', help='Без архіву папки media/.')
+        parser.add_argument('--cloud-dir', help='Хмарна папка (за замовчуванням BACKUP_CLOUD_DIR).')
+        parser.add_argument('--no-cloud', action='store_true', help='Цього разу без копії в хмарну папку.')
 
     def handle(self, *args, **options):
-        keep = options['keep'] if options['keep'] is not None else settings.BACKUP_KEEP
-        if keep < 1:
-            raise CommandError('Кількість копій (--keep / BACKUP_KEEP) має бути не менше 1.')
+        keep_daily = options['keep_daily'] if options['keep_daily'] is not None else settings.BACKUP_KEEP_DAILY
+        keep_monthly = (options['keep_monthly'] if options['keep_monthly'] is not None
+                        else settings.BACKUP_KEEP_MONTHLY)
+        if keep_daily < 1:
+            raise CommandError('Кількість щоденних копій (--keep / BACKUP_KEEP_DAILY) має бути не менше 1.')
+        if keep_monthly < 0:
+            raise CommandError('Кількість щомісячних копій (--keep-monthly / BACKUP_KEEP_MONTHLY) не може бути від\'ємною.')
         target = Path(options['dir']) if options['dir'] else backups.backup_dir()
+        cloud = '' if options['no_cloud'] else (options['cloud_dir'] or settings.BACKUP_CLOUD_DIR)
         target.mkdir(parents=True, exist_ok=True)
 
         db = backups.db_params()
@@ -47,6 +60,7 @@ class Command(BaseCommand):
         finally:
             part.unlink(missing_ok=True)
         self.stdout.write(f'База {db["name"]}: {dump_path} ({_size(dump_path)})')
+        created = [dump_path]
 
         if not options['no_media']:
             media_path = target / backups.media_file_name(db['name'], stamp)
@@ -57,27 +71,46 @@ class Command(BaseCommand):
             finally:
                 media_part.unlink(missing_ok=True)
             self.stdout.write(f'Файли media/: {media_path} ({count} файлів, {_size(media_path)})')
+            created.append(media_path)
 
-        removed = _rotate(target, db['name'], keep)
-        for path in removed:
+        cloud_error = None
+        if cloud:
+            try:
+                self._copy_to_cloud(created, Path(cloud), db['name'], keep_daily, keep_monthly)
+            except CommandError as exc:
+                cloud_error = exc
+
+        for path in backups.rotate(target, db['name'], keep_daily, keep_monthly):
             self.stdout.write(f'Видалено стару копію: {path.name}')
-        self.stdout.write(self.style.SUCCESS(f'Готово. Лишаються останні {keep} копій.'))
 
+        if cloud_error:
+            # Локальна копія є, але про хмарну мовчати не можна: Планувальник покаже помилку (код ≠ 0).
+            raise CommandError(f'Локальну копію зроблено, а хмарну — НІ. {cloud_error}')
+        if not cloud:
+            self.stdout.write('Хмарна копія вимкнена (BACKUP_CLOUD_DIR порожній).')
+        self.stdout.write(self.style.SUCCESS(
+            f'Готово. Лишаються щоденні копії за {keep_daily} днів і щомісячні за {keep_monthly} міс.'
+        ))
 
-def _rotate(folder: Path, db_name: str, keep: int) -> list[Path]:
-    """Видаляє копії цієї бази, старші за останні `keep` (за датою в назві). Чужі файли не чіпає."""
-    pattern = backups.own_backup_pattern(db_name)
-    by_stamp: dict[str, list[Path]] = {}
-    for path in folder.iterdir():
-        match = pattern.match(path.name)
-        if match and path.is_file():
-            by_stamp.setdefault(match.group(1), []).append(path)
-    removed = []
-    for stamp in sorted(by_stamp, reverse=True)[keep:]:
-        for path in by_stamp[stamp]:
-            path.unlink()
-            removed.append(path)
-    return removed
+    def _copy_to_cloud(self, files: list[Path], cloud: Path, db_name: str, keep_daily: int,
+                       keep_monthly: int) -> None:
+        encryption.check_ready(settings.BACKUP_ENCRYPTION_KEY)
+        if not cloud.is_dir():
+            if not cloud.parent.is_dir():
+                raise CommandError(
+                    f'Хмарну папку {cloud} не знайдено. Перевірте, що «Google Drive для комп\'ютера» запущено '
+                    'і диск підключено, та шлях BACKUP_CLOUD_DIR у .env.'
+                )
+            cloud.mkdir()
+        for path in files:
+            dest = cloud / (path.name + encryption.ENC_SUFFIX)
+            try:
+                encryption.encrypt_file(path, dest, settings.BACKUP_ENCRYPTION_KEY)
+            except OSError as exc:
+                raise CommandError(f'Не вдалося записати {dest}: {exc.strerror or exc}') from None
+            self.stdout.write(f'Хмарна копія (зашифрована): {dest} ({_size(dest)})')
+        for path in backups.rotate(cloud, db_name, keep_daily, keep_monthly):
+            self.stdout.write(f'Видалено стару хмарну копію: {path.name}')
 
 
 def _size(path: Path) -> str:

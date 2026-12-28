@@ -5,10 +5,11 @@ import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import Logo from "./Logo";
 import NotificationBell from "./NotificationBell";
-import { useSession } from "@/lib/session";
-import type { Company } from "@/lib/types";
+import { useAccess, useSession } from "@/lib/session";
+import type { Company, Permission } from "@/lib/types";
 
-type Item = { label: string; href: string; ready: boolean; show: (c: Company) => boolean };
+/** perm — розділ лише для посад із цим правом (напр. «Фінанси» — хто бачить суми, docs/roles-draft.md). */
+type Item = { label: string; href: string; ready: boolean; show: (c: Company) => boolean; perm?: Permission };
 
 const any = () => true;
 const customer = (c: Company) => c.is_customer;
@@ -22,7 +23,7 @@ export const NAV: Item[] = [
   { label: "Замовлення", href: "/cabinet/orders", ready: true, show: (c) => customer(c) || carrier(c) || site(c) },
   { label: "Рейси", href: "/cabinet/trips", ready: true, show: any },
   { label: "Карта", href: "/cabinet/map", ready: true, show: any },
-  { label: "Фінанси", href: "/cabinet/finance", ready: true, show: (c) => customer(c) || carrier(c) },
+  { label: "Фінанси", href: "/cabinet/finance", ready: true, show: (c) => customer(c) || carrier(c), perm: "money" },
   { label: "Автопарк", href: "/cabinet/fleet", ready: true, show: carrier },
   { label: "Точки", href: "/cabinet/points", ready: true, show: site },
   { label: "Контрагенти", href: "/cabinet/counterparties", ready: true, show: any },
@@ -32,8 +33,9 @@ export const NAV: Item[] = [
 
 export default function TopBar() {
   const { me, company, membership, logout } = useSession();
+  const { can } = useAccess();
   const path = usePathname();
-  const items = NAV.filter((i) => i.show(company));
+  const items = NAV.filter((i) => i.show(company) && (!i.perm || can(i.perm)));
   const [menu, setMenu] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const isActive = (href: string) => (href === "/cabinet" ? path === "/cabinet" : path.startsWith(href));

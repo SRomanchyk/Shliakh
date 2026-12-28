@@ -14,7 +14,7 @@ class MembershipInline(admin.TabularInline):
     model = Membership
     extra = 0
     autocomplete_fields = ["company"]
-    fields = ["company", "position", "is_admin", "is_active"]
+    fields = ["company", "position", "is_admin", "can_sign", "is_active"]
     max_num = 1  # одна людина — одна компанія (рішення 28.12.2026)
     verbose_name = "місце роботи"
     verbose_name_plural = "компанія користувача (лише одна)"

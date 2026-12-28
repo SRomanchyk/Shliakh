@@ -8,7 +8,8 @@ import { useApi } from "@/lib/api";
 import { fmtDate, fmtPeriod, fmtT } from "@/lib/format";
 import type { CounterpartyDetail } from "@/lib/types";
 
-/** С-5. Картка контрагента: реквізити для партнера, спільні замовлення й рейси. */
+/** С-5. Картка контрагента (компанія, з якою є договір-заявка або рейс): реквізити для партнера,
+ *  спільні замовлення й рейси. */
 export default function CounterpartyView() {
   const { id } = useParams<{ id: string }>();
   const { data: c, error, loading } = useApi<CounterpartyDetail>(`counterparties/${id}`);
@@ -37,17 +38,27 @@ export default function CounterpartyView() {
               <Field label="Телефон">
                 {c.phone && <a href={`tel:${c.phone.replace(/[^\d+]/g, "")}`}>{c.phone}</a>}
               </Field>
+              <Field label="E-mail">
+                {c.email ? <a href={`mailto:${c.email}`} className="break-all">{c.email}</a> : <span className="text-quiet">не вказано</span>}
+              </Field>
               <Field label="Акредитація">{c.accreditation_display}</Field>
               <Field label="Ролі на платформі">{c.platform_roles.join(", ")}</Field>
               <Field label="Щодо нас">{c.roles.map((r) => r.label).join(", ")}</Field>
               {c.rating && <Field label="Рейтинг"><RatingBadge rating={c.rating} /></Field>}
             </dl>
           </section>
-          {c.reviews_visible && (
+          {c.reviews_visible ? (
             <section className="sheet">
               <h2 className="mb-2 text-[13px] font-semibold text-plum">Відгуки замовників</h2>
               <CarrierReviewsList carrierId={c.id} limit={5} />
             </section>
+          ) : (
+            c.rating && (
+              <section className="sheet">
+                <h2 className="mb-2 text-[13px] font-semibold text-plum">Відгуки замовників</h2>
+                <p className="text-[12px] text-quiet">Відгуки про перевізників бачать акредитовані замовники платформи.</p>
+              </section>
+            )
           )}
         </div>
 
@@ -69,7 +80,7 @@ export default function CounterpartyView() {
                           {o.can_open ? (
                             <Link href={`/cabinet/orders/${o.id}`}>№{o.number}</Link>
                           ) : (
-                            <span title="Лише пропозиція: картки замовлення у вашому кабінеті немає">№{o.number}</span>
+                            <span title="Картки замовлення у вашому кабінеті немає">№{o.number}</span>
                           )}
                         </td>
                         <td>{o.cargo_name}</td>

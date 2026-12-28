@@ -60,7 +60,7 @@ class OrderAdmin(admin.ModelAdmin):
             ("total_t", "trip_t", "planned_trips_display"), ("body", "temperature"), ("date_from", "date_to"),
         ]}),
         ("Ставка", {"fields": [("rate_unit", "budget_rate")]}),
-        ("Простої", {"fields": [("free_hours", "idle_rate")]}),
+        ("Простої", {"fields": [("loading_free_hours", "loading_idle_rate"), ("unloading_free_hours", "unloading_idle_rate")]}),
         ("Примітки", {"fields": ["notes"]}),
     ]
 
