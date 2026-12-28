@@ -19,7 +19,8 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 # Секрети й налаштування середовища — у кореневому .env (не потрапляє в Git).
 env = environ.Env(DEBUG=(bool, False))
-environ.Env.read_env(BASE_DIR.parent / '.env')
+# SHLIAKH_ENV_FILE — шлях до .env для копій коду (агенти в окремих git worktree); файл не копіюється.
+environ.Env.read_env(env.str('SHLIAKH_ENV_FILE', default=str(BASE_DIR.parent / '.env')))
 
 SECRET_KEY = env.str('DJANGO_SECRET_KEY')
 
