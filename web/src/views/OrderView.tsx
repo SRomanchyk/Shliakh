@@ -4,11 +4,13 @@ import Link from "next/link";
 import { Fragment, useState } from "react";
 import { useParams } from "next/navigation";
 import AssignTrip from "@/components/AssignTrip";
+import OrderInsurance from "@/components/OrderInsurance";
+import { CarrierReviewsList, RatingBadge } from "@/components/Reviews";
 import TripsTable from "@/components/TripsTable";
 import { Badge, ControlPanel, Empty, Field, Loading, ProgressBar } from "@/components/ui";
 import { useApi } from "@/lib/api";
 import { fmtDateTime, fmtNum, fmtPeriod, fmtUah } from "@/lib/format";
-import { useSession } from "@/lib/session";
+import { CanDo, useSession } from "@/lib/session";
 import { useAction } from "@/lib/useAction";
 import type { OrderDetail, Trip } from "@/lib/types";
 
@@ -23,6 +25,7 @@ export default function OrderView() {
   const [chosenTab, setTab] = useState<Tab | null>(null);
   const [assigning, setAssigning] = useState<number | null>(null);
   const [acceptTrips, setAcceptTrips] = useState<Record<number, string>>({});
+  const [reviewsOf, setReviewsOf] = useState<number | null>(null); // пропозиція, для якої відкрито відгуки
   const refresh = () => {
     reload();
     trips.reload();
@@ -55,7 +58,9 @@ export default function OrderView() {
       <ControlPanel crumbs={[{ label: "Замовлення", href: "/cabinet/orders" }]} title={`№${o.number}`}>
         <Badge code={o.status}>{o.status_display}</Badge>
         {isCustomer && o.status === "draft" && (
-          <button className="btn" disabled={action.busy} onClick={() => action.run(`orders/${o.id}/publish`)}>Опублікувати</button>
+          <CanDo trade>
+            <button className="btn" disabled={action.busy} onClick={() => action.run(`orders/${o.id}/publish`)}>Опублікувати</button>
+          </CanDo>
         )}
       </ControlPanel>
       {action.error && <p role="alert" className="border-b border-red-200 bg-red-50 px-4 py-2 text-red-800">{action.error}</p>}
@@ -94,6 +99,7 @@ export default function OrderView() {
             </dl>
           </div>
           {o.notes && <p className="mt-3 border-t border-line pt-2 text-[12px] text-neutral-700">{o.notes}</p>}
+          <OrderInsurance order={o} canEdit={isCustomer && o.status !== "cancelled"} onSaved={reload} />
 
           <div className="mt-4 border-t border-line pt-3">
             <div className="mb-1 flex flex-wrap justify-between gap-2 text-[12px]">
@@ -145,7 +151,10 @@ export default function OrderView() {
                     return (
                     <Fragment key={a.id}>
                     <tr>
-                      <td>{a.carrier.title}</td>
+                      <td>
+                        {a.carrier.title}
+                        <div><RatingBadge rating={a.carrier_rating} /></div>
+                      </td>
                       <td className="num">{a.trips}</td>
                       <td className="num">{fmtNum(a.volume_t, 3)}</td>
                       <td className="num whitespace-nowrap">{a.rate == null ? <span className="text-quiet">прихована</span> : `${fmtNum(a.rate)} ${suffix}`}</td>
@@ -161,16 +170,20 @@ export default function OrderView() {
                       </td>
                       <td className="text-right whitespace-nowrap">
                         {canSign && (
-                          <button className="btn" disabled={action.busy} onClick={() => action.run(`allocations/${a.id}/sign`)}
-                            title="Імітація підпису КЕП; справжній підпис — після договору з Вчасно">
-                            Підписати{isCustomer ? " як замовник" : " як перевізник"}
-                          </button>
+                          <CanDo trade>
+                            <button className="btn" disabled={action.busy} onClick={() => action.run(`allocations/${a.id}/sign`)}
+                              title="Імітація підпису КЕП; справжній підпис — після договору з Вчасно">
+                              Підписати{isCustomer ? " як замовник" : " як перевізник"}
+                            </button>
+                          </CanDo>
                         )}
                         {/* Підписаний договір — уже можна планувати рейси, навіть якщо решту обсягу ще не розподілено */}
                         {mine && a.contract_status === "signed" && !["completed", "cancelled"].includes(o.status) && (
-                          <button className="btn-secondary" onClick={() => setAssigning(assigning === a.id ? null : a.id)}>
-                            {assigning === a.id ? "Сховати" : "Призначити рейс"}
-                          </button>
+                          <CanDo hide>
+                            <button className="btn-secondary" onClick={() => setAssigning(assigning === a.id ? null : a.id)}>
+                              {assigning === a.id ? "Сховати" : "Призначити рейс"}
+                            </button>
+                          </CanDo>
                         )}
                       </td>
                     </tr>
@@ -206,8 +219,19 @@ export default function OrderView() {
                 </thead>
                 <tbody>
                   {o.offers.map((f) => (
-                    <tr key={f.id}>
-                      <td>{f.carrier.title}</td>
+                    <Fragment key={f.id}>
+                    <tr>
+                      <td>
+                        {f.carrier.title}
+                        <div className="flex items-center gap-2">
+                          <RatingBadge rating={f.carrier_rating} />
+                          {isCustomer && f.carrier_rating.count > 0 && (
+                            <button className="text-[12px] text-teal underline" onClick={() => setReviewsOf(reviewsOf === f.id ? null : f.id)}>
+                              {reviewsOf === f.id ? "сховати" : "відгуки"}
+                            </button>
+                          )}
+                        </div>
+                      </td>
                       <td className="num whitespace-nowrap">{fmtNum(f.rate)} {suffix}</td>
                       <td className="num">{f.trips}</td>
                       <td>{f.comment}</td>
@@ -216,26 +240,36 @@ export default function OrderView() {
                       {isCustomer && o.status === "published" && (
                         <td className="text-right whitespace-nowrap">
                           {f.status === "pending" && (
-                            <span className="inline-flex items-center gap-2">
-                              <input
-                                className="field w-16 text-right"
-                                aria-label="Скільки рейсів прийняти"
-                                inputMode="numeric"
-                                value={acceptTrips[f.id] ?? String(Math.min(f.trips, freeTrips))}
-                                onChange={(e) => setAcceptTrips((s) => ({ ...s, [f.id]: e.target.value }))}
-                              />
-                              <button
-                                className="btn"
-                                disabled={action.busy}
-                                onClick={() => action.run(`offers/${f.id}/accept`, { trips: acceptTrips[f.id] ?? Math.min(f.trips, freeTrips) })}
-                              >
-                                Прийняти
-                              </button>
-                            </span>
+                            <CanDo trade>
+                              <span className="inline-flex items-center gap-2">
+                                <input
+                                  className="field w-16 text-right"
+                                  aria-label="Скільки рейсів прийняти"
+                                  inputMode="numeric"
+                                  value={acceptTrips[f.id] ?? String(Math.min(f.trips, freeTrips))}
+                                  onChange={(e) => setAcceptTrips((s) => ({ ...s, [f.id]: e.target.value }))}
+                                />
+                                <button
+                                  className="btn"
+                                  disabled={action.busy}
+                                  onClick={() => action.run(`offers/${f.id}/accept`, { trips: acceptTrips[f.id] ?? Math.min(f.trips, freeTrips) })}
+                                >
+                                  Прийняти
+                                </button>
+                              </span>
+                            </CanDo>
                           )}
                         </td>
                       )}
                     </tr>
+                    {reviewsOf === f.id && (
+                      <tr>
+                        <td colSpan={7} className="bg-neutral-50">
+                          <CarrierReviewsList carrierId={f.carrier.id} limit={10} />
+                        </td>
+                      </tr>
+                    )}
+                    </Fragment>
                   ))}
                 </tbody>
               </table>

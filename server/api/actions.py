@@ -19,6 +19,7 @@ from rest_framework.response import Response
 from audit.services import log
 from companies.models import Company
 from fleet.models import BodyType, LicenseCategory, Trailer, catalog_entries
+from notifications import events as notify
 from orders import services as order_services
 from orders.models import Allocation, CargoType, Offer, Order
 from points.models import Point
@@ -157,11 +158,14 @@ def accept_offer(request, pk):
     if offer.carrier.blocked_at is not None:
         raise ValidationError("Перевізника заблоковано оператором платформи: прийняти його пропозицію не можна.")
     trips = request.data.get("trips")
+    pending = list(order.offers.filter(status=Offer.Status.PENDING).exclude(pk=offer.pk).values_list("pk", flat=True))
     with transaction.atomic():
         allocation = order_services.accept_offer(offer, int(trips) if str(trips or "").isdigit() else None)
         log(request.user, "offer_accepted", allocation,
             f"Прийнято пропозицію {offer.carrier} до замовлення №{order.number}: {allocation.trips} рейс(ів) "
             f"за ставкою {allocation.rate}", company=order.customer)
+        rejected = Offer.objects.filter(pk__in=pending, status=Offer.Status.REJECTED).select_related("carrier")
+        notify.offers_decided(offer, allocation, rejected, request.user)
     return Response({"ok": True, "allocation": allocation.id})
 
 
@@ -192,6 +196,7 @@ def sign_contract(request, pk):
         log(request.user, "contract_signed", allocation,
             f"Договір-заявку {allocation.contract_number or f'до замовлення №{allocation.order.number}'} "
             f"підписав {who} ({company}).{done}", company=company)
+        notify.contract_signed(allocation, side, request.user)
     return Response({"ok": True, "side": side})
 
 
@@ -235,6 +240,7 @@ def make_offer(request, pk):
         log(request.user, "offer_made", offer,
             f"Пропозиція до замовлення №{order.number}: {offer.trips} рейс(ів) за ставкою {offer.rate}",
             company=carrier)
+        notify.offer_made(offer, request.user)
     return Response({"ok": True, "offer": offer.id}, status=status.HTTP_201_CREATED)
 
 
@@ -274,6 +280,7 @@ def create_trip(request):
         log(request.user, "trip_created", trip,
             f"Рейс ТТН {trip.ttn_number} на {trip.date}: тягач {tractor.plate}, замовлення №{allocation.order.number}",
             company=allocation.carrier)
+        notify.trip_assigned(trip, request.user)
     return Response(s.TripListSerializer(trip, context={"request": request}).data, status=status.HTTP_201_CREATED)
 
 
@@ -364,6 +371,7 @@ def trip_step(request, pk, step):
             raise ValidationError("Немає що підписувати: ваш підпис уже стоїть або ще не час.")
         trip_services.sign_ttn(trip, side, user)
     trip.refresh_from_db()
+    notify.trip_progress(trip, step, user)
     return Response(s.TripDetailSerializer(trip, context={"request": request}).data)
 
 

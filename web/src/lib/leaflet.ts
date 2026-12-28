@@ -5,6 +5,11 @@
 const VERSION = "1.9.4";
 const CSS = `https://unpkg.com/leaflet@${VERSION}/dist/leaflet.css`;
 const JS = `https://unpkg.com/leaflet@${VERSION}/dist/leaflet.js`;
+/* Перевірка цілісності (SRI): браузер не виконає файл, якщо CDN віддасть щось інше, ніж офіційний реліз.
+   Хеші — для версії 1.9.4 (leafletjs.com/download.html; звірено з файлами unpkg 28.12.2026).
+   Змінюєте VERSION — оновіть і хеші, інакше карта не завантажиться. */
+const CSS_SRI = "sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=";
+const JS_SRI = "sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type L = any;
@@ -19,14 +24,18 @@ export function loadLeaflet(): Promise<L> {
     const link = document.createElement("link");
     link.rel = "stylesheet";
     link.href = CSS;
+    link.integrity = CSS_SRI;
+    link.crossOrigin = "anonymous";
     document.head.appendChild(link);
     const script = document.createElement("script");
     script.src = JS;
+    script.integrity = JS_SRI;
+    script.crossOrigin = "anonymous";
     script.async = true;
     script.onload = () => resolve(w.L);
     script.onerror = () => {
       loading = null;
-      reject(new Error("Не вдалося завантажити карту. Перевірте інтернет."));
+      reject(new Error("Не вдалося завантажити карту. Перевірте інтернет або оновіть сторінку."));
     };
     document.head.appendChild(script);
   });

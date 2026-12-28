@@ -4,6 +4,7 @@ import { Fragment, useState } from "react";
 import { Badge, ControlPanel, Empty, Loading } from "@/components/ui";
 import { useApi } from "@/lib/api";
 import { fmtNum, fmtPeriod, fmtUah } from "@/lib/format";
+import { CanDo } from "@/lib/session";
 import { useAction } from "@/lib/useAction";
 import type { Offer, Order } from "@/lib/types";
 
@@ -99,13 +100,17 @@ export default function MarketView() {
                         </td>
                         <td className="text-right whitespace-nowrap">
                           {pending ? (
-                            <button className="btn-secondary" disabled={withdraw.busy} onClick={() => withdraw.run(`offers/${pending.id}/withdraw`)}>
-                              Відкликати
-                            </button>
+                            <CanDo>
+                              <button className="btn-secondary" disabled={withdraw.busy} onClick={() => withdraw.run(`offers/${pending.id}/withdraw`)}>
+                                Відкликати
+                              </button>
+                            </CanDo>
                           ) : (
-                            <button className="btn" onClick={() => setOpen(open === o.id ? null : o.id)}>
-                              {open === o.id ? "Сховати" : "Запропонувати"}
-                            </button>
+                            <CanDo trade>
+                              <button className="btn" onClick={() => setOpen(open === o.id ? null : o.id)}>
+                                {open === o.id ? "Сховати" : "Запропонувати"}
+                              </button>
+                            </CanDo>
                           )}
                         </td>
                       </tr>

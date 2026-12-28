@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Badge, ControlPanel, Empty, Loading } from "@/components/ui";
 import { api, ApiError, useApi } from "@/lib/api";
 import { fmtDateTime } from "@/lib/format";
+import { BLOCKED_HINT, useAccess } from "@/lib/session";
 import { useAction } from "@/lib/useAction";
 
 type Member = {
@@ -114,6 +115,7 @@ function InviteForm({ positions, onDone }: { positions: Team["positions"]; onDon
 export default function TeamView() {
   const { data, error, loading, reload } = useApi<Team>("team");
   const act = useAction(reload);
+  const { canWrite } = useAccess();
 
   function toggleAdmin(m: Member, isAdmin: boolean) {
     const question = isAdmin
@@ -126,6 +128,8 @@ export default function TeamView() {
 
   if (!data) return <Loading error={error} loading={loading} />;
   const pending = data.invitations;
+  // Заблокована компанія лише переглядає: кнопки керування ховаємо навіть адміністраторові
+  const manage = data.can_manage && canWrite;
 
   return (
     <>
@@ -133,12 +137,13 @@ export default function TeamView() {
         <span className="text-[12px] text-quiet">{data.company}</span>
       </ControlPanel>
       <div className="grid gap-4 p-4">
-        {!data.can_manage && (
+        {!canWrite && <p className="text-[12px] text-quiet">{BLOCKED_HINT}.</p>}
+        {canWrite && !manage && (
           <p className="text-[12px] text-quiet">
             Запрошувати й звільняти колег, змінювати посади й права може адміністратор вашої компанії.
           </p>
         )}
-        {data.can_manage && <InviteForm positions={data.positions} onDone={reload} />}
+        {manage && <InviteForm positions={data.positions} onDone={reload} />}
         {act.error && <p role="alert" className="text-[12px] text-red-700">{act.error}</p>}
 
         <section className="sheet p-0">
@@ -149,7 +154,7 @@ export default function TeamView() {
                 <th>Посада</th>
                 <th>Доступ</th>
                 <th>Востаннє входив</th>
-                {data.can_manage && <th />}
+                {manage && <th />}
               </tr>
             </thead>
             <tbody>
@@ -161,7 +166,7 @@ export default function TeamView() {
                     <div className="text-[12px] text-quiet">{m.email}{m.phone ? ` · ${m.phone}` : ""}</div>
                   </td>
                   <td>
-                    {data.can_manage ? (
+                    {manage ? (
                       <div className="flex flex-col gap-1">
                         <select className="field h-7 w-40 text-[12px]" aria-label={`Посада: ${m.name}`} value={m.position}
                           disabled={act.busy} onChange={(e) => act.run(`team/members/${m.id}/update`, { position: e.target.value })}>
@@ -184,7 +189,7 @@ export default function TeamView() {
                     {m.is_active ? <Badge code="approved">активний</Badge> : <Badge code="withdrawn">вимкнено</Badge>}
                   </td>
                   <td className="whitespace-nowrap">{m.last_login ? fmtDateTime(m.last_login, true) : "—"}</td>
-                  {data.can_manage && (
+                  {manage && (
                     <td className="text-right">
                       {!m.is_me && (
                         <div className="flex justify-end gap-1">
@@ -229,7 +234,7 @@ export default function TeamView() {
                   <th>Запросив</th>
                   <th>Діє до</th>
                   <th>Стан</th>
-                  {data.can_manage && <th />}
+                  {manage && <th />}
                 </tr>
               </thead>
               <tbody>
@@ -243,7 +248,7 @@ export default function TeamView() {
                     </td>
                     <td className="whitespace-nowrap">{fmtDateTime(i.expires_at, true)}</td>
                     <td><Badge code={INVITE_TONE[i.status]}>{i.status_display}</Badge></td>
-                    {data.can_manage && (
+                    {manage && (
                       <td className="text-right">
                         {i.status === "pending" && (
                           <button className="btn-secondary h-6 px-2 text-[12px]" disabled={act.busy}

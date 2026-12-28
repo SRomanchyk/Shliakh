@@ -81,17 +81,17 @@ class TooManyAttempts(APIException):
     status_code = status.HTTP_429_TOO_MANY_REQUESTS
     default_code = "throttled"
 
-    def __init__(self, wait: int):
+    def __init__(self, wait: int, what: str = "Забагато невдалих спроб."):
         self.wait = wait
         minutes = max(1, (wait + 59) // 60)
-        super().__init__(f"Забагато невдалих спроб. З міркувань безпеки спробуйте знову за {minutes} хв.")
+        super().__init__(f"{what} З міркувань безпеки спробуйте знову за {minutes} хв.")
 
 
-def ensure_allowed(*checks: tuple[Limiter, tuple[str, str]]) -> None:
+def ensure_allowed(*checks: tuple[Limiter, tuple[str, str]], what: str = "Забагато невдалих спроб.") -> None:
     """Якщо хоч одну межу перевищено — TooManyAttempts (відповідь 429)."""
     wait = max((limiter.wait_seconds(ident) for limiter, ident in checks), default=0)
     if wait:
-        raise TooManyAttempts(wait)
+        raise TooManyAttempts(wait, what)
 
 
 # Межі для кожної дії (15 хвилин). За e-mail — щоб не перебирали пароль однієї людини; за IP — щоб
@@ -101,3 +101,9 @@ LOGIN_IP = Limiter("login-ip", limit=20)
 REGISTER_IP = Limiter("register-ip", limit=10)      # будь-які спроби реєстрації з однієї IP
 INVITATION_IP = Limiter("invitation-ip", limit=10)  # недійсні посилання й невдалі прийняття
 DRIVER_TOKEN_IP = Limiter("driver-token-ip", limit=20)  # недійсні посилання водія
+# Пошта й пароль (П-4, П-5). Тут рахуємо кожен запит, а не лише невдалі: кожен надсилає лист.
+VERIFY_RESEND = Limiter("verify-resend", limit=3)   # «Надіслати ще раз» — 3 листи на пошту за 15 хв
+VERIFY_TOKEN_IP = Limiter("verify-token-ip", limit=20)  # недійсні посилання підтвердження
+RESET_EMAIL = Limiter("reset-email", limit=3)       # «Забули пароль?» — 3 листи на пошту за 15 хв
+RESET_IP = Limiter("reset-ip", limit=10)            # і 10 запитів з однієї IP
+RESET_TOKEN_IP = Limiter("reset-token-ip", limit=20)  # недійсні посилання відновлення

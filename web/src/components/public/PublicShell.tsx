@@ -1,8 +1,9 @@
 import Link from "next/link";
 import Logo from "@/components/Logo";
+import { LEGAL_PAGES } from "./LegalPage";
 import MobileMenu from "./MobileMenu";
 
-/** Публічна частина (П-1 … П-3): спільна шапка й підвал. Без входу, без запитів до сервера. */
+/** Публічна частина (П-1 … П-3, П-7): спільна шапка й підвал. Без входу, без запитів до сервера. */
 
 const NAV = [
   { href: "/carriers", label: "Для перевізників" },
@@ -65,9 +66,14 @@ function PublicFooter() {
         </div>
       </div>
       <div className="border-t border-white/10">
-        <p className="mx-auto max-w-6xl px-5 py-4 text-[13px] text-white/60">
-          Оферта платформи, політика персональних даних і правила розгляду спорів готуються разом із юристом.
-        </p>
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-5 gap-y-2 px-5 py-4 text-[13px] text-white/60">
+          <nav aria-label="Правові документи" className="flex flex-wrap gap-x-5 gap-y-2">
+            {LEGAL_PAGES.map((p) => (
+              <Link key={p.href} href={p.href} className="pub-footer-link">{p.label}</Link>
+            ))}
+          </nav>
+          <span>Тексти документів готує юрист.</span>
+        </div>
       </div>
     </footer>
   );

@@ -4,7 +4,7 @@ import { useParams } from "next/navigation";
 import DocSheet, { DocTable, Signatures } from "@/components/DocSheet";
 import { Loading } from "@/components/ui";
 import { useApi } from "@/lib/api";
-import { fmtDate, fmtDateTime, fmtNum } from "@/lib/format";
+import { fmtDate, fmtDateTime, fmtNum, fmtUah } from "@/lib/format";
 import type { TripDetail } from "@/lib/types";
 
 const co = (c: { name: string; code: string; address: string }) => `${c.name}, код ${c.code}, ${c.address}`;
@@ -37,6 +37,9 @@ export default function TripDocView({ doc }: { doc: "ttn" | "act" }) {
           ["Вантажоодержувач", co(ttn.consignee)],
           ["Пункт навантаження", ttn.loading_point],
           ["Пункт розвантаження", ttn.unloading_point],
+          ["Страхування вантажу", t.insurance.insured
+            ? `Застраховано${t.insurance.insured_sum != null ? ` на ${fmtUah(t.insurance.insured_sum)}` : ""}: ${t.insurance.insurer}, поліс № ${t.insurance.policy_number}`
+            : "не застраховано"],
         ]} />
         <h2 className="mt-5 mb-1 font-bold">Відомості про вантаж</h2>
         <table className="w-full border-collapse text-center">

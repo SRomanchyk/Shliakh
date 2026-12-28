@@ -4,12 +4,14 @@ import { useMemo } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import MapView, { type MapMarker } from "@/components/MapView";
+import { TripReview } from "@/components/Reviews";
 import ShareTracking from "@/components/ShareTracking";
 import TripActions from "@/components/TripActions";
+import TripInvoices from "@/components/TripInvoices";
 import { Badge, ControlPanel, Field, Loading } from "@/components/ui";
 import { useApi } from "@/lib/api";
-import { fmtDate, fmtDateTime, fmtNum, fmtT } from "@/lib/format";
-import { useSession } from "@/lib/session";
+import { fmtDate, fmtDateTime, fmtNum, fmtT, fmtUah } from "@/lib/format";
+import { CanDo, useSession } from "@/lib/session";
 import type { Dispute, TripDetail } from "@/lib/types";
 import { useAction } from "@/lib/useAction";
 
@@ -100,13 +102,15 @@ export default function TripView() {
         <Link className="btn-secondary" href={`/cabinet/trips/${t.id}/ttn`}>ТТН для друку</Link>
         {t.status === "delivered" && <Link className="btn-secondary" href={`/cabinet/trips/${t.id}/act`}>Акт приймання</Link>}
         {t.status === "planned" && me.memberships.some((m) => m.company.id === t.carrier.id) && (
-          <button
-            className="btn-secondary"
-            disabled={cancel.busy}
-            onClick={() => window.confirm(`Скасувати рейс ${t.ttn_number}?`) && cancel.run(`trips/${t.id}/cancel`)}
-          >
-            Скасувати рейс
-          </button>
+          <CanDo hide>
+            <button
+              className="btn-secondary"
+              disabled={cancel.busy}
+              onClick={() => window.confirm(`Скасувати рейс ${t.ttn_number}?`) && cancel.run(`trips/${t.id}/cancel`)}
+            >
+              Скасувати рейс
+            </button>
+          </CanDo>
         )}
       </ControlPanel>
       {cancel.error && <p role="alert" className="border-b border-red-200 bg-red-50 px-4 py-2 text-red-800">{cancel.error}</p>}
@@ -179,6 +183,16 @@ export default function TripView() {
                 </Field>
                 <Field label="Пакування">{ttn.cargo.packaging}</Field>
                 <Field label="Супровідні документи">{ttn.cargo.accompanying_docs}</Field>
+                <Field label="Страхування вантажу">
+                  {t.insurance.insured ? (
+                    <>
+                      Застраховано{t.insurance.insured_sum != null && ` на ${fmtUah(t.insurance.insured_sum)}`}
+                      <div className="text-[12px] text-quiet">{t.insurance.insurer}, поліс № {t.insurance.policy_number}</div>
+                    </>
+                  ) : (
+                    <span className="text-quiet">не застраховано</span>
+                  )}
+                </Field>
                 <Field label="Талони зважування">
                   {[t.loading_ticket && `завант. ${t.loading_ticket}`, t.unloading_ticket && `вивант. ${t.unloading_ticket}`]
                     .filter(Boolean)
@@ -211,6 +225,8 @@ export default function TripView() {
         <aside className="flex flex-col gap-4">
           {t.disputes.length > 0 && <Disputes items={t.disputes} />}
           <TripActions t={t} onDone={reload} />
+          <TripInvoices key={`inv-${t.status}`} tripId={t.id} />
+          <TripReview key={`rev-${t.status}`} tripId={t.id} carrierTitle={t.carrier.title} />
           <ShareTracking t={t} />
           <section className="sheet">
             <h2 className="mb-2 text-[13px] font-semibold text-plum">Етапи</h2>

@@ -1,0 +1,163 @@
+"""Події угоди → кому яке сповіщення (С-4). Викликається з шару API й сервісів компаній ПІСЛЯ успішної дії.
+
+Тут лише тексти й адресати; бізнес-правила живуть у сервісах. actor — хто зробив дію: йому самому
+сповіщення не надсилаємо (колегам із його компанії — так).
+"""
+
+from orders.models import num
+
+from .models import Notification
+from .services import notify, notify_companies
+
+K = Notification.Kind
+
+
+def _trip_link(trip) -> str:
+    return f"/cabinet/trips/{trip.pk}"
+
+
+def _order_link(order) -> str:
+    return f"/cabinet/orders/{order.pk}"
+
+
+# --- Замовлення й пропозиції ---------------------------------------------------------------
+
+def offer_made(offer, actor=None):
+    """Нова пропозиція → замовнику."""
+    o = offer.order
+    notify(o.customer, K.OFFER_NEW,
+           f"Нова пропозиція до замовлення №{o.number} ({o.cargo_name}): {offer.carrier}, "
+           f"{offer.trips} рейс(ів) за ставкою {num(offer.rate)} {o.rate_suffix}",
+           _order_link(o), exclude=actor)
+
+
+def offers_decided(accepted, allocation, rejected, actor=None):
+    """Пропозицію прийнято → перевізнику; решту відхилено (обсяг розподілено) → їхнім перевізникам."""
+    o = accepted.order
+    notify(accepted.carrier, K.OFFER_ACCEPTED,
+           f"Вашу пропозицію до замовлення №{o.number} прийнято: {allocation.trips} рейс(ів). "
+           "Наступний крок — підпис договору-заявки.",
+           f"/cabinet/orders/{o.pk}/contract/{allocation.pk}", exclude=actor)
+    for offer in rejected:
+        notify(offer.carrier, K.OFFER_REJECTED,
+               f"Пропозицію до замовлення №{o.number} відхилено: обсяг замовлення вже розподілено.",
+               _order_link(o), exclude=actor)
+
+
+def contract_signed(allocation, side: str, actor=None):
+    """Підпис договору-заявки: після замовника — перевізнику (його черга); після перевізника — обом."""
+    o = allocation.order
+    number = allocation.contract_number or f"до замовлення №{o.number}"
+    link = f"/cabinet/orders/{o.pk}/contract/{allocation.pk}"
+    if side == "customer":
+        notify(allocation.carrier, K.CONTRACT_SIGNED,
+               f"Замовник {o.customer} підписав договір-заявку {number}. Ваша черга підписати.", link, exclude=actor)
+    else:
+        notify_companies([o.customer, allocation.carrier], K.CONTRACT_SIGNED,
+                         f"Договір-заявку {number} підписано обома сторонами. Можна призначати машини на рейси.",
+                         link, exclude=actor)
+
+
+# --- Рейси ---------------------------------------------------------------------------------
+
+def trip_assigned(trip, actor=None):
+    """Перевізник призначив машину → замовнику, відправнику, одержувачу."""
+    o = trip.order
+    notify_companies([o.customer, o.shipper, o.consignee], K.TRIP_ASSIGNED,
+                     f"Призначено рейс ТТН {trip.ttn_number} на {trip.date:%d.%m.%Y}: {trip.allocation.carrier}, "
+                     f"тягач {trip.tractor.plate}, замовлення №{o.number}",
+                     _trip_link(trip), exclude=actor)
+
+
+STEP_TEXT = {
+    "arrive_loading": "Машина {plate} (ТТН {ttn}) прибула на завантаження: {loading}",
+    "load": "Завантажено: ТТН {ttn}, машина {plate}, {loaded} т. Виїжджає до «{unloading}»",
+    "arrive_unloading": "Машина {plate} (ТТН {ttn}) прибула на вивантаження: {unloading}",
+    "deliver": "Доставлено: ТТН {ttn}, вивантажено {unloaded} т. Одержувач підписує акт",
+}
+
+
+def trip_progress(trip, step: str, actor=None):
+    """Машина прибула / завантажено / прибула на вивантаження → замовнику, одержувачу й перевізнику;
+    доставлено → замовнику й перевізнику (далі — акт і оплата). Водій — не перевізник: логіст,
+    диспетчер і власник перевізника мають знати про кожен крок (рішення Сергія 28.12)."""
+    if step not in STEP_TEXT:
+        return
+    o = trip.order
+    text = STEP_TEXT[step].format(
+        plate=trip.tractor.plate, ttn=trip.ttn_number, loading=o.loading_point.name,
+        unloading=o.unloading_point.name, loaded=num(trip.loaded_t or 0), unloaded=num(trip.unloaded_t or 0),
+    )
+    carrier = trip.allocation.carrier
+    to = [o.customer, carrier] if step == "deliver" else [o.customer, o.consignee, carrier]
+    notify_companies(to, K.TRIP_PROGRESS, text, _trip_link(trip), exclude=actor)
+
+
+def delay(trip, minutes: int, reason: str, actor=None):
+    """Затримка від водія → перевізнику (логіст, диспетчер, власник вирішують, що робити), замовнику й
+    одержувачу (коли чекати машину). Рішення Сергія 28.12."""
+    o = trip.order
+    text = (f"Затримка +{minutes} хв у рейсі ТТН {trip.ttn_number} (машина {trip.tractor.plate}): {reason}")
+    notify_companies([trip.allocation.carrier, o.customer, o.consignee], K.TRIP_PROGRESS, text, _trip_link(trip),
+                     exclude=actor)
+
+
+def incident(event, actor=None):
+    """ДТП або поломка → перевізнику й замовнику, помітно. Інші проблеми (черга, відмова) — перевізнику."""
+    trip = event.trip
+    urgent = event.kind in event.URGENT_KINDS
+    text = (f"{event.get_kind_display().lstrip('⚠ ')} у рейсі ТТН {trip.ttn_number} (машина {trip.tractor.plate}): "
+            f"{event.note}")
+    to = [trip.allocation.carrier, trip.order.customer] if urgent else [trip.allocation.carrier]
+    notify_companies(to, K.INCIDENT, text, _trip_link(trip), exclude=actor, urgent=urgent)
+
+
+def _trip_parties(trip):
+    o = trip.order
+    return [o.customer, trip.allocation.carrier, o.shipper, o.consignee]
+
+
+def dispute_opened(dispute, actor=None):
+    """Відкрито спір → усім учасникам рейсу."""
+    trip = dispute.trip
+    notify_companies(_trip_parties(trip), K.DISPUTE_OPENED,
+                     f"Відкрито спір за рейсом ТТН {trip.ttn_number}: {dispute.get_reason_display().lower()} "
+                     f"({dispute.opened_company}). Рішення ухвалить оператор платформи.",
+                     _trip_link(trip), exclude=actor)
+
+
+def dispute_decided(dispute):
+    """Рішення оператора за спором → усім учасникам рейсу."""
+    trip = dispute.trip
+    verdict = "відхилено" if dispute.state == dispute.State.REJECTED else "вирішено"
+    notify_companies(_trip_parties(trip), K.DISPUTE_DECIDED,
+                     f"Спір за рейсом ТТН {trip.ttn_number} {verdict}: {dispute.resolution}",
+                     _trip_link(trip))
+
+
+def payment_reserved(trip, payment, freight, actor=None):
+    """Замовник зарезервував оплату → перевізнику (сума фрахту; комісія замовника йому ні до чого)."""
+    notify(trip.allocation.carrier, K.PAYMENT_RESERVED,
+           f"Замовник {trip.order.customer} зарезервував оплату рейсу ТТН {trip.ttn_number}: фрахт {freight} грн. "
+           "Виплата — після підпису акта одержувачем.",
+           "/cabinet/finance", exclude=actor)
+
+
+# --- Компанія ------------------------------------------------------------------------------
+
+def accreditation_changed(company, old: int, new: int):
+    """Рішення оператора щодо акредитації → працівникам компанії."""
+    label = company.Accreditation(new).label
+    if old == company.Accreditation.NONE and new != old:
+        text = f"Компанію акредитовано ({label.lower()}). Тепер можна публікувати замовлення, подавати пропозиції й підписувати договори."
+    elif new > old:
+        text = f"Рівень акредитації підвищено: {label.lower()}."
+    else:
+        text = f"Рівень акредитації змінено оператором: {label.lower()}. Подробиці — у розділі «Компанія»."
+    notify(company, K.ACCREDITATION, text, "/cabinet/company")
+
+
+def document_rejected(doc):
+    notify(doc.company, K.DOCUMENT_REJECTED,
+           f"Оператор відхилив документ «{doc.get_kind_display()}»: {doc.review_note}. Завантажте виправлений.",
+           "/cabinet/company")

@@ -50,7 +50,10 @@ export default function LoginPage() {
               onChange={(e) => setEmail(e.target.value)} />
           </label>
           <label className="flex flex-col gap-1">
-            <span className="label">Пароль</span>
+            <span className="flex items-baseline justify-between gap-2">
+              <span className="label">Пароль</span>
+              <Link href="/forgot-password" className="text-[12px]">Забули пароль?</Link>
+            </span>
             <input className="field" type="password" autoComplete="current-password" required value={password}
               onChange={(e) => setPassword(e.target.value)} />
           </label>

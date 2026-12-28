@@ -5,7 +5,7 @@ import { useState } from "react";
 import { Badge, ControlPanel, Empty, Loading } from "@/components/ui";
 import { useApi } from "@/lib/api";
 import { fmtDate, fmtDateTime, fmtNum, fmtUah } from "@/lib/format";
-import { useSession } from "@/lib/session";
+import { CanDo, useSession } from "@/lib/session";
 import { useAction } from "@/lib/useAction";
 
 type Row = {
@@ -116,6 +116,7 @@ export default function FinanceView() {
                   {asCustomer && <th className="num">Комісія</th>}
                   {asCustomer && <th className="num">До сплати</th>}
                   <th>Оплата</th>
+                  <th>Рахунки</th>
                   {asCustomer && <th></th>}
                 </tr>
               </thead>
@@ -148,17 +149,30 @@ export default function FinanceView() {
                         <div className="text-[11px] text-quiet">{fmtDateTime(r.paid_at ?? r.reserved_at)}</div>
                       )}
                     </td>
+                    <td className="whitespace-nowrap">
+                      {/* Рахунки виставляються, щойно рейс доставлено (сума — за вагою на вивантаженні) */}
+                      {r.trip_status === "delivered" ? (
+                        <span className="flex flex-col text-[12px]">
+                          <Link href={`/cabinet/trips/${r.id}/invoice/freight`}>{asCustomer ? "на фрахт" : "рахунок"}</Link>
+                          {asCustomer && <Link href={`/cabinet/trips/${r.id}/invoice/commission`}>на комісію</Link>}
+                        </span>
+                      ) : (
+                        <span className="text-[12px] text-quiet">після доставки</span>
+                      )}
+                    </td>
                     {asCustomer && (
                       <td className="text-right">
                         {r.can_reserve && (
-                          <button
-                            className="btn"
-                            disabled={action.busy}
-                            title="Імітація банку: справжній резерв — після договору з банком"
-                            onClick={() => action.run(`trips/${r.id}/reserve`)}
-                          >
-                            Зарезервувати
-                          </button>
+                          <CanDo hide>
+                            <button
+                              className="btn"
+                              disabled={action.busy}
+                              title="Імітація банку: справжній резерв — після договору з банком"
+                              onClick={() => action.run(`trips/${r.id}/reserve`)}
+                            >
+                              Зарезервувати
+                            </button>
+                          </CanDo>
                         )}
                         {r.status === "awaiting" && !r.can_reserve && (
                           <span className="text-[12px] text-quiet">після підпису договору</span>

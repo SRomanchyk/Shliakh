@@ -27,6 +27,7 @@ from rest_framework.response import Response
 from accounts import throttle
 from companies.models import Membership
 from fleet.models import DriverAccess
+from notifications import events as notify
 from tracking.models import Position
 from tracking.services import estimate_eta, record_position
 from trips import services as trip_services
@@ -217,6 +218,7 @@ def _do_step(trip: Trip, step: str, data, files, at, cid: str):
             event = trip.events.filter(kind=TripEvent.Kind.STATUS).order_by("-id").first()
             event.client_id = cid
             event.save(update_fields=["client_id"])
+        notify.trip_progress(trip, step)
     elif step == "sign":
         trip_services.sign_ttn(trip, "driver")  # Д-5: Дія.Підпис підключимо пізніше; лише з мережею
     elif step == "delay":
@@ -226,14 +228,16 @@ def _do_step(trip: Trip, step: str, data, files, at, cid: str):
             minutes = 0
         if not 5 <= minutes <= 24 * 60:
             raise ValidationError("Затримка — від 5 хвилин до доби.")
-        trip_services.report_delay(trip, minutes, (data.get("reason") or "").strip()[:200] or "Затримка",
-                                   at=at, client_id=cid)
+        reason = (data.get("reason") or "").strip()[:200] or "Затримка"
+        trip_services.report_delay(trip, minutes, reason, at=at, client_id=cid)
+        notify.delay(trip, minutes, reason)
     elif step == "incident":
         photo = files.get("photo")
         if photo:
             _check_photo(photo)
-        trip_services.report_incident(trip, str(data.get("kind") or ""), (data.get("note") or "")[:300],
-                                      photo=photo, at=at, client_id=cid)
+        event = trip_services.report_incident(trip, str(data.get("kind") or ""), (data.get("note") or "")[:300],
+                                              photo=photo, at=at, client_id=cid)
+        notify.incident(event)
     elif step == "position":
         try:
             # Телефон дає 15+ знаків після коми; у базі — 6 (точність ~10 см)

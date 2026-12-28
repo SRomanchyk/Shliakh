@@ -10,6 +10,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from audit.services import log
+from notifications import events as notify
 
 from .models import Company, CompanyDocument, Invitation, Membership
 
@@ -28,11 +29,15 @@ def review_document(doc: CompanyDocument, status: str, user, note: str = "") -> 
     doc.save(update_fields=["status", "review_note", "reviewed_by", "reviewed_at"])
     verdict = "перевірено" if status == D.APPROVED else f"відхилено: {note}"
     log(user, f"document_{status}", doc, f"{doc.get_kind_display()} — {verdict}", company=doc.company)
+    if status == D.REJECTED:
+        notify.document_rejected(doc)
     return doc
 
 
 @transaction.atomic
 def set_accreditation(company: Company, level: int, user, reason: str = "") -> Company:
+    from accounts.services import require_verified_admin_email  # П-4: спершу підтверджена пошта адміністратора
+    require_verified_admin_email(company, level)
     old = company.accreditation
     if old == level:
         return company
@@ -40,6 +45,7 @@ def set_accreditation(company: Company, level: int, user, reason: str = "") -> C
     company.accreditation = level
     text = f"Акредитація: {Company.Accreditation(old).label} → {Company.Accreditation(level).label}"
     log(user, "accreditation", company, f"{text}{f' ({reason})' if reason else ''}", company=company)
+    notify.accreditation_changed(company, old, level)
     return company
 
 

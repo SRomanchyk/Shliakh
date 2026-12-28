@@ -9,7 +9,7 @@ from fleet.models import Driver, DriverAssignment, Tractor, Trailer, TrailerCoup
 from orders.models import Allocation, Offer, Order
 from points.models import Point
 from tracking.services import VISIBLE, estimate_eta, last_position, remaining_km
-from trips.models import Dispute, Trip, TripEvent, order_progress
+from trips.models import Dispute, Trip, TripEvent, carrier_rating, order_progress
 
 from . import access
 
@@ -174,10 +174,15 @@ class PointSerializer(serializers.ModelSerializer):
 class OfferSerializer(serializers.ModelSerializer):
     carrier = CompanyBriefSerializer()
     status_display = serializers.CharField(source="get_status_display")
+    carrier_rating = serializers.SerializerMethodField()
+
+    def get_carrier_rating(self, obj):
+        return carrier_rating(obj.carrier_id)
 
     class Meta:
         model = Offer
-        fields = ["id", "carrier", "rate", "trips", "comment", "status", "status_display", "created_at"]
+        fields = ["id", "carrier", "carrier_rating", "rate", "trips", "comment", "status", "status_display",
+                  "created_at"]
 
 
 class AllocationSerializer(serializers.ModelSerializer):
@@ -186,6 +191,10 @@ class AllocationSerializer(serializers.ModelSerializer):
     volume_t = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True)
     rate = serializers.SerializerMethodField()
     amount = serializers.SerializerMethodField()
+    carrier_rating = serializers.SerializerMethodField()
+
+    def get_carrier_rating(self, obj):
+        return carrier_rating(obj.carrier_id)
 
     def _price_ok(self, obj):
         return access.sees_freight_price(_user(self.context), obj.order, obj)
@@ -199,7 +208,7 @@ class AllocationSerializer(serializers.ModelSerializer):
     class Meta:
         model = Allocation
         fields = [
-            "id", "carrier", "trips", "volume_t", "rate", "amount",
+            "id", "carrier", "carrier_rating", "trips", "volume_t", "rate", "amount",
             "contract_number", "contract_status", "contract_status_display", "signed_at",
         ]
 
@@ -241,6 +250,7 @@ class OrderListSerializer(serializers.ModelSerializer):
             "packaging", "accompanying_docs", "total_t", "trip_t", "body", "body_display",
             "temperature", "date_from", "date_to", "rate_unit", "rate_unit_display", "budget_rate",
             "distance_km", "planned_trips", "allocated_trips", "progress", "my_roles", "carriers",
+            "insured", "insured_sum", "insurer", "policy_number",
         ]
 
 
@@ -367,6 +377,13 @@ class TripDetailSerializer(TripListSerializer):
     my_roles = serializers.SerializerMethodField()
     disputes = DisputeSerializer(many=True, read_only=True)
     can_open_dispute = serializers.SerializerMethodField()
+    insurance = serializers.SerializerMethodField()
+
+    def get_insurance(self, obj):
+        """Страхування вантажу — з замовлення: поліс замовлення діє для кожного рейсу."""
+        o = obj.order
+        return {"insured": o.insured, "insured_sum": o.insured_sum, "insurer": o.insurer,
+                "policy_number": o.policy_number}
 
     def get_my_roles(self, obj):
         from .actions import trip_roles  # тут, щоб не було циклічного імпорту
@@ -406,6 +423,7 @@ class TripDetailSerializer(TripListSerializer):
             "loading_ticket", "unloading_ticket", "shortage_t", "ttn", "ttn_fixed", "events",
             "track", "remaining_km", "route", "my_roles", "damage_note",
             "signed_shipper_at", "signed_driver_at", "signed_consignee_at", "disputes", "can_open_dispute",
+            "insurance",
         ]
 
 

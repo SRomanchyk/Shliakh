@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import Logo from "./Logo";
+import NotificationBell from "./NotificationBell";
 import { useSession } from "@/lib/session";
 import type { Company } from "@/lib/types";
 
@@ -59,6 +60,7 @@ export default function TopBar() {
         </nav>
 
         <div className="ml-auto flex items-center gap-3 text-[12px]">
+          <NotificationBell />
           <span className="font-semibold">{company.title}</span>
           <span className="hidden text-white/80 sm:inline">
             {me.first_name} {me.last_name} · {membership.position_display.toLowerCase()}

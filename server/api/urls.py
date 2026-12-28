@@ -2,10 +2,12 @@ from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
 from . import (
-    actions, auth_views, company_views, dispute_views, driver_views, finance_views, media_views, registration_views,
+    actions, auth_views, company_views, dispute_views, driver_views, finance_views, insurance_views, invoice_views,
+    media_views, registration_views, review_views,
     share_views,
     team_views, views, write_views,
 )
+from . import notification_views  # сповіщення (С-4) — окремим рядком, щоб не конфліктувати з іншими гілками
 
 app_name = "api"
 
@@ -27,13 +29,30 @@ urlpatterns = [
     path("auth/demo-users/", auth_views.demo_users, name="demo-users"),
     path("auth/demo-login/", auth_views.demo_login, name="demo-login"),
     path("auth/register/", registration_views.register, name="register"),
+    path("auth/verify-email/", auth_views.verify_email, name="verify-email"),
+    path("auth/verify-email/resend/", auth_views.resend_verification, name="verify-email-resend"),
+    path("auth/password-reset/", auth_views.password_reset_request, name="password-reset"),
+    path("auth/password-reset/check/", auth_views.password_reset_check, name="password-reset-check"),
+    path("auth/password-reset/confirm/", auth_views.password_reset_confirm, name="password-reset-confirm"),
     path("me/", views.me, name="me"),
+    # Сповіщення (С-4)
+    path("notifications/", notification_views.notifications, name="notifications"),
+    path("notifications/unread/", notification_views.unread_count, name="notifications-unread"),
+    path("notifications/read-all/", notification_views.mark_all_read, name="notifications-read-all"),
+    path("notifications/settings/", notification_views.notification_settings, name="notifications-settings"),
+    path("notifications/<int:pk>/read/", notification_views.mark_read, name="notification-read"),
     # Дії угоди (до роутера, щоб не перекривались адресами переглядів)
     path("catalog/", actions.catalog, name="catalog"),
     path("companies/<int:pk>/documents/", company_views.documents, name="company-documents"),
     path("company-documents/<int:pk>/file/", company_views.document_file, name="company-document-file"),
     path("finance/", finance_views.finance, name="finance"),
     path("trips/<int:pk>/reserve/", finance_views.reserve, name="trip-reserve"),
+    # Рахунки, відгуки, страхування (агент 1, хвиля Б)
+    path("trips/<int:pk>/invoices/", invoice_views.trip_invoices, name="trip-invoices"),
+    path("trips/<int:pk>/invoices/<slug:kind>/", invoice_views.trip_invoice, name="trip-invoice"),
+    path("trips/<int:pk>/review/", review_views.trip_review, name="trip-review"),
+    path("companies/<int:pk>/reviews/", review_views.carrier_reviews, name="carrier-reviews"),
+    path("orders/<int:pk>/insurance/", insurance_views.order_insurance, name="order-insurance"),
     path("orders/new/", actions.create_order, name="order-create"),
     path("orders/<int:pk>/publish/", actions.publish_order, name="order-publish"),
     path("offers/<int:pk>/accept/", actions.accept_offer, name="offer-accept"),
