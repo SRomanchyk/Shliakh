@@ -12,6 +12,8 @@ from django.db import transaction
 from django.utils import timezone
 
 from audit.services import log
+from integrations.base import IntegrationError
+from integrations.signature import SignatureRequest, get_signer
 from orders.models import Order
 
 from .models import Dispute, Trip, TripEvent, order_progress
@@ -122,7 +124,11 @@ SIGN_SIDES = {
 
 @transaction.atomic
 def sign_ttn(trip: Trip, side: str, user=None) -> Trip:
-    """Підпис е-ТТН стороною (імітація). Точка підключення Вчасно ЕДО / Дія.Підпис — тут."""
+    """Підпис е-ТТН стороною через адаптер підпису (integrations.signature).
+
+    За замовчуванням адаптер — імітація (позначка часу); Дія.Підпис / ID.GOV.UA вмикаються
+    налаштуванням INTEGRATION_SIGNATURE_BACKEND.
+    """
     field, allowed, label = SIGN_SIDES[side]
     if getattr(trip, field):
         raise ValidationError("Ця сторона вже підписала документ.")
@@ -131,7 +137,14 @@ def sign_ttn(trip: Trip, side: str, user=None) -> Trip:
             "Е-ТТН підписують після завантаження." if side != "consignee"
             else "Одержувач підписує після приймання вантажу."
         )
-    at = timezone.now()
+    try:
+        signed = get_signer().sign(SignatureRequest(
+            document_kind="ttn", document_id=str(trip.ttn_number), side=side, signer=user,
+            payload=trip.ttn_data or {},
+        ))
+    except IntegrationError as exc:
+        raise ValidationError(f"Не вдалося підписати е-ТТН: {exc}") from exc
+    at = signed.signed_at
     setattr(trip, field, at)
     trip.save(update_fields=[field])
     TripEvent.objects.create(trip=trip, kind=TripEvent.Kind.NOTE, at=at, note=label, created_by=user)
