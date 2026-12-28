@@ -14,6 +14,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
+from accounts import throttle
 from accounts.services import blocked_notice
 from companies.models import Membership
 
@@ -39,6 +40,9 @@ def login_view(request):
     check_csrf(request)
     email = (request.data.get("email") or "").strip()
     password = request.data.get("password") or ""
+    # Захист від перебору: 5 невдалих спроб на пошту і 20 з однієї IP за 15 хв → 429.
+    ip, mail = throttle.by_ip(request), throttle.by_email(email)
+    throttle.ensure_allowed((throttle.LOGIN_EMAIL, mail), (throttle.LOGIN_IP, ip))
     # Пошту порівнюємо без огляду на великі й малі літери.
     known = get_user_model().objects.filter(email__iexact=email).values_list("email", flat=True).first()
     user = authenticate(request, email=known or email, password=password)
@@ -48,7 +52,10 @@ def login_view(request):
         blocked = get_user_model().objects.filter(email=known, blocked_at__isnull=False).first() if known else None
         if blocked is not None and blocked.check_password(password):
             return Response({"detail": blocked_notice(blocked)}, status=status.HTTP_403_FORBIDDEN)
+        throttle.LOGIN_EMAIL.fail(mail)
+        throttle.LOGIN_IP.fail(ip)
         return Response({"detail": "Невірна пошта або пароль."}, status=status.HTTP_400_BAD_REQUEST)
+    throttle.LOGIN_EMAIL.reset(mail)
     login(request, user)
     return Response({"ok": True})
 

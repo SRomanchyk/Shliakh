@@ -14,6 +14,7 @@ from rest_framework.parsers import JSONParser, MultiPartParser
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
+from accounts import throttle
 from fleet.models import DriverAccess
 from tracking.models import Position
 from tracking.services import estimate_eta, record_position
@@ -27,9 +28,15 @@ ACTIVE = [Trip.Status.PLANNED, Trip.Status.LOADING, Trip.Status.IN_TRANSIT, Trip
 PHOTO_MAX_MB = 10
 
 
-def _access(token: str) -> DriverAccess:
+def _access(token: str, request=None) -> DriverAccess:
+    # Захист від перебору посилань: до 20 недійсних з однієї IP за 15 хв, далі 429.
+    ip = throttle.by_ip(request) if request is not None else None
+    if ip:
+        throttle.ensure_allowed((throttle.DRIVER_TOKEN_IP, ip))
     acc = DriverAccess.find(token)
     if acc is None:
+        if ip:
+            throttle.DRIVER_TOKEN_IP.fail(ip)
         raise Http404("Посилання недійсне або відкликане. Попросіть диспетчера надіслати нове.")
     acc.last_seen_at = timezone.now()
     acc.save(update_fields=["last_seen_at"])
@@ -63,7 +70,7 @@ def _trip(t: Trip) -> dict:
 @permission_classes([AllowAny])
 def driver_home(request, token):
     """Д-1. Мої рейси: поточні й заплановані, плюс кілька останніх виконаних."""
-    acc = _access(token)
+    acc = _access(token, request)
     qs = Trip.objects.filter(driver=acc.driver).select_related(
         "allocation__order__loading_point", "allocation__order__unloading_point",
         "allocation__order__customer", "allocation__order__consignee", "tractor", "trailer",
@@ -85,7 +92,7 @@ def driver_home(request, token):
 @validation_errors
 def driver_step(request, token, pk, step):
     """Д-2…Д-4. Кнопки водія. Перехід між статусами перевіряють функції trips/services.py."""
-    acc = _access(token)
+    acc = _access(token, request)
     trip = get_object_or_404(Trip.objects.filter(driver=acc.driver), pk=pk)
     data = request.data
 

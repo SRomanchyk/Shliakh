@@ -16,6 +16,7 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
+from accounts import throttle
 from companies import services
 from companies.models import Invitation, Membership
 
@@ -157,9 +158,13 @@ def dismiss_member(request, pk):
 
 # --- Публічне: прийняття запрошення за посиланням -----------------------------------------------
 
-def _pending(token: str) -> Invitation:
+def _pending(request, token: str) -> Invitation:
+    """Чинне запрошення. Недійсні посилання рахуємо: до 10 невдач з однієї IP за 15 хв, далі 429."""
+    ip = throttle.by_ip(request)
+    throttle.ensure_allowed((throttle.INVITATION_IP, ip))
     inv = Invitation.find(token)
     if inv is None:
+        throttle.INVITATION_IP.fail(ip)
         raise Http404("Запрошення недійсне: термін минув, його відкликали або вже прийняли. "
                       "Попросіть адміністратора компанії надіслати нове.")
     return inv
@@ -168,7 +173,7 @@ def _pending(token: str) -> Invitation:
 @api_view(["GET"])
 @permission_classes([AllowAny])
 def invitation_view(request, token):
-    inv = _pending(token)
+    inv = _pending(request, token)
     return Response({
         "company": str(inv.company),
         "email": inv.email,
@@ -185,11 +190,12 @@ def invitation_view(request, token):
 def accept_invitation(request, token):
     """Ім'я, прізвище й пароль → обліковий запис і членство в компанії; одразу входимо в кабінет."""
     check_csrf(request)
-    inv = _pending(token)
+    inv = _pending(request, token)
     try:
         user = services.accept_invitation(inv, request.data.get("first_name"), request.data.get("last_name"),
                                           request.data.get("password"))
     except ValidationError as e:
+        throttle.INVITATION_IP.fail(throttle.by_ip(request))  # напр. невірний пароль наявного запису
         if hasattr(e, "error_dict"):
             errors = {k: [str(m) for m in v] for k, v in e.message_dict.items()}
             return Response({"detail": next(iter(errors.values()))[0], "errors": errors},
