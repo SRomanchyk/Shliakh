@@ -1,4 +1,4 @@
-"""Підтвердження пошти (П-4): лист, токен, обмеження частоти, акредитація."""
+"""Підтвердження пошти (П-4) і відновлення пароля (П-5): листи, токени, обмеження частоти."""
 
 import re
 from unittest import mock
@@ -15,9 +15,10 @@ from audit.models import AuditEntry
 from companies import services as company_services
 from companies.models import Company
 
-from .test_registration import payload
+from .test_registration import PASSWORD, payload
 
 SITE = "https://shliakh.test"
+NEW_PASSWORD = "new-Strong-Pass-2027!"
 
 
 def link_token(message, page: str) -> str:
@@ -139,3 +140,99 @@ class EmailVerificationTests(EmailFlowBase):
         company_services.set_accreditation(company, Company.Accreditation.NONE, operator)
         company.refresh_from_db()
         self.assertEqual(company.accreditation, Company.Accreditation.NONE)
+
+
+class PasswordResetTests(EmailFlowBase):
+    EMAIL = "worker@carrier.test"
+
+    def setUp(self):
+        super().setUp()
+        self.user = get_user_model().objects.create_user(self.EMAIL, PASSWORD, first_name="Олена")
+
+    def request_reset(self, email=None):
+        return self.post("password-reset", {"email": email or self.EMAIL})
+
+    def test_same_answer_for_known_and_unknown_email(self):
+        known = self.request_reset("Worker@Carrier.test")
+        unknown = self.request_reset("nobody@carrier.test")
+        self.assertEqual(known.status_code, 200)
+        self.assertEqual(known.json(), unknown.json())
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, [self.EMAIL])
+        self.assertIn("Відновлення пароля", mail.outbox[0].subject)
+        self.assertIn("Олена", mail.outbox[0].body)
+
+    def test_blocked_user_gets_no_letter(self):
+        self.user.blocked_at, self.user.is_active = self.user.date_joined, False
+        self.user.save()
+        r = self.request_reset()
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["detail"], self.request_reset("nobody@carrier.test").json()["detail"])
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_blocked_after_letter_cannot_use_link(self):
+        self.request_reset()
+        token = link_token(mail.outbox[0], "reset-password")
+        get_user_model().objects.filter(pk=self.user.pk).update(blocked_at=self.user.date_joined, is_active=False)
+        r = self.post("password-reset-confirm", {"token": token, "password": NEW_PASSWORD, "password2": NEW_PASSWORD})
+        self.assertEqual(r.status_code, 400)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password(PASSWORD))
+
+    def test_full_reset_logs_out_other_sessions(self):
+        other = self.client_class()
+        other.force_login(self.user)
+        self.assertEqual(other.get(reverse("api:me")).status_code, 200)
+
+        self.request_reset()
+        token = link_token(mail.outbox[0], "reset-password")
+        r = self.client.get(reverse("api:password-reset-check"), {"token": token})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["email"], self.EMAIL)
+
+        r = self.post("password-reset-confirm", {"token": token, "password": NEW_PASSWORD, "password2": "other"})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("password2", r.json()["errors"])
+        r = self.post("password-reset-confirm", {"token": token, "password": "12345678", "password2": "12345678"})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("password", r.json()["errors"])
+
+        r = self.post("password-reset-confirm", {"token": token, "password": NEW_PASSWORD, "password2": NEW_PASSWORD})
+        self.assertEqual(r.status_code, 200, r.content)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password(NEW_PASSWORD))
+        self.assertTrue(AuditEntry.objects.filter(action="password_reset").exists())
+        # Інший вхід завершено, посилання вдруге не спрацює
+        self.assertEqual(other.get(reverse("api:me")).status_code, 403)
+        self.assertEqual(self.client.get(reverse("api:password-reset-check"), {"token": token}).status_code, 400)
+        r = self.post("password-reset-confirm", {"token": token, "password": "x" + NEW_PASSWORD,
+                                                 "password2": "x" + NEW_PASSWORD})
+        self.assertEqual(r.status_code, 400)
+        # Новим паролем можна ввійти
+        r = self.post("login", {"email": self.EMAIL, "password": NEW_PASSWORD})
+        self.assertEqual(r.status_code, 200, r.content)
+
+    def test_reset_link_confirms_email(self):
+        self.user.email_verified = False
+        self.user.save()
+        self.request_reset()
+        token = link_token(mail.outbox[0], "reset-password")
+        self.post("password-reset-confirm", {"token": token, "password": NEW_PASSWORD, "password2": NEW_PASSWORD})
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.email_verified)
+
+    def test_bad_token(self):
+        for token in ("", "abc", "MQ.bad-token", "@@@.x"):
+            r = self.client.get(reverse("api:password-reset-check"), {"token": token})
+            self.assertEqual(r.status_code, 400, token)
+
+    def test_requests_are_limited(self):
+        for _ in range(3):
+            self.assertEqual(self.request_reset().status_code, 200)
+        r = self.request_reset()
+        self.assertEqual(r.status_code, 429)
+        self.assertEqual(len(mail.outbox), 3)
+        # Межа за поштою однакова для зареєстрованої й незареєстрованої — нічого не розкриває
+        for _ in range(3):
+            self.request_reset("nobody@carrier.test")
+        self.assertEqual(self.request_reset("nobody@carrier.test").status_code, 429)

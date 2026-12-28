@@ -1,5 +1,5 @@
 """Вхід у кабінет (П-5): пошта й пароль. КЕП підключимо, коли буде договір із постачальником.
-Тут же підтвердження пошти (П-4) — листи й токени в `accounts.email_flows`.
+Тут же підтвердження пошти (П-4) і відновлення пароля — листи й токени в `accounts.email_flows`.
 
 Демо-вхід без пароля — лише в режимі розробки (DEBUG) і лише для вигаданих демо-користувачів
 з адресами на .example. На робочому сервері ці адреси відповідають «не знайдено».
@@ -7,6 +7,8 @@
 
 from django.conf import settings
 from django.contrib.auth import authenticate, get_user_model, login, logout
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError
 from django.http import Http404
 from django.views.decorators.csrf import ensure_csrf_cookie
 from rest_framework import status
@@ -164,3 +166,95 @@ def resend_verification(request):
             status=status.HTTP_503_SERVICE_UNAVAILABLE,
         )
     return Response({"ok": True, "email": user.email})
+
+
+# --- Відновлення пароля (П-5) ----------------------------------------------------------------
+
+RESET_SENT = (
+    "Якщо ця пошта зареєстрована на платформі, ми надіслали на неї лист із посиланням для нового пароля. "
+    "Перевірте пошту, зокрема папку «Спам»."
+)
+RESET_INVALID = (
+    "Посилання недійсне: строк дії минув, пароль за ним уже змінено або його скопійовано не повністю. "
+    "Попросіть нове посилання на сторінці «Забули пароль?»."
+)
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def password_reset_request(request):
+    """«Забули пароль?»: відповідь однакова, чи є така пошта, чи ні, — щоб не розкривати, хто зареєстрований.
+    Заблокованому оператором лист не надсилаємо (відповідь та сама)."""
+    check_csrf(request)
+    email = request.data.get("email")
+    email = email.strip() if isinstance(email, str) else ""
+    ip, mail = throttle.by_ip(request), throttle.by_email(email)
+    throttle.ensure_allowed((throttle.RESET_EMAIL, mail), (throttle.RESET_IP, ip), what="Забагато запитів.")
+    if not email:
+        return Response({"detail": "Вкажіть пошту, з якою входите в кабінет."}, status=status.HTTP_400_BAD_REQUEST)
+    throttle.RESET_EMAIL.fail(mail)
+    throttle.RESET_IP.fail(ip)
+    user = get_user_model().objects.filter(email__iexact=email).first()
+    if user is not None and email_flows.can_reset_password(user):
+        email_flows.send_password_reset_email(user)
+    return Response({"ok": True, "detail": RESET_SENT})
+
+
+def _reset_user(request):
+    ip = throttle.by_ip(request)
+    throttle.ensure_allowed((throttle.RESET_TOKEN_IP, ip))
+    token = request.data.get("token") if request.method == "POST" else request.query_params.get("token")
+    user = email_flows.user_from_reset_token(token if isinstance(token, str) else "")
+    if user is None:
+        throttle.RESET_TOKEN_IP.fail(ip)
+    return user
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def password_reset_check(request):
+    """Сторінка нового пароля спершу перевіряє посилання — щоб не просити пароль даремно."""
+    user = _reset_user(request)
+    if user is None:
+        return Response({"detail": RESET_INVALID}, status=status.HTTP_400_BAD_REQUEST)
+    return Response({"ok": True, "email": user.email})
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def password_reset_confirm(request):
+    """Новий пароль двічі → перевірка валідаторами Django → збереження.
+
+    Зі зміною пароля змінюється підпис сесії, тож Django сам завершує всі інші входи цього
+    користувача (і посилання стає недійсним). Посилання з листа доводить, що пошта — його,
+    тож заодно позначаємо її підтвердженою."""
+    check_csrf(request)
+    user = _reset_user(request)
+    if user is None:
+        return Response({"detail": RESET_INVALID}, status=status.HTTP_400_BAD_REQUEST)
+    password = request.data.get("password")
+    password2 = request.data.get("password2")
+    password = password if isinstance(password, str) else ""
+    errors = {}
+    if not password:
+        errors["password"] = ["Придумайте новий пароль."]
+    else:
+        try:
+            validate_password(password, user)
+        except ValidationError as e:
+            errors["password"] = list(e.messages)
+    if password != password2:
+        errors["password2"] = ["Паролі не збігаються."]
+    if errors:
+        return Response({"detail": next(iter(errors.values()))[0], "errors": errors},
+                        status=status.HTTP_400_BAD_REQUEST)
+    user.set_password(password)
+    fields = ["password"]
+    if not user.email_verified:
+        user.email_verified = True
+        fields.append("email_verified")
+    user.save(update_fields=fields)
+    throttle.LOGIN_EMAIL.reset(throttle.by_email(user.email))
+    log(user, "password_reset", user, f"Пароль {user.email} змінено за посиланням із листа; інші входи завершено",
+        company=_company(user))
+    return Response({"ok": True, "email": user.email, "detail": "Пароль змінено. Увійдіть з новим паролем."})

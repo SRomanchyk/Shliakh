@@ -29,6 +29,9 @@ urlpatterns = [
     path("auth/register/", registration_views.register, name="register"),
     path("auth/verify-email/", auth_views.verify_email, name="verify-email"),
     path("auth/verify-email/resend/", auth_views.resend_verification, name="verify-email-resend"),
+    path("auth/password-reset/", auth_views.password_reset_request, name="password-reset"),
+    path("auth/password-reset/check/", auth_views.password_reset_check, name="password-reset-check"),
+    path("auth/password-reset/confirm/", auth_views.password_reset_confirm, name="password-reset-confirm"),
     path("me/", views.me, name="me"),
     # Дії угоди (до роутера, щоб не перекривались адресами переглядів)
     path("catalog/", actions.catalog, name="catalog"),

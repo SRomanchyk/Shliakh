@@ -101,6 +101,9 @@ LOGIN_IP = Limiter("login-ip", limit=20)
 REGISTER_IP = Limiter("register-ip", limit=10)      # будь-які спроби реєстрації з однієї IP
 INVITATION_IP = Limiter("invitation-ip", limit=10)  # недійсні посилання й невдалі прийняття
 DRIVER_TOKEN_IP = Limiter("driver-token-ip", limit=20)  # недійсні посилання водія
-# Підтвердження пошти (П-4). Тут рахуємо кожен запит, а не лише невдалі: кожен надсилає лист.
+# Пошта й пароль (П-4, П-5). Тут рахуємо кожен запит, а не лише невдалі: кожен надсилає лист.
 VERIFY_RESEND = Limiter("verify-resend", limit=3)   # «Надіслати ще раз» — 3 листи на пошту за 15 хв
 VERIFY_TOKEN_IP = Limiter("verify-token-ip", limit=20)  # недійсні посилання підтвердження
+RESET_EMAIL = Limiter("reset-email", limit=3)       # «Забули пароль?» — 3 листи на пошту за 15 хв
+RESET_IP = Limiter("reset-ip", limit=10)            # і 10 запитів з однієї IP
+RESET_TOKEN_IP = Limiter("reset-token-ip", limit=20)  # недійсні посилання відновлення
