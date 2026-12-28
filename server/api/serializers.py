@@ -9,7 +9,7 @@ from fleet.models import Driver, DriverAssignment, Tractor, Trailer, TrailerCoup
 from orders.models import Allocation, Offer, Order
 from points.models import Point
 from tracking.services import VISIBLE, estimate_eta, last_position, remaining_km
-from trips.models import Trip, TripEvent, order_progress
+from trips.models import Dispute, Trip, TripEvent, order_progress
 
 from . import access
 
@@ -274,6 +274,27 @@ class TripEventSerializer(serializers.ModelSerializer):
         fields = ["id", "kind", "kind_display", "status", "at", "note", "delay_min"]
 
 
+class DisputeSerializer(serializers.ModelSerializer):
+    """Спір бачать усі учасники рейсу. Хто саме відкрив — лише компанія й роль;
+    чернетку рішення оператора не показуємо, доки рішення не ухвалено."""
+
+    reason_display = serializers.CharField(source="get_reason_display")
+    state_display = serializers.CharField(source="get_state_display")
+    opened_role_display = serializers.CharField(source="get_opened_role_display")
+    opened_company = CompanyBriefSerializer()
+    resolution = serializers.SerializerMethodField()
+
+    def get_resolution(self, obj):
+        return "" if obj.is_active else obj.resolution
+
+    class Meta:
+        model = Dispute
+        fields = [
+            "id", "reason", "reason_display", "description", "state", "state_display",
+            "opened_role", "opened_role_display", "opened_company", "created_at", "resolution", "resolved_at",
+        ]
+
+
 class TripListSerializer(serializers.ModelSerializer):
     status_display = serializers.CharField(source="get_status_display")
     order = serializers.SerializerMethodField()
@@ -339,10 +360,19 @@ class TripDetailSerializer(TripListSerializer):
     shortage_t = serializers.DecimalField(max_digits=10, decimal_places=3, read_only=True)
     route = serializers.SerializerMethodField()
     my_roles = serializers.SerializerMethodField()
+    disputes = DisputeSerializer(many=True, read_only=True)
+    can_open_dispute = serializers.SerializerMethodField()
 
     def get_my_roles(self, obj):
         from .actions import trip_roles  # тут, щоб не було циклічного імпорту
         return sorted(trip_roles(_user(self.context), obj))
+
+    def get_can_open_dispute(self, obj):
+        return (
+            obj.status in Dispute.ALLOWED_TRIP_STATUSES
+            and bool(self.get_my_roles(obj))
+            and not any(d.is_active for d in obj.disputes.all())
+        )
 
     def get_route(self, obj):
         o = obj.order
@@ -370,7 +400,7 @@ class TripDetailSerializer(TripListSerializer):
         fields = TripListSerializer.Meta.fields + [
             "loading_ticket", "unloading_ticket", "shortage_t", "ttn", "ttn_fixed", "events",
             "track", "remaining_km", "route", "my_roles", "damage_note",
-            "signed_shipper_at", "signed_driver_at", "signed_consignee_at",
+            "signed_shipper_at", "signed_driver_at", "signed_consignee_at", "disputes", "can_open_dispute",
         ]
 
 

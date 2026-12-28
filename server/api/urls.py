@@ -2,8 +2,8 @@ from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
 from . import (
-    actions, auth_views, company_views, driver_views, finance_views, registration_views, team_views, views,
-    write_views,
+    actions, auth_views, company_views, dispute_views, driver_views, finance_views, registration_views, team_views,
+    views, write_views,
 )
 
 app_name = "api"
@@ -44,6 +44,7 @@ urlpatterns = [
     path("trips/new/", actions.create_trip, name="trip-create"),
     path("trips/<int:pk>/cancel/", actions.cancel_trip, name="trip-cancel"),
     path("trips/<int:pk>/step/<slug:step>/", actions.trip_step, name="trip-step"),
+    path("trips/<int:pk>/dispute/", dispute_views.open_dispute, name="trip-dispute"),
     # Водій: запрошення з кабінету перевізника і мобільна сторінка за посиланням
     path("drivers/<int:pk>/invite/", driver_views.invite_driver, name="driver-invite"),
     path("drivers/<int:pk>/revoke/", driver_views.revoke_driver, name="driver-revoke"),

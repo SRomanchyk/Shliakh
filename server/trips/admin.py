@@ -1,5 +1,7 @@
+from django import forms
 from django.contrib import admin, messages
 from django.core.exceptions import ValidationError
+from django.urls import reverse
 from django.utils.html import format_html, format_html_join
 from django.utils.safestring import mark_safe
 from django.utils.timezone import localtime
@@ -7,7 +9,7 @@ from django.utils.timezone import localtime
 from orders.models import num
 
 from . import services
-from .models import Trip, TripEvent
+from .models import Dispute, Trip, TripEvent
 
 TTN_ROWS = [
     ("Реквізити", lambda t: f"№ {t['number']} від {t['date'][8:10]}.{t['date'][5:7]}.{t['date'][:4]}"),
@@ -51,6 +53,20 @@ class TripEventInline(admin.TabularInline):
         return False
 
 
+class DisputeInline(admin.TabularInline):
+    model = Dispute
+    extra = 0
+    fields = ["created_at", "reason", "opened_company", "state", "resolution"]
+    readonly_fields = fields
+    can_delete = False
+    show_change_link = True
+    verbose_name_plural = "Спори"
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+
+
 @admin.register(Trip)
 class TripAdmin(admin.ModelAdmin):
     list_display = ["ttn_number", "date", "order_link", "carrier_name", "tractor_plate", "trailer_plate",
@@ -61,7 +77,7 @@ class TripAdmin(admin.ModelAdmin):
     autocomplete_fields = ["allocation", "tractor", "trailer", "driver"]
     readonly_fields = ["ttn_number", "status", "ttn_view", "tracking_view", "arrived_loading_at", "departed_loading_at",
                        "arrived_unloading_at", "delivered_at"]
-    inlines = [TripEventInline]
+    inlines = [TripEventInline, DisputeInline]
     actions = ["act_arrive_loading", "act_load", "act_arrive_unloading", "act_deliver", "act_share"]
     fieldsets = [
         (None, {"fields": [("ttn_number", "status"), "allocation", "date"]}),
@@ -159,3 +175,176 @@ class TripEventAdmin(admin.ModelAdmin):
     list_filter = ["kind", "status"]
     search_fields = ["trip__ttn_number", "note"]
     autocomplete_fields = ["trip"]
+
+
+# --- Спори (ОП-3) ----------------------------------------------------------------------------
+
+class DisputeStateFilter(admin.SimpleListFilter):
+    """Черга спорів: за замовчуванням — ті, що чекають рішення (відкриті й у розгляді)."""
+
+    title = "стан"
+    parameter_name = "state"
+
+    def lookups(self, request, model_admin):
+        return [("active", "Чекають рішення"), *Dispute.State.choices, ("all", "Усі")]
+
+    def choices(self, changelist):
+        value = self.value() or "active"
+        for lookup, title in self.lookup_choices:
+            yield {
+                "selected": value == lookup,
+                "query_string": changelist.get_query_string({self.parameter_name: lookup}),
+                "display": title,
+            }
+
+    def queryset(self, request, queryset):
+        value = self.value() or "active"
+        if value == "active":
+            return queryset.filter(state__in=Dispute.ACTIVE)
+        if value in Dispute.State.values:
+            return queryset.filter(state=value)
+        return queryset
+
+
+DECISIONS = [
+    ("", "— не змінювати —"),
+    ("review", "Взяти в розгляд"),
+    ("resolved", "Вирішити (рейс повернеться в попередній статус)"),
+    ("rejected", "Відхилити (рейс повернеться в попередній статус)"),
+]
+
+
+class DisputeForm(forms.ModelForm):
+    decision = forms.ChoiceField(label="рішення", choices=DECISIONS, required=False)
+
+    class Meta:
+        model = Dispute
+        fields = ["resolution"]
+
+    def clean(self):
+        data = super().clean()
+        decision = data.get("decision")
+        if decision in ("resolved", "rejected") and not (data.get("resolution") or "").strip():
+            self.add_error("resolution", "Напишіть текст рішення: його побачать усі учасники рейсу.")
+        if decision == "review" and self.instance.state != Dispute.State.OPEN:
+            self.add_error("decision", "У розгляд можна взяти лише відкритий спір.")
+        return data
+
+
+def _dt(value):
+    return localtime(value).strftime("%d.%m.%Y %H:%M") if value else "—"
+
+
+@admin.register(Dispute)
+class DisputeAdmin(admin.ModelAdmin):
+    form = DisputeForm
+    list_display = ["created_at", "trip", "reason", "opened_company", "opened_role", "state", "previous_status"]
+    list_filter = [DisputeStateFilter, "reason"]
+    search_fields = ["trip__ttn_number", "description", "opened_company__name"]
+    list_select_related = ["trip", "opened_company"]
+    info_fields = ["trip_link", "state", "reason", "description", "opened_company", "opened_role", "opened_by",
+                   "created_at", "previous_status", "participants", "weights_view", "damage_view", "photos_view",
+                   "signatures_view", "track_view", "events_view", "resolved_by", "resolved_at"]
+
+    def has_add_permission(self, request):
+        return False  # спір відкриває учасник рейсу з кабінету
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def get_readonly_fields(self, request, obj=None):
+        if obj and not obj.is_active:
+            return self.info_fields + ["resolution"]
+        return self.info_fields
+
+    def get_fieldsets(self, request, obj=None):
+        decision = ["resolution"] if obj and not obj.is_active else ["decision", "resolution"]
+        return [
+            ("Спір", {"fields": ["trip_link", ("state", "reason"), "description",
+                                 ("opened_company", "opened_role", "opened_by"), ("created_at", "previous_status")]}),
+            ("Дані рейсу", {"fields": ["participants", "weights_view", "damage_view", "photos_view",
+                                       "signatures_view", "track_view", "events_view"]}),
+            ("Рішення оператора", {"fields": decision + ["resolved_by", "resolved_at"],
+                                   "description": "Рішення бачать усі учасники рейсу. Розподіл грошей за "
+                                                  "рішенням — пізніше; поки за спором резерв заморожено."}),
+        ]
+
+    def save_model(self, request, obj, form, change):
+        decision = form.cleaned_data.get("decision")
+        try:
+            if decision == "review":
+                services.take_dispute(obj, request.user)
+                Dispute.objects.filter(pk=obj.pk).update(resolution=obj.resolution)
+            elif decision in ("resolved", "rejected"):
+                services.resolve_dispute(obj, obj.resolution, request.user, reject=decision == "rejected")
+            else:
+                super().save_model(request, obj, form, change)  # чернетка тексту рішення
+        except ValidationError as e:
+            self.message_user(request, " ".join(e.messages), messages.ERROR)
+        obj.refresh_from_db()
+
+    # --- дані рейсу для розгляду ---
+    @admin.display(description="рейс")
+    def trip_link(self, obj):
+        url = reverse("admin:trips_trip_change", args=[obj.trip_id])
+        return format_html('<a href="{}">{}</a> · зараз «{}»', url, obj.trip, obj.trip.get_status_display())
+
+    @admin.display(description="учасники")
+    def participants(self, obj):
+        t, o = obj.trip, obj.trip.order
+        rows = [("Замовник", o.customer), ("Перевізник", t.carrier), ("Вантажовідправник", o.shipper),
+                ("Вантажоодержувач", o.consignee)]
+        body = format_html_join("", "<tr><th style='width:170px'>{}</th><td>{}, код {}</td></tr>",
+                                ((label, c, c.code) for label, c in rows))
+        driver = t.driver
+        extra = format_html("<tr><th>Водій</th><td>{}, {}</td></tr><tr><th>Зчіпка</th><td>{} / {}</td></tr>",
+                            driver.full_name if driver else "—", driver.phone if driver else "",
+                            t.tractor.plate, t.trailer.plate if t.trailer_id else "—")
+        return format_html("<table>{}{}</table>", body, extra)
+
+    @admin.display(description="вага")
+    def weights_view(self, obj):
+        t = obj.trip
+        f = lambda x: f"{num(x)} т" if x is not None else "—"  # noqa: E731
+        shortage = t.shortage_t
+        norm = ""
+        if shortage is not None and t.loaded_t and shortage > t.loaded_t * services.SHORTAGE_NORM:
+            norm = " — понад норму 0,5 %"
+        return format_html("План {} · завантажено {} (талон {}) · вивантажено {} (талон {}) · недостача {}{}",
+                           f(t.planned_t), f(t.loaded_t), t.loading_ticket or "—", f(t.unloaded_t),
+                           t.unloading_ticket or "—", f(shortage), norm)
+
+    @admin.display(description="пошкодження (акт)")
+    def damage_view(self, obj):
+        return obj.trip.damage_note or "—"
+
+    @admin.display(description="фото з журналу")
+    def photos_view(self, obj):
+        photos = [e for e in obj.trip.events.filter(kind=TripEvent.Kind.PHOTO) if e.photo]
+        if not photos:
+            return "Фото немає"
+        return format_html_join(mark_safe("<br>"), '<a href="{}" target="_blank">{} {}</a>',
+                                ((e.photo.url, _dt(e.at), e.note) for e in photos))
+
+    @admin.display(description="підписи е-ТТН")
+    def signatures_view(self, obj):
+        t = obj.trip
+        return format_html("Відправник: {} · водій: {} · одержувач (і акт): {}",
+                           _dt(t.signed_shipper_at), _dt(t.signed_driver_at), _dt(t.signed_consignee_at))
+
+    @admin.display(description="трек")
+    def track_view(self, obj):
+        t = obj.trip
+        count = t.positions.count()
+        last = t.positions.order_by("-at").first()
+        url = reverse("admin:trips_trip_change", args=[t.pk])
+        text = f"GPS-точок: {count}" + (f", остання {_dt(last.at)} ({last.lat}, {last.lng})" if last else "")
+        link = getattr(t, "share_link", None)
+        share = format_html(' · <a href="{}" target="_blank">карта для складу</a>', link.path) if link else ""
+        return format_html('{} · <a href="{}">трекінг у картці рейсу</a>{}', text, url, share)
+
+    @admin.display(description="журнал рейсу")
+    def events_view(self, obj):
+        events = obj.trip.events.order_by("at")
+        return format_html_join(mark_safe("<br>"), "{} · {} · {}",
+                                ((_dt(e.at), e.get_kind_display(), e.note) for e in events))
