@@ -20,3 +20,5 @@ Thumbs.db
 
 # Копії бази (pg_dump) — не в Git
 *.dump
+# Резервні копії manage.py backup (BACKUP_DIR за замовчуванням)
+server/backups/
