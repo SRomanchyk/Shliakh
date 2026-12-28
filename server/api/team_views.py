@@ -35,6 +35,7 @@ def _admin(request) -> Membership:
     m = _my_membership(request)
     if not m.is_admin:
         raise PermissionDenied("Керувати колегами може лише адміністратор компанії.")
+    access.require_not_blocked(m.company)
     return m
 
 

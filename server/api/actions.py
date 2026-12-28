@@ -51,6 +51,7 @@ def acting_company(user, role: str, wanted=None) -> Company:
     company = qs.order_by("name").first()
     if company is None:
         raise PermissionDenied("Ця дія доступна лише компанії з відповідною роллю.")
+    access.require_not_blocked(company)
     return company
 
 
@@ -136,6 +137,8 @@ def accept_offer(request, pk):
     offer = get_object_or_404(Offer.objects.select_related("order"), pk=pk)
     order = _own_order(request, offer.order_id)
     access.require_accreditation(order.customer)
+    if offer.carrier.blocked_at is not None:
+        raise ValidationError("Перевізника заблоковано оператором платформи: прийняти його пропозицію не можна.")
     trips = request.data.get("trips")
     allocation = order_services.accept_offer(offer, int(trips) if str(trips or "").isdigit() else None)
     return Response({"ok": True, "allocation": allocation.id})
@@ -157,6 +160,9 @@ def sign_contract(request, pk):
     else:
         return Response({"detail": "Не знайдено."}, status=status.HTTP_404_NOT_FOUND)
     access.require_accreditation(allocation.order.customer if side == "customer" else allocation.carrier)
+    other = allocation.carrier if side == "customer" else allocation.order.customer
+    if other.blocked_at is not None:
+        raise ValidationError(f"{other} заблоковано оператором платформи: підписати договір зараз не можна.")
     order_services.sign_contract(allocation, side)
     return Response({"ok": True, "side": side})
 
@@ -170,6 +176,7 @@ def market_orders(user):
     return (
         Order.objects.filter(status=Order.Status.PUBLISHED, body__in=set(bodies))
         .exclude(customer__in=carriers)
+        .exclude(customer__blocked_at__isnull=False)  # заблокована компанія не торгує (ОП-2)
         .select_related("customer", "shipper", "consignee", "loading_point", "unloading_point", "cargo_type")
         .order_by("date_from")
     )
@@ -202,6 +209,7 @@ def make_offer(request, pk):
 @api_view(["POST"])
 @validation_errors
 def withdraw_offer(request, pk):
+    access.require_writable(request.user)
     offer = get_object_or_404(
         Offer.objects.filter(carrier_id__in=access.company_ids(request.user)), pk=pk
     )
@@ -218,6 +226,7 @@ def withdraw_offer(request, pk):
 @validation_errors
 def create_trip(request):
     """Рейс у межах своєї частини: тягач і дата; причіп і водій — з прив'язок на цю дату."""
+    access.require_writable(request.user)
     allocation = get_object_or_404(
         Allocation.objects.filter(carrier_id__in=access.company_ids(request.user)),
         pk=request.data.get("allocation") or 0,
@@ -232,6 +241,7 @@ def create_trip(request):
 @api_view(["POST"])
 @validation_errors
 def cancel_trip(request, pk):
+    access.require_writable(request.user)
     trip = get_object_or_404(Trip.objects.filter(
         Q(allocation__carrier_id__in=access.company_ids(request.user))
     ), pk=pk)
@@ -283,6 +293,7 @@ TRIP_STEPS = {
 @api_view(["POST"])
 @validation_errors
 def trip_step(request, pk, step):
+    access.require_writable(request.user)
     trip = get_object_or_404(access.trips(request.user).select_related("allocation__order"), pk=pk)
     if step not in TRIP_STEPS:
         return Response({"detail": "Невідома дія."}, status=status.HTTP_404_NOT_FOUND)

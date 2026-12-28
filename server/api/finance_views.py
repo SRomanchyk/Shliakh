@@ -87,6 +87,7 @@ def finance(request):
 @api_view(["POST"])
 def reserve(request, pk):
     """Замовник резервує оплату рейсу (імітація банку; справжній ескроу — після договору з банком)."""
+    access.require_writable(request.user)
     trip = get_object_or_404(
         Trip.objects.filter(allocation__order__customer_id__in=access.company_ids(request.user)), pk=pk,
     )

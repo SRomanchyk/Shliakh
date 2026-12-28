@@ -39,6 +39,15 @@ class User(AbstractUser):
     phone = models.CharField("телефон", max_length=20, blank=True)
     middle_name = models.CharField("по батькові", max_length=150, blank=True)
 
+    # Блокування оператором (ОП-2): заблокований не може ввійти (is_active вимикається разом із ним).
+    # Історія блокувань і розблокувань — у журналі дій (audit).
+    blocked_at = models.DateTimeField("заблоковано", null=True, blank=True)
+    blocked_by = models.ForeignKey(
+        "self", on_delete=models.SET_NULL, null=True, blank=True, related_name="+",
+        verbose_name="хто заблокував",
+    )
+    block_reason = models.CharField("причина блокування", max_length=300, blank=True)
+
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS = []
 
@@ -47,6 +56,10 @@ class User(AbstractUser):
     class Meta:
         verbose_name = "користувач"
         verbose_name_plural = "користувачі"
+
+    @property
+    def is_blocked(self) -> bool:
+        return self.blocked_at is not None
 
     def __str__(self):
         full = " ".join(p for p in (self.last_name, self.first_name) if p)

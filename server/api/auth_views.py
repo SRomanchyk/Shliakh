@@ -14,6 +14,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
+from accounts.services import blocked_notice
 from companies.models import Membership
 
 DEMO_DOMAIN = ".example"
@@ -42,6 +43,11 @@ def login_view(request):
     known = get_user_model().objects.filter(email__iexact=email).values_list("email", flat=True).first()
     user = authenticate(request, email=known or email, password=password)
     if user is None:
+        # Заблокованому оператором (ОП-2) пояснюємо причину — але лише після правильного пароля,
+        # щоб сторонній не дізнавався про блокування за самою поштою.
+        blocked = get_user_model().objects.filter(email=known, blocked_at__isnull=False).first() if known else None
+        if blocked is not None and blocked.check_password(password):
+            return Response({"detail": blocked_notice(blocked)}, status=status.HTTP_403_FORBIDDEN)
         return Response({"detail": "Невірна пошта або пароль."}, status=status.HTTP_400_BAD_REQUEST)
     login(request, user)
     return Response({"ok": True})

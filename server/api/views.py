@@ -28,6 +28,13 @@ def me(request):
             "Ви не працюєте в жодній компанії на платформі. Щоб працювати в кабінеті, попросіть адміністратора "
             "компанії надіслати вам запрошення на цю пошту."
         )
+    blocked = None
+    if memberships:
+        company = memberships[0].company
+        if company.blocked_at is not None:
+            # Працівники заблокованої компанії бачать кабінет лише для перегляду (ОП-2).
+            notice = access.blocked_text(company)
+            blocked = {"at": company.blocked_at, "reason": company.block_reason}
     return Response({
         "id": user.id,
         "email": user.email,
@@ -35,6 +42,7 @@ def me(request):
         "last_name": user.last_name,
         "memberships": s.MyMembershipSerializer(memberships, many=True).data,
         "notice": notice,
+        "company_blocked": blocked,
     })
 
 
