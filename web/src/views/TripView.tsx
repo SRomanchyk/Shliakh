@@ -6,6 +6,7 @@ import { useParams } from "next/navigation";
 import MapView, { type MapMarker } from "@/components/MapView";
 import ShareTracking from "@/components/ShareTracking";
 import TripActions from "@/components/TripActions";
+import TripInvoices from "@/components/TripInvoices";
 import { Badge, ControlPanel, Field, Loading } from "@/components/ui";
 import { useApi } from "@/lib/api";
 import { fmtDate, fmtDateTime, fmtNum, fmtT } from "@/lib/format";
@@ -211,6 +212,7 @@ export default function TripView() {
         <aside className="flex flex-col gap-4">
           {t.disputes.length > 0 && <Disputes items={t.disputes} />}
           <TripActions t={t} onDone={reload} />
+          <TripInvoices key={`inv-${t.status}`} tripId={t.id} />
           <ShareTracking t={t} />
           <section className="sheet">
             <h2 className="mb-2 text-[13px] font-semibold text-plum">Етапи</h2>

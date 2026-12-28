@@ -208,6 +208,56 @@ export type TripDetail = Trip & {
   can_open_dispute: boolean;
 };
 
+/** Реквізити сторони рахунку. configured=false — не заповнено IBAN чи банк (для платформи — щось із реквізитів). */
+export type InvoiceParty = {
+  name: string;
+  code: string;
+  address: string;
+  iban: string;
+  bank: string;
+  vat_number: string;
+  vat_payer: boolean;
+  configured: boolean;
+};
+
+export type InvoiceKind = "freight" | "commission";
+
+export type InvoiceBrief = {
+  id: number;
+  kind: InvoiceKind;
+  kind_display: string;
+  number: string;
+  date: string;
+  total: number;
+  issuer: string;
+};
+
+/** Рахунки рейсу, які бачить користувач. available=false — рейс ще не доставлено. */
+export type TripInvoices = { available: boolean; kinds: InvoiceKind[]; invoices: InvoiceBrief[] };
+
+export type InvoiceDoc = {
+  id: number;
+  kind: InvoiceKind;
+  kind_display: string;
+  number: string;
+  date: string;
+  issuer: InvoiceParty;
+  issuer_is_platform: boolean;
+  payer: InvoiceParty;
+  trip: { id: number; ttn_number: string; order_id: number; order_number: number };
+  contract_number: string;
+  description: string;
+  quantity: number;
+  unit: string;
+  price: number;
+  total: number;
+  vat: number;
+  vat_payer: boolean;
+  total_in_words: string;
+  vat_in_words: string;
+  created_at: string;
+};
+
 type VehicleBase = {
   id: number;
   carrier: number;
