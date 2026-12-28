@@ -78,8 +78,9 @@ STEP_TEXT = {
 
 
 def trip_progress(trip, step: str, actor=None):
-    """Машина прибула / завантажено / прибула на вивантаження → замовнику й одержувачу;
-    доставлено → замовнику й перевізнику (далі — акт і оплата)."""
+    """Машина прибула / завантажено / прибула на вивантаження → замовнику, одержувачу й перевізнику;
+    доставлено → замовнику й перевізнику (далі — акт і оплата). Водій — не перевізник: логіст,
+    диспетчер і власник перевізника мають знати про кожен крок (рішення Сергія 28.12)."""
     if step not in STEP_TEXT:
         return
     o = trip.order
@@ -87,15 +88,18 @@ def trip_progress(trip, step: str, actor=None):
         plate=trip.tractor.plate, ttn=trip.ttn_number, loading=o.loading_point.name,
         unloading=o.unloading_point.name, loaded=num(trip.loaded_t or 0), unloaded=num(trip.unloaded_t or 0),
     )
-    to = [o.customer, trip.allocation.carrier] if step == "deliver" else [o.customer, o.consignee]
+    carrier = trip.allocation.carrier
+    to = [o.customer, carrier] if step == "deliver" else [o.customer, o.consignee, carrier]
     notify_companies(to, K.TRIP_PROGRESS, text, _trip_link(trip), exclude=actor)
 
 
 def delay(trip, minutes: int, reason: str, actor=None):
-    """Затримка від водія → замовнику й одержувачу: їм треба знати, коли чекати машину (рішення Сергія 28.12)."""
+    """Затримка від водія → перевізнику (логіст, диспетчер, власник вирішують, що робити), замовнику й
+    одержувачу (коли чекати машину). Рішення Сергія 28.12."""
     o = trip.order
     text = (f"Затримка +{minutes} хв у рейсі ТТН {trip.ttn_number} (машина {trip.tractor.plate}): {reason}")
-    notify_companies([o.customer, o.consignee], K.TRIP_PROGRESS, text, _trip_link(trip), exclude=actor)
+    notify_companies([trip.allocation.carrier, o.customer, o.consignee], K.TRIP_PROGRESS, text, _trip_link(trip),
+                     exclude=actor)
 
 
 def incident(event, actor=None):

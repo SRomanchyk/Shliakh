@@ -130,7 +130,7 @@ class TripEventsTests(NotificationTestBase):
         self.assertEqual(r.status_code, 200, r.content)
         self.assertEqual(self.kinds(AGRO), [K.TRIP_PROGRESS])
         self.assertEqual(self.kinds(TERMINAL), [K.TRIP_PROGRESS])
-        self.assertEqual(self.kinds(NYVA), [])   # сам зробив
+        self.assertEqual(self.kinds(NYVA), [])   # сам зробив (його колеги в перевізника — отримають)
         self.assertEqual(self.kinds(MLYN), [])
         self.assertIn("прибула на завантаження", Notification.objects.get(user__email=AGRO).text)
 
@@ -162,9 +162,9 @@ class TripEventsTests(NotificationTestBase):
         self.assertEqual(r.status_code, 200, r.content)
         o = trip.order
         got = set(Notification.objects.filter(kind=K.TRIP_PROGRESS).values_list("company_id", flat=True))
-        self.assertEqual(got, {o.customer_id, o.consignee_id})
+        self.assertEqual(got, {o.customer_id, o.consignee_id, self.zl_company.id})
         self.assertIn("+40 хв", Notification.objects.filter(company=o.customer).first().text)
-        self.assertFalse(Notification.objects.filter(company=self.zl_company).exists())
+        self.assertEqual(self.kinds(ZL), [K.TRIP_PROGRESS])  # водій — не перевізник: диспетчер отримує
 
     def test_driver_repeat_does_not_duplicate(self):
         trip = Trip.objects.filter(allocation__carrier=self.zl_company, status=Trip.Status.PLANNED).first()
@@ -175,6 +175,9 @@ class TripEventsTests(NotificationTestBase):
         self.client.post(url, {"client_id": "abcdefgh123"})
         self.client.post(url, {"client_id": "abcdefgh123"})
         self.assertEqual(Notification.objects.filter(company=trip.order.customer, kind=K.TRIP_PROGRESS).count(), 1)
+        # крок водія бачать і диспетчер, і директор перевізника — по одному сповіщенню
+        self.assertEqual(self.kinds(ZL), [K.TRIP_PROGRESS])
+        self.assertEqual(Notification.objects.filter(user=self.zl_colleague, kind=K.TRIP_PROGRESS).count(), 1)
 
     def test_dispute_open_and_decision_notify_all_participants(self):
         trip = Trip.objects.get(ttn_number="1042/07")  # у дорозі, перевізник ПТ
