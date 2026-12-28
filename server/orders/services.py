@@ -54,6 +54,11 @@ def accept_offer(offer: Offer, trips: int | None = None) -> Allocation:
 def sign_contract(allocation: Allocation, side: str) -> Allocation:
     """Підпис договору-заявки стороною: 'customer' або 'carrier' (імітація КЕП)."""
     allocation = Allocation.objects.select_for_update().select_related("order").get(pk=allocation.pk)
+    if allocation.order.status in Order.CLOSED:
+        raise ValidationError(
+            f"Замовлення №{allocation.order.number} {allocation.order.get_status_display().lower()}: "
+            "договір-заявку вже не підписують."
+        )
     S = Allocation.ContractStatus
     if side == "customer" and allocation.contract_status == S.DRAFT:
         allocation.contract_status = S.SIGNED_CUSTOMER

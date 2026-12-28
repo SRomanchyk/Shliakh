@@ -10,7 +10,7 @@ from orders.models import Allocation, Offer, Order
 from points.models import Point
 from tracking.services import VISIBLE, estimate_eta, last_position, remaining_km
 from trips.models import Dispute, Trip, TripEvent, carrier_rating, order_progress
-from trips.services import idle_time
+from trips.services import completion_state, idle_time
 
 from . import access
 
@@ -278,8 +278,19 @@ class OrderDetailSerializer(OrderListSerializer):
     def get_notes(self, obj):
         return obj.notes if access.CUSTOMER in access.roles_in_order(_user(self.context), obj) else ""
 
+    closing = serializers.SerializerMethodField()
+
+    def get_closing(self, obj):
+        """Закриття замовлення (агент 1, хвиля В): коли й чому закрито; замовнику — що можна зробити."""
+        data = {"closed_at": obj.closed_at, "reason": obj.close_reason,
+                "auto": obj.status == Order.Status.COMPLETED and obj.closed_at is not None and obj.closed_by_id is None}
+        if access.CUSTOMER in access.roles_in_order(_user(self.context), obj):
+            state = completion_state(obj)
+            data |= {k: state[k] for k in ("can_complete", "can_cancel", "blockers", "tolerance_percent")}
+        return data
+
     class Meta(OrderListSerializer.Meta):
-        fields = OrderListSerializer.Meta.fields + ["allocations", "offers", "notes"]
+        fields = OrderListSerializer.Meta.fields + ["allocations", "offers", "notes", "closing"]
 
 
 # --- Рейси (ТТН) ---------------------------------------------------------------------------

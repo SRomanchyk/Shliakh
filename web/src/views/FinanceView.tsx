@@ -79,6 +79,12 @@ export default function FinanceView() {
             </button>
           ))}
         </div>
+        {/* Звіти CSV для бухгалтерії: фінанси (з тим самим фільтром оплати) і рахунки */}
+        <a className="btn-secondary whitespace-nowrap" download
+          href={`/api/reports/finance${filter === "all" ? "" : `?payment=${filter === "reserved" ? "reserved,dispute" : filter}`}`}>
+          Вивантажити в Excel (CSV)
+        </a>
+        <a className="btn-secondary whitespace-nowrap" download href="/api/reports/invoices">Рахунки (CSV)</a>
       </ControlPanel>
       {action.error && <p role="alert" className="border-b border-red-200 bg-red-50 px-4 py-2 text-red-800">{action.error}</p>}
 

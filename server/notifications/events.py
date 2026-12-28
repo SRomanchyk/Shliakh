@@ -44,6 +44,20 @@ def offers_decided(accepted, allocation, rejected, actor=None):
                _order_link(o), exclude=actor)
 
 
+def order_closed(order, carriers, actor=None):
+    """Замовлення завершено (само чи замовником) або скасовано → перевізникам з договорами й
+    пропозиціями: логіст і диспетчер мають знати, що рейсів за ним більше не буде. Автоматичне
+    завершення (actor=None) — ще й замовнику."""
+    done = order.status == order.Status.COMPLETED
+    if done:
+        text = f"Замовлення №{order.number} ({order.cargo_name}) завершено. Нові рейси за ним не призначаються."
+    else:
+        text = (f"Замовлення №{order.number} ({order.cargo_name}) скасовано замовником {order.customer}: "
+                f"{order.close_reason}")
+    to = list(carriers) + ([order.customer] if actor is None else [])
+    notify_companies(to, K.ORDER_CLOSED, text, _order_link(order), exclude=actor)
+
+
 def contract_signed(allocation, side: str, actor=None):
     """Підпис договору-заявки: після замовника — перевізнику (його черга); після перевізника — обом."""
     o = allocation.order
