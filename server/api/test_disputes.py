@@ -69,15 +69,25 @@ class DisputeTests(TestCase):
 
     def test_not_before_loading_or_after_cancel(self):
         self.login(AGRO)
-        for trip in (self.planned, self.loading):
-            with self.subTest(trip=trip.ttn_number):
-                self.assertFalse(self.detail(trip)["can_open_dispute"])
-                r = self.open(trip)
-                self.assertEqual(r.status_code, 400)
-                self.assertIn("після завантаження", r.json()["detail"])
+        self.assertFalse(self.detail(self.planned)["can_open_dispute"])
+        r = self.open(self.planned)
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("на завантаженні", r.json()["detail"])
         Trip.objects.filter(pk=self.planned.pk).update(status=S.CANCELLED)
         self.assertEqual(self.open(self.planned).status_code, 400)
         self.assertFalse(Dispute.objects.exists())
+
+    def test_can_open_while_loading_and_status_returns(self):
+        """Рішення 28.12: простій на елеваторі — спір ще під час завантаження."""
+        self.login(ZL)  # перевізник рейсу 1042/09, що зараз на завантаженні
+        self.assertTrue(self.detail(self.loading)["can_open_dispute"])
+        r = self.open(self.loading, "delay", "Простій на елеваторі понад 4 години")
+        self.assertEqual(r.status_code, 200, r.content)
+        d = Dispute.objects.get(trip=self.loading)
+        self.assertEqual(d.previous_status, S.LOADING)
+        self.assertEqual(d.opened_role, "carrier")
+        self.admin_post(d, "resolved", "Простій підтверджено, компенсацію узгоджено.")
+        self.assertEqual(Trip.objects.get(pk=self.loading.pk).status, S.LOADING)
 
     def test_stranger_gets_404(self):
         self.login(MLYN)
