@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { loadLeaflet, type L } from "@/lib/leaflet";
+import { GestureHint, useTwoFingerPan } from "./mapGestures";
 
 export type MapMarker = {
   lat: number;
@@ -36,7 +37,10 @@ export default function MapView({
   height?: number;
 }) {
   const box = useRef<HTMLDivElement>(null);
+  const wrap = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
+  const gestures = useTwoFingerPan();
+  const { attach, detach } = gestures;
 
   useEffect(() => {
     let map: L = null;
@@ -45,6 +49,7 @@ export default function MapView({
       .then((Lf) => {
         if (!alive || !box.current) return;
         map = Lf.map(box.current, { scrollWheelZoom: false });
+        attach(map, wrap.current); // на телефоні — двома пальцями
         Lf.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
           maxZoom: 18,
           attribution: "© OpenStreetMap",
@@ -68,14 +73,16 @@ export default function MapView({
       .catch((e: Error) => alive && setError(e.message));
     return () => {
       alive = false;
+      detach();
       if (map) map.remove();
     };
-  }, [markers, track]);
+  }, [markers, track, attach, detach]);
 
   return (
     // На телефоні карта не вища за ~60 % екрана, щоб під нею було видно дані рейсу
-    <div className="relative overflow-hidden rounded border border-line" style={{ height: `clamp(220px, 60dvh, ${height}px)` }}>
+    <div ref={wrap} className="relative overflow-hidden rounded border border-line" style={{ height: `clamp(220px, 60dvh, ${height}px)` }}>
       <div ref={box} className="h-full w-full" aria-label="Карта" />
+      <GestureHint show={gestures.hint} />
       {error && <p className="absolute inset-0 flex items-center justify-center bg-white/80 text-red-700">{error}</p>}
     </div>
   );

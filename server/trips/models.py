@@ -351,9 +351,11 @@ class Dispute(models.Model):
 class Review(models.Model):
     """Відгук замовника про перевізника після доставленого рейсу: оцінка 1–5 і короткий коментар.
     Один відгук на рейс; змінити можна протягом EDIT_DAYS днів після створення.
-    Рейтинг перевізника — середня оцінка всіх його відгуків."""
+    Рейтинг перевізника — середня оцінка всіх його відгуків.
+    Перевізник може один раз відповісти на відгук; відповідь показується під відгуком."""
 
     EDIT_DAYS = 7
+    REPLY_MAX = 1000
 
     trip = models.OneToOneField(Trip, on_delete=models.CASCADE, related_name="review", verbose_name="рейс")
     carrier = models.ForeignKey(
@@ -372,6 +374,12 @@ class Review(models.Model):
     comment = models.CharField("коментар", max_length=500, blank=True)
     created_at = models.DateTimeField("створено", auto_now_add=True)
     updated_at = models.DateTimeField("змінено", auto_now=True)
+    reply = models.TextField("відповідь перевізника", max_length=REPLY_MAX, blank=True)
+    replied_at = models.DateTimeField("дата відповіді", null=True, blank=True)
+    reply_author = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+",
+        verbose_name="автор відповіді",
+    )
 
     class Meta:
         verbose_name = "відгук про перевізника"

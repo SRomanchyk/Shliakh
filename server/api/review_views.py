@@ -2,9 +2,12 @@
 
 Після доставки рейсу замовник ставить перевізнику оцінку 1–5 і короткий коментар: один відгук
 на рейс, змінити можна протягом 7 днів. Відгук рейсу бачать замовник і перевізник.
-Список відгуків про перевізника бачить сам перевізник і замовник, якому цей перевізник
-подав пропозицію або везе за договором. Назву замовника-автора бачить лише сам перевізник:
-іншим не розкриваємо, хто з ким працює.
+Список відгуків про перевізника бачать сам перевізник і всі акредитовані замовники платформи
+(рішення 28.12.2026; як довідник відправників). Неакредитований замовник отримує пояснення. Назву замовника-автора бачить лише сам перевізник: іншим не розкриваємо,
+хто з ким працює.
+
+Перевізник може один раз відповісти на кожен відгук про себе; відповідь показується під
+відгуком усім, хто бачить відгук. Змінити чи видалити відповідь у кабінеті не можна.
 """
 
 from django.db import transaction
@@ -17,7 +20,6 @@ from rest_framework.response import Response
 
 from audit.services import log
 from companies.models import Company
-from orders.models import Order
 from trips.models import Review, Trip, carrier_rating
 
 from . import access
@@ -35,6 +37,7 @@ def review_data(review: Review, show_customer: bool) -> dict:
         "updated_at": review.updated_at,
         "editable_until": review.editable_until,
         "cargo_name": trip.allocation.order.cargo_name,
+        "reply": {"text": review.reply, "created_at": review.replied_at} if review.replied_at else None,
     }
     if show_customer:
         data |= {"customer": str(review.customer), "ttn_number": trip.ttn_number, "trip_id": trip.id}
@@ -45,6 +48,7 @@ def _trip_state(user, trip: Trip) -> dict:
     ids = access.company_ids(user)
     order = trip.allocation.order
     is_customer = order.customer_id in ids
+    is_carrier = trip.allocation.carrier_id in ids
     review = Review.objects.filter(trip=trip).select_related("customer", "trip__allocation__order").first()
     delivered = trip.status == Trip.Status.DELIVERED
     return {
@@ -52,6 +56,7 @@ def _trip_state(user, trip: Trip) -> dict:
         "can_write": is_customer and delivered and review is None,
         "can_edit": is_customer and review is not None and review.can_edit(),
         "is_customer": is_customer,
+        "can_reply": is_carrier and review is not None and review.replied_at is None,
         "rating": carrier_rating(trip.allocation.carrier_id),
     }
 
@@ -116,21 +121,27 @@ def trip_review(request, pk):
     return Response(_trip_state(request.user, trip))
 
 
+NOT_ACCREDITED_REVIEWS = ("Відгуки про перевізників бачать акредитовані замовники. "
+                          "Після перевірки вашої компанії оператором вони з’являться тут.")
+
+
 def can_see_carrier_reviews(user, carrier: Company) -> bool:
-    """Свої відгуки бачить перевізник; чужі — замовник, якому перевізник подав пропозицію
-    або з яким має договір."""
+    """Свої відгуки бачить перевізник; чужі — акредитований замовник платформи (компанія з роллю
+    «замовник» і рівнем акредитації від 1), навіть якщо ще не працював із цим перевізником."""
     ids = access.company_ids(user)
     if carrier.id in ids:
         return True
-    return Order.objects.filter(customer_id__in=ids).filter(
-        Q(offers__carrier=carrier) | Q(allocations__carrier=carrier)
-    ).exists()
+    return access.companies(user).filter(is_customer=True).exclude(
+        accreditation=Company.Accreditation.NONE).exists()
 
 
 @api_view(["GET"])
 def carrier_reviews(request, pk):
     carrier = get_object_or_404(Company.objects.filter(is_carrier=True), pk=pk)
     if not can_see_carrier_reviews(request.user, carrier):
+        if access.companies(request.user).filter(is_customer=True).exists():
+            # Замовник, ще не акредитований: пояснюємо, чому списку немає
+            return Response({"detail": NOT_ACCREDITED_REVIEWS, "code": "not_accredited"}, status=403)
         return Response({"detail": "Не знайдено."}, status=404)
     own = carrier.id in access.company_ids(request.user)
     reviews = (Review.objects.filter(carrier=carrier)
@@ -138,5 +149,30 @@ def carrier_reviews(request, pk):
     return Response({
         "carrier": {"id": carrier.id, "title": str(carrier)},
         "rating": carrier_rating(carrier.id),
+        "can_reply": own,
         "reviews": [review_data(r, show_customer=own) for r in reviews],
     })
+
+
+@api_view(["POST"])
+def review_reply(request, pk):
+    """Відповідь перевізника на відгук про себе: один раз, текст до REPLY_MAX символів."""
+    ids = access.company_ids(request.user)
+    review = get_object_or_404(Review.objects.filter(carrier_id__in=ids), pk=pk)
+    access.require_writable(request.user)
+    text = str(request.data.get("text") or "").strip()
+    if not text:
+        raise ValidationError({"text": "Напишіть відповідь."})
+    if len(text) > Review.REPLY_MAX:
+        raise ValidationError({"text": f"Відповідь — до {Review.REPLY_MAX} символів."})
+    with transaction.atomic():
+        locked = Review.objects.select_for_update().get(pk=review.pk)
+        if locked.replied_at is not None:
+            raise ValidationError({"detail": "На цей відгук уже є відповідь: відповісти можна лише один раз."})
+        locked.reply, locked.replied_at, locked.reply_author = text, timezone.now(), request.user
+        locked.save(update_fields=["reply", "replied_at", "reply_author"])
+        log(request.user, "review_replied", locked,
+            f"Перевізник {locked.carrier} відповів на відгук за рейсом {locked.trip.ttn_number}",
+            company=locked.carrier)
+    locked = Review.objects.select_related("customer", "trip__allocation__order").get(pk=locked.pk)
+    return Response(review_data(locked, show_customer=True))
