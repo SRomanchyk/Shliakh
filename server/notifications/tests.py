@@ -152,6 +152,20 @@ class TripEventsTests(NotificationTestBase):
         self.assertEqual(Notification.objects.filter(company=trip.order.shipper, kind=K.INCIDENT).count(),
                          0 if trip.order.shipper_id not in (customer.id, self.zl_company.id) else 1)
 
+    def test_driver_delay_notifies_customer_and_consignee(self):
+        trip = Trip.objects.filter(allocation__carrier=self.zl_company, status=Trip.Status.PLANNED).first()
+        self.login(ZL)
+        token = self.client.post(reverse("api:driver-invite", args=[trip.driver_id])).json()["path"][3:]
+        self.client.logout()
+        r = self.client.post(reverse("api:driver-step", args=[token, trip.id, "delay"]),
+                             {"minutes": 40, "reason": "Черга на в'їзді"})
+        self.assertEqual(r.status_code, 200, r.content)
+        o = trip.order
+        got = set(Notification.objects.filter(kind=K.TRIP_PROGRESS).values_list("company_id", flat=True))
+        self.assertEqual(got, {o.customer_id, o.consignee_id})
+        self.assertIn("+40 хв", Notification.objects.filter(company=o.customer).first().text)
+        self.assertFalse(Notification.objects.filter(company=self.zl_company).exists())
+
     def test_driver_repeat_does_not_duplicate(self):
         trip = Trip.objects.filter(allocation__carrier=self.zl_company, status=Trip.Status.PLANNED).first()
         self.login(ZL)

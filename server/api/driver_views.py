@@ -228,8 +228,9 @@ def _do_step(trip: Trip, step: str, data, files, at, cid: str):
             minutes = 0
         if not 5 <= minutes <= 24 * 60:
             raise ValidationError("Затримка — від 5 хвилин до доби.")
-        trip_services.report_delay(trip, minutes, (data.get("reason") or "").strip()[:200] or "Затримка",
-                                   at=at, client_id=cid)
+        reason = (data.get("reason") or "").strip()[:200] or "Затримка"
+        trip_services.report_delay(trip, minutes, reason, at=at, client_id=cid)
+        notify.delay(trip, minutes, reason)
     elif step == "incident":
         photo = files.get("photo")
         if photo:

@@ -91,6 +91,13 @@ def trip_progress(trip, step: str, actor=None):
     notify_companies(to, K.TRIP_PROGRESS, text, _trip_link(trip), exclude=actor)
 
 
+def delay(trip, minutes: int, reason: str, actor=None):
+    """Затримка від водія → замовнику й одержувачу: їм треба знати, коли чекати машину (рішення Сергія 28.12)."""
+    o = trip.order
+    text = (f"Затримка +{minutes} хв у рейсі ТТН {trip.ttn_number} (машина {trip.tractor.plate}): {reason}")
+    notify_companies([o.customer, o.consignee], K.TRIP_PROGRESS, text, _trip_link(trip), exclude=actor)
+
+
 def incident(event, actor=None):
     """ДТП або поломка → перевізнику й замовнику, помітно. Інші проблеми (черга, відмова) — перевізнику."""
     trip = event.trip
