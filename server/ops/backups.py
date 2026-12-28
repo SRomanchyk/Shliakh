@@ -47,8 +47,43 @@ def media_file_name(db_name: str, stamp: str) -> str:
 
 
 def own_backup_pattern(db_name: str) -> re.Pattern:
-    """Лише файли, які створює backup для цієї бази: <база>-РРРРММДД-ГГХХСС.dump / -media.zip."""
-    return re.compile(rf'^{re.escape(db_name)}-(\d{{8}}-\d{{6}})(\.dump|-media\.zip)$')
+    """Лише файли, які створює backup для цієї бази: <база>-РРРРММДД-ГГХХСС.dump / -media.zip (+ .enc у хмарі)."""
+    return re.compile(rf'^{re.escape(db_name)}-(\d{{8}}-\d{{6}})(\.dump|-media\.zip)(\.enc)?$')
+
+
+def stamps_to_keep(stamps, keep_daily: int, keep_monthly: int) -> set[str]:
+    """Які копії (за міткою РРРРММДД-ГГХХСС) лишити.
+
+    Щоденні: остання копія кожного дня, за останні `keep_daily` днів, у які копії були.
+    Щомісячні: перша копія кожного місяця, за останні `keep_monthly` місяців.
+    Одна копія може бути водночас і щоденною, і щомісячною.
+    """
+    unique = sorted(set(stamps))
+    latest_of_day: dict[str, str] = {}
+    first_of_month: dict[str, str] = {}
+    for stamp in unique:
+        latest_of_day[stamp[:8]] = stamp           # за зростанням — лишається остання за день
+        first_of_month.setdefault(stamp[:6], stamp)  # лишається перша за місяць
+    keep = set(sorted(latest_of_day.values(), reverse=True)[:keep_daily])
+    keep |= set(sorted(first_of_month.values(), reverse=True)[:keep_monthly])
+    return keep
+
+
+def rotate(folder: Path, db_name: str, keep_daily: int, keep_monthly: int) -> list[Path]:
+    """Видаляє копії цієї бази, які не входять у stamps_to_keep. Чужі файли не чіпає."""
+    pattern = own_backup_pattern(db_name)
+    by_stamp: dict[str, list[Path]] = {}
+    for path in folder.iterdir():
+        match = pattern.match(path.name)
+        if match and path.is_file():
+            by_stamp.setdefault(match.group(1), []).append(path)
+    keep = stamps_to_keep(by_stamp, keep_daily, keep_monthly)
+    removed = []
+    for stamp in sorted(set(by_stamp) - keep):
+        for path in by_stamp[stamp]:
+            path.unlink()
+            removed.append(path)
+    return removed
 
 
 def find_pg_tool(name: str) -> str:
