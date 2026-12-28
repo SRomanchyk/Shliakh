@@ -41,7 +41,8 @@ class ShareTrackingTests(TestCase):
         self.assertEqual(self.client.get(self.url()).json()["path"], path)
         self.assertEqual(AuditEntry.objects.filter(action="share_link", object_id=str(self.trip.pk)).count(), 1)
         self.client.logout()
-        self.assertEqual(self.client.get(path).status_code, 200)  # відкривається без входу
+        token = path.strip("/").split("/")[-1]
+        self.assertEqual(self.client.get(f"/api/tracking/{token}/").status_code, 200)  # дані без входу
 
     def test_shipper_and_consignee_can_share(self):
         for company in (self.shipper, self.consignee):
