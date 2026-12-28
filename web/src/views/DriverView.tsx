@@ -123,6 +123,9 @@ function PlaceCard({ title, p }: { title: string; p: DPoint }) {
 }
 
 /** Д-1…Д-4. Мобільна сторінка водія за особистим посиланням. Працює й без мережі (див. lib/driverOffline). */
+/** Показуємо, доки в черзі є ненадіслані дії; коли все дійшло — ховаємо. */
+const QUEUED_NOTICE = "Немає зв’язку. Збережено на телефоні — надішлемо, щойно з’явиться мережа.";
+
 export default function DriverView() {
   const { token } = useParams<{ token: string }>();
   const { data, error, savedAt, reload } = useDriverHome(token);
@@ -157,7 +160,7 @@ export default function DriverView() {
           setProblem(r.message);
           return false as const;
         }
-        if (r.state === "queued") setNotice("Немає зв’язку. Збережено на телефоні — надішлемо, щойно з’явиться мережа.");
+        if (r.state === "queued") setNotice(QUEUED_NOTICE);
         else setNotice(null);
         return r.state;
       } finally {
@@ -269,7 +272,7 @@ export default function DriverView() {
           </div>
         )}
         {problem && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-red-800">{problem}</p>}
-        {notice && <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-emerald-900" onClick={() => setNotice(null)}>{notice}</p>}
+        {notice && !(notice === QUEUED_NOTICE && waiting.length === 0) && <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-emerald-900" onClick={() => setNotice(null)}>{notice}</p>}
 
         {!trip ? (
           <p className="rounded-lg border border-line bg-white p-4 text-center">Призначених рейсів немає. Диспетчер додасть рейс — він з’явиться тут.</p>
