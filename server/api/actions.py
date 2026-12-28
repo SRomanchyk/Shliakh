@@ -96,6 +96,8 @@ def create_order(request):
     """З-2. Нове замовлення (чернетка). Створює лише замовник."""
     data = request.data
     customer = acting_company(request.user, "customer", data.get("customer"))
+    if data.get("publish"):
+        access.require_accreditation(customer)
     order = Order(customer=customer, created_by=request.user)
     for f in ORDER_FIELDS:
         value = data.get(f)
@@ -122,6 +124,7 @@ def _own_order(request, pk) -> Order:
 @validation_errors
 def publish_order(request, pk):
     order = _own_order(request, pk)
+    access.require_accreditation(order.customer)
     order_services.publish(order)
     return Response({"ok": True})
 
@@ -131,7 +134,8 @@ def publish_order(request, pk):
 def accept_offer(request, pk):
     """Замовник приймає пропозицію повністю або на частину рейсів."""
     offer = get_object_or_404(Offer.objects.select_related("order"), pk=pk)
-    _own_order(request, offer.order_id)
+    order = _own_order(request, offer.order_id)
+    access.require_accreditation(order.customer)
     trips = request.data.get("trips")
     allocation = order_services.accept_offer(offer, int(trips) if str(trips or "").isdigit() else None)
     return Response({"ok": True, "allocation": allocation.id})
@@ -152,6 +156,7 @@ def sign_contract(request, pk):
         raise ValidationError("Зараз черга підпису іншої сторони.")
     else:
         return Response({"detail": "Не знайдено."}, status=status.HTTP_404_NOT_FOUND)
+    access.require_accreditation(allocation.order.customer if side == "customer" else allocation.carrier)
     order_services.sign_contract(allocation, side)
     return Response({"ok": True, "side": side})
 
@@ -184,6 +189,7 @@ def market(request):
 def make_offer(request, pk):
     order = get_object_or_404(market_orders(request.user), pk=pk)
     carrier = acting_company(request.user, "carrier", request.data.get("carrier"))
+    access.require_accreditation(carrier)
     offer = Offer(
         order=order, carrier=carrier, rate=request.data.get("rate"), trips=request.data.get("trips"),
         comment=request.data.get("comment") or "",

@@ -8,6 +8,7 @@
 """
 
 from django.db.models import Q, QuerySet
+from rest_framework.exceptions import PermissionDenied
 
 from companies.models import Company, Membership
 from fleet.models import Driver, DriverAssignment, Tractor, Trailer, TrailerCoupling
@@ -33,6 +34,23 @@ def company_ids(user) -> set[int]:
 
 def companies(user) -> QuerySet[Company]:
     return Company.objects.filter(id__in=company_ids(user))
+
+
+def membership(user) -> Membership | None:
+    """Активне членство користувача. Одна людина — одна компанія (рішення 28.12.2026)."""
+    if not company_ids(user):
+        return None
+    return Membership.objects.select_related("company").filter(user=user, is_active=True).first()
+
+
+NOT_ACCREDITED = "Доступно після акредитації: завантажте документи в розділі «Компанія»."
+
+
+def require_accreditation(company: Company) -> None:
+    """До акредитації компанія заповнює свої дані, але не торгує: не публікує замовлення,
+    не подає й не приймає пропозиції, не підписує договір. Інакше — 403 з поясненням."""
+    if company.accreditation == Company.Accreditation.NONE:
+        raise PermissionDenied(NOT_ACCREDITED)
 
 
 # --- Автопарк: лише свій -------------------------------------------------------------------
