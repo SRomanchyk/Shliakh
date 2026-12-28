@@ -63,6 +63,7 @@ urlpatterns = [
     path("trips/<int:pk>/invoices/<slug:kind>/", invoice_views.trip_invoice, name="trip-invoice"),
     path("trips/<int:pk>/review/", review_views.trip_review, name="trip-review"),
     path("companies/<int:pk>/reviews/", review_views.carrier_reviews, name="carrier-reviews"),
+    path("reviews/<int:pk>/reply/", review_views.review_reply, name="review-reply"),
     path("orders/<int:pk>/insurance/", insurance_views.order_insurance, name="order-insurance"),
     path("orders/new/", actions.create_order, name="order-create"),
     path("orders/<int:pk>/publish/", actions.publish_order, name="order-publish"),

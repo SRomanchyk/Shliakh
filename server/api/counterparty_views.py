@@ -1,20 +1,20 @@
-"""С-5 «Контрагенти»: компанії, з якими моя компанія вже працювала або працює.
+"""С-5 «Контрагенти»: компанії, з якими моя компанія має договір-заявку або рейс.
 
-Контрагент — компанія, з якою ми зустрілися в одному замовленні, пропозиції, договорі чи рейсі
-в будь-якій ролі. Хто кого бачить, повторює правила `access.py`:
+Контрагент — компанія, з якою ми зустрілися в замовленні, де вже є договір-заявка (частина
+замовлення, закріплена за перевізником), або в рейсі. Лише пропозиція (подана, відхилена чи
+відкликана) і замовлення без жодного договору контрагентом не роблять (рішення 28.12.2026).
+Хто кого бачить, повторює правила `access.py`:
 
-- замовник бачить відправника, одержувача, перевізників із частинами замовлення
-  і перевізників, що подали пропозицію;
-- відправник і одержувач бачать замовника, одне одного й перевізників із частинами;
-- перевізник бачить замовника, відправника й одержувача тих замовлень, де має частину;
-  якщо лише подав пропозицію — тільки замовника. Інші перевізники того самого замовлення
-  йому не контрагенти (це конкуренти).
+- замовник, відправник і одержувач бачать одне одного й перевізників, з якими в замовленні
+  є договір-заявка;
+- перевізник бачить замовника, відправника й одержувача тих замовлень, де має договір-заявку.
+  Інші перевізники того самого замовлення йому не контрагенти (це конкуренти).
 
 Чернетки не рахуються: їх бачить лише замовник. Чужа компанія без спільних угод для
 користувача не існує — і в списку, і за прямим посиланням (404).
 
 Партнерові показуємо лише реквізити, потрібні для роботи: назву, код, адресу, телефон,
-рівень акредитації. IBAN, банк, e-mail, ПДВ і внутрішні дані — ні.
+e-mail компанії, рівень акредитації. IBAN, банк, ПДВ і внутрішні дані — ні.
 """
 
 from collections import defaultdict
@@ -26,7 +26,7 @@ from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
 from companies.models import Company
-from orders.models import Allocation, Offer, Order
+from orders.models import Allocation, Order
 from trips.models import Trip, carrier_rating
 
 from . import access, bulk, filters
@@ -65,9 +65,9 @@ def _links(user) -> tuple[dict[int, Link], dict, dict]:
         if order_id is not None:
             link.orders.add(order_id)
 
-    # Замовлення: ті, що видно через access.orders, плюс ті, куди моя компанія подала пропозицію.
+    # Замовлення, видимі через access.orders, у яких уже є хоча б один договір-заявка.
     order_qs = (
-        Order.objects.filter(Q(id__in=access.orders(user).values("id")) | Q(offers__carrier_id__in=ids))
+        Order.objects.filter(id__in=access.orders(user).values("id"), allocations__isnull=False)
         .exclude(status=Order.Status.DRAFT).distinct()
     )
     orders = {o["id"]: o for o in order_qs.values(
@@ -77,26 +77,18 @@ def _links(user) -> tuple[dict[int, Link], dict, dict]:
     alloc_carriers = defaultdict(set)
     for order_id, carrier_id in Allocation.objects.filter(order_id__in=orders).values_list("order_id", "carrier_id"):
         alloc_carriers[order_id].add(carrier_id)
-    offer_carriers = defaultdict(set)
-    for order_id, carrier_id in Offer.objects.filter(order_id__in=orders).values_list("order_id", "carrier_id"):
-        offer_carriers[order_id].add(carrier_id)
 
     for oid, o in orders.items():
         mine = {r for r, cid in ((CUSTOMER, o["customer_id"]), (SHIPPER, o["shipper_id"]),
                                  (CONSIGNEE, o["consignee_id"])) if cid in ids}
         has_part = bool(alloc_carriers[oid] & ids)
         if mine or has_part:
-            # Сторони вантажу видно всім учасникам замовлення
+            # Сторони вантажу видно всім учасникам замовлення з договором
             add(o["customer_id"], CUSTOMER, oid)
             add(o["shipper_id"], SHIPPER, oid)
             add(o["consignee_id"], CONSIGNEE, oid)
-        elif offer_carriers[oid] & ids:
-            add(o["customer_id"], CUSTOMER, oid)  # лише пропозиція: контрагент — замовник
         if mine:
             for carrier_id in alloc_carriers[oid]:
-                add(carrier_id, CARRIER, oid)
-        if CUSTOMER in mine:
-            for carrier_id in offer_carriers[oid]:
                 add(carrier_id, CARRIER, oid)
 
     # Рейси — лише видимі через access.trips; скасовані не рахуємо.
@@ -181,15 +173,16 @@ def counterparty(request, pk):
     return Response({
         **_brief(company, link),
         "legal_address": company.legal_address,
+        "email": company.email,
         "platform_roles": company.roles,
-        # Відгуки про перевізника — за правилами відгуків (замовнику, якому він подавав пропозицію чи віз)
+        # Відгуки про перевізника — за правилами відгуків (усім замовникам платформи)
         "reviews_visible": company.is_carrier and can_see_carrier_reviews(request.user, company),
         "orders": [
             {
                 "id": o["id"], "number": o["number"], "cargo_name": o["cargo_name"], "total_t": o["total_t"],
                 "date_from": o["date_from"], "date_to": o["date_to"],
                 "status": o["status"], "status_display": status_label.get(o["status"], o["status"]),
-                # Лише пропозиція без частини: картки замовлення в кабінеті немає
+                # Замовлення з договором видно в кабінеті; перевірка лишається про всяк випадок
                 "can_open": o["id"] in visible_orders,
             }
             for o in sorted((orders[i] for i in link.orders), key=lambda o: -o["number"])

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useApi } from "@/lib/api";
 import { fmtDate, fmtDateTime } from "@/lib/format";
+import { CanDo } from "@/lib/session";
 import { useAction } from "@/lib/useAction";
 import type { CarrierRating, CarrierReviews, Review, TripReviewState } from "@/lib/types";
 
@@ -29,7 +30,46 @@ function Stars({ value }: { value: number }) {
   );
 }
 
-function ReviewItem({ r }: { r: Review }) {
+/** Відповідь перевізника: один раз на відгук; змінити не можна, тому перед збереженням — попередження. */
+function ReplyForm({ reviewId, onDone }: { reviewId: number; onDone: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
+  const { run, busy, error } = useAction(onDone);
+  if (!open) {
+    return (
+      <CanDo hide>
+        <button className="mt-1 text-[12px] text-teal underline" onClick={() => setOpen(true)}>Відповісти</button>
+      </CanDo>
+    );
+  }
+  return (
+    <form
+      className="mt-1 flex flex-col gap-2 border-l-2 border-teal pl-3"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (await run(`reviews/${reviewId}/reply`, { text })) setOpen(false);
+      }}
+    >
+      <textarea
+        className="field h-auto py-1"
+        rows={3}
+        maxLength={1000}
+        required
+        placeholder="Ваша відповідь замовникам: що сталося, що зроблено"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+      />
+      <p className="text-[12px] text-quiet">Відповісти можна лише один раз; змінити відповідь потім не вийде. Її побачать усі замовники.</p>
+      {error && <p role="alert" className="text-[12px] text-red-700">{error}</p>}
+      <div className="flex gap-2">
+        <button className="btn" disabled={busy || !text.trim()}>Опублікувати відповідь</button>
+        <button type="button" className="btn-secondary" onClick={() => setOpen(false)}>Скасувати</button>
+      </div>
+    </form>
+  );
+}
+
+function ReviewItem({ r, canReply = false, onReplied }: { r: Review; canReply?: boolean; onReplied?: () => void }) {
   return (
     <li className="py-2 first:pt-0 last:pb-0">
       <div className="flex flex-wrap items-center gap-2">
@@ -39,13 +79,21 @@ function ReviewItem({ r }: { r: Review }) {
       </div>
       {r.comment && <div className="whitespace-pre-line">{r.comment}</div>}
       <div className="text-[12px] text-quiet">{r.cargo_name}{r.ttn_number && ` · ТТН ${r.ttn_number}`}</div>
+      {r.reply && (
+        <div className="mt-1 border-l-2 border-teal pl-3">
+          <div className="text-[12px] text-quiet">Відповідь перевізника · {fmtDate(r.reply.created_at)}</div>
+          <div className="whitespace-pre-line">{r.reply.text}</div>
+        </div>
+      )}
+      {!r.reply && canReply && onReplied && <ReplyForm reviewId={r.id} onDone={onReplied} />}
     </li>
   );
 }
 
-/** Відгуки про перевізника: бачить сам перевізник і замовник, якому перевізник подав пропозицію чи везе. */
+/** Відгуки про перевізника: бачать сам перевізник і всі замовники платформи.
+ *  Перевізник на своїй сторінці може один раз відповісти на кожен відгук. */
 export function CarrierReviewsList({ carrierId, limit }: { carrierId: number; limit?: number }) {
-  const { data, error } = useApi<CarrierReviews>(`companies/${carrierId}/reviews`);
+  const { data, error, reload } = useApi<CarrierReviews>(`companies/${carrierId}/reviews`);
   if (error) return <p className="text-[12px] text-quiet">{error.message}</p>;
   if (!data) return <p className="text-[12px] text-quiet">Завантаження…</p>;
   const items = limit ? data.reviews.slice(0, limit) : data.reviews;
@@ -53,7 +101,7 @@ export function CarrierReviewsList({ carrierId, limit }: { carrierId: number; li
     <div>
       <div className="mb-2"><RatingBadge rating={data.rating} /></div>
       {items.length ? (
-        <ul className="flex flex-col divide-y divide-line">{items.map((r) => <ReviewItem key={r.id} r={r} />)}</ul>
+        <ul className="flex flex-col divide-y divide-line">{items.map((r) => <ReviewItem key={r.id} r={r} canReply={data.can_reply} onReplied={reload} />)}</ul>
       ) : (
         <p className="text-quiet">Відгуків ще немає. Замовники залишають їх після доставки рейсу.</p>
       )}
@@ -83,7 +131,7 @@ export function TripReview({ tripId, carrierTitle }: { tripId: number; carrierTi
       <h2 className="mb-2 text-[13px] font-semibold text-plum">Відгук про перевізника</h2>
       {review && !editing && (
         <>
-          <ul><ReviewItem r={review} /></ul>
+          <ul><ReviewItem r={review} canReply={data.can_reply} onReplied={reload} /></ul>
           {data.can_edit && (
             <div className="mt-2 flex items-center gap-2">
               <button className="btn-secondary" onClick={startEdit}>Змінити</button>

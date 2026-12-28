@@ -1,4 +1,4 @@
-"""С-5 «Контрагенти»: лише компанії зі спільними угодами, без IBAN і внутрішніх даних.
+"""С-5 «Контрагенти»: лише компанії з договором-заявкою або рейсом, без IBAN і внутрішніх даних.
 
 Демо-дані: замовник Агро-Схід; 1042 — Нива → термінал, перевізники Південьтранс-Агро
 і Зерно-Логістик, пропозицію Дніпро-Карго відхилено; 1048 — відкрите, Зерно-Логістик
@@ -9,11 +9,12 @@ import io
 
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
+from django.db.models import Q
 from django.test import TestCase
 from django.urls import reverse
 
 from companies.models import Company, Membership
-from orders.models import Order
+from orders.models import Offer, Order
 from trips.models import Trip
 
 AGRO = "logist@agro-shid.example"
@@ -55,7 +56,7 @@ class CounterpartyTests(TestCase):
     def test_customer_sees_all_sides_and_carriers(self):
         self.login(AGRO)
         data = self.listing()
-        for c in (self.nyva, self.terminal, self.pt, self.zl, self.dk, self.mlyn):
+        for c in (self.nyva, self.terminal, self.pt, self.zl, self.dk):
             self.assertIn(c.id, data, str(c))
         self.assertNotIn(self.agro.id, data)  # себе не показуємо
         pt = data[self.pt.id]
@@ -110,26 +111,57 @@ class CounterpartyTests(TestCase):
         r = self.detail(self.agro)
         self.assertEqual(r.status_code, 200, r.content)
         card = r.json()
-        for key in ("iban", "bank_name", "email", "vat_number", "blocked_at", "block_reason"):
+        for key in ("iban", "bank_name", "vat_number", "blocked_at", "block_reason"):
             self.assertNotIn(key, card)
         self.assertNotIn("UA213223130000026007233566001", r.content.decode())
         self.assertEqual(card["code"], self.agro.code)
         self.assertEqual(card["legal_address"], self.agro.legal_address)
         by_number = {o["number"]: o for o in card["orders"]}
         self.assertTrue(by_number[1042]["can_open"])
-        self.assertFalse(by_number[1048]["can_open"])  # відкрите замовлення, де лише пропозиція
+        self.assertNotIn(1048, by_number)  # відкрите замовлення, де лише пропозиція
+        self.assertEqual(card["email"], "secret@agro.example")  # e-mail компанії — партнерові видно
         # Лише свої рейси перевізника
         own = set(Trip.objects.filter(allocation__carrier=self.pt).values_list("id", flat=True))
         self.assertTrue(card["trips"])
         self.assertTrue({t["id"] for t in card["trips"]} <= own)
         self.assertNotIn("rate", card["orders"][0])  # без цін
 
-    def test_offer_only_order_is_listed_but_not_openable(self):
+    def test_offer_only_order_is_not_listed(self):
+        """Лише пропозиція (тут — відхилена) контрагентом не робить; договір-заявка — робить."""
         self.login(DK)
         card = self.detail(self.agro).json()
         by_number = {o["number"]: o for o in card["orders"]}
-        self.assertFalse(by_number[1042]["can_open"])  # лише відхилена пропозиція
+        self.assertNotIn(1042, by_number)
         self.assertTrue(by_number[1036]["can_open"])
+
+    def test_offer_only_company_is_not_a_counterparty(self):
+        """Перевізник, що лише подав пропозицію, і замовник, якому її подали, одне одному не контрагенти."""
+        carrier = Company.objects.create(legal_form="ТОВ", name="Лише пропозиція", code="12345679",
+                                         legal_address="Київ", is_carrier=True)
+        user = get_user_model().objects.create_user("offer@test.example", "s3cret-pass-1")
+        Membership.objects.create(user=user, company=carrier, position="director", is_admin=True)
+        Offer.objects.create(order=self.o1042, carrier=carrier, rate=1000, trips=1)
+        Offer.objects.create(order=Order.objects.get(number=1048), carrier=carrier, rate=1000, trips=1)
+        self.client.force_login(user)
+        self.assertEqual(self.listing(), {})
+        self.assertEqual(self.detail(self.agro).status_code, 404)
+        self.login(AGRO)
+        self.assertNotIn(carrier.id, self.listing())
+        self.assertEqual(self.detail(carrier).status_code, 404)
+
+    def test_order_without_contract_does_not_link_sides(self):
+        """Замовлення без жодного договору-заявки ще не робить відправника й одержувача контрагентами."""
+        o = Order.objects.get(number=1048)
+        self.assertFalse(o.allocations.exists())
+        self.login(AGRO)
+        others = Order.objects.filter(allocations__isnull=False).filter(
+            Q(shipper=o.shipper) | Q(consignee=o.shipper) | Q(customer=o.shipper)).filter(
+            Q(customer=self.agro) | Q(shipper=self.agro) | Q(consignee=self.agro))
+        if o.shipper_id != self.agro.id and not others.exists():
+            self.assertNotIn(o.shipper_id, self.listing())
+        for card in self.listing().values():
+            detail = self.detail(Company.objects.get(pk=card["id"])).json()
+            self.assertNotIn(1048, {x["number"] for x in detail["orders"]})
 
     def test_drafts_are_not_counted(self):
         Order.objects.filter(number=1047).update(status=Order.Status.DRAFT)

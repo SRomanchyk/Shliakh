@@ -322,6 +322,8 @@ export type Review = {
   updated_at: string;
   editable_until: string;
   cargo_name: string;
+  /** Відповідь перевізника (одна на відгук) або null */
+  reply: { text: string; created_at: string } | null;
   // лише замовнику-автору й самому перевізнику
   customer?: string;
   ttn_number?: string;
@@ -333,10 +335,18 @@ export type TripReviewState = {
   can_write: boolean;
   can_edit: boolean;
   is_customer: boolean;
+  /** Перевізник рейсу може відповісти на відгук (ще не відповідав) */
+  can_reply: boolean;
   rating: CarrierRating;
 };
 
-export type CarrierReviews = { carrier: { id: number; title: string }; rating: CarrierRating; reviews: Review[] };
+export type CarrierReviews = {
+  carrier: { id: number; title: string };
+  rating: CarrierRating;
+  /** Це відгуки про мою компанію: можна відповідати */
+  can_reply: boolean;
+  reviews: Review[];
+};
 
 type VehicleBase = {
   id: number;
@@ -452,6 +462,7 @@ export type Counterparty = {
 
 export type CounterpartyDetail = Counterparty & {
   legal_address: string;
+  email: string;
   platform_roles: string[];
   reviews_visible: boolean;
   orders: {
