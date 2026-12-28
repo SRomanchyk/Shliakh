@@ -116,8 +116,10 @@ export default function TripView() {
       </ControlPanel>
       {cancel.error && <p role="alert" className="border-b border-red-200 bg-red-50 px-4 py-2 text-red-800">{cancel.error}</p>}
 
-      <div className="grid gap-4 p-4 xl:grid-cols-[1fr_380px]">
-        <div className="flex flex-col gap-4">
+      {/* Телефон і планшет: один стовпчик; спір і «Дії» (прибуття, вага, підпис) — нагорі, над картою.
+          Бокова колонка тоді «розчиняється» (contents), і її блоки стають у загальний стовпчик. */}
+      <div className="grid gap-3 p-3 sm:gap-4 sm:p-4 xl:grid-cols-[minmax(0,1fr)_380px]">
+        <div className="flex min-w-0 flex-col gap-3 sm:gap-4">
           <section className="sheet">
             <div className="mb-3 flex flex-wrap items-baseline gap-x-6 gap-y-1">
               <h2 className="text-[15px] font-semibold">
@@ -129,7 +131,7 @@ export default function TripView() {
               </span>
             </div>
             <MapView markers={markers} track={t.track} />
-            <div className="mt-3 grid gap-3 sm:grid-cols-4">
+            <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
               <div>
                 <div className="label">Очікуване прибуття</div>
                 <div className="text-[15px] font-semibold">{t.delivered_at ? "доставлено" : t.eta ? fmtDateTime(t.eta) : "—"}</div>
@@ -155,7 +157,7 @@ export default function TripView() {
           <TripIdle idle={t.idle} />
 
           <section className="sheet">
-            <div className="mb-2 flex items-center gap-3">
+            <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1">
               <h2 className="text-[13px] font-semibold text-plum">Товарно-транспортна накладна № {ttn.number}</h2>
               <span className="text-[12px] text-quiet">від {fmtDate(ttn.date)}</span>
               <span className={`badge ${t.ttn_fixed ? "bg-emerald-100 text-emerald-900" : "bg-neutral-200 text-neutral-700"}`}>
@@ -225,9 +227,15 @@ export default function TripView() {
           </section>
         </div>
 
-        <aside className="flex flex-col gap-4">
-          {t.disputes.length > 0 && <Disputes items={t.disputes} />}
-          <TripActions t={t} onDone={reload} />
+        <aside className="contents xl:flex xl:flex-col xl:gap-4">
+          {t.disputes.length > 0 && (
+            <div className="-order-2 xl:order-none">
+              <Disputes items={t.disputes} />
+            </div>
+          )}
+          <div className="-order-1 empty:hidden xl:order-none">
+            <TripActions t={t} onDone={reload} />
+          </div>
           <TripInvoices key={`inv-${t.status}`} tripId={t.id} />
           <TripReview key={`rev-${t.status}`} tripId={t.id} carrierTitle={t.carrier.title} />
           <ShareTracking t={t} />

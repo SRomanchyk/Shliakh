@@ -57,8 +57,9 @@ export default function NotificationsView() {
         <section className="sheet p-3">
           <h2 className="mb-1 font-semibold">Листи на e-mail</h2>
           {settings.data ? (
-            <label className="flex items-center gap-2">
+            <label className="flex items-center gap-2 pointer-coarse:py-1">
               <input
+                className="h-4 w-4 shrink-0 pointer-coarse:h-6 pointer-coarse:w-6"
                 type="checkbox"
                 checked={settings.data.email}
                 disabled={saving}
@@ -81,7 +82,27 @@ export default function NotificationsView() {
           <Loading error={list.error} loading={list.loading && !data} />
           {data && data.items.length === 0 && <Empty>Сповіщень поки немає.</Empty>}
           {data && data.items.length > 0 && (
-            <table className="list">
+            <>
+            {/* Телефон — стрічка сповіщень */}
+            <ul className="divide-y divide-line sm:hidden">
+              {data.items.map((n) => (
+                <li key={n.id}>
+                  <button
+                    onClick={() => open(n)}
+                    className={`block w-full px-1 py-2.5 text-left ${n.urgent ? "border-l-4 border-l-red-600 bg-red-50 pl-2" : ""} ${n.read_at ? "text-neutral-600" : "font-medium"}`}
+                  >
+                    <span className="flex items-center gap-1.5 text-[11px] font-normal text-quiet">
+                      {!n.read_at && <span className="h-2 w-2 shrink-0 rounded-full bg-teal" aria-label="Непрочитане" />}
+                      {n.urgent && <span className="font-semibold text-red-700">Терміново</span>}
+                      <span>{n.kind_display}</span>
+                      <span className="ml-auto whitespace-nowrap">{fmtDateTime(n.created_at)}</span>
+                    </span>
+                    <span className="mt-0.5 block">{n.text}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <table className="list hidden sm:table">
               <thead>
                 <tr>
                   <th className="w-28">Коли</th>
@@ -109,6 +130,7 @@ export default function NotificationsView() {
                 ))}
               </tbody>
             </table>
+            </>
           )}
         </section>
       </div>

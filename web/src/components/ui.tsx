@@ -71,7 +71,7 @@ export function ControlPanel({
         ))}
         <span className="font-semibold">{title}</span>
       </h1>
-      {children && <div className="ml-auto flex flex-wrap items-center gap-2">{children}</div>}
+      {children && <div className="flex w-full flex-wrap items-center gap-2 sm:ml-auto sm:w-auto">{children}</div>}
     </div>
   );
 }
