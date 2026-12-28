@@ -30,10 +30,10 @@ export default function ShareTracking({ t }: { t: TripDetail }) {
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [confirm, setConfirm] = useState(false);
-  const { canWrite } = useAccess();
+  const { canWrite, can } = useAccess();
 
   const share = state ?? data;
-  if (!relevant || !canWrite || !share) return null;
+  if (!relevant || !canWrite || !can("trips") || !share) return null;
   if (!share.path && !share.can_share) return null;
   const url = share.path ? `${window.location.origin}${share.path}` : null;
 

@@ -87,7 +87,7 @@ export default function NewOrderView() {
   return (
     <>
       <ControlPanel crumbs={[{ label: "Замовлення", href: "/cabinet/orders" }]} title="Нове">
-        <CanDo>
+        <CanDo action="orders">
           <button className="btn-secondary" disabled={busy || !cat || !!partiesLocked} onClick={() => submit(false)}>Зберегти чернетку</button>
           <CanDo trade>
             <button className="btn" disabled={busy || !cat || !!partiesLocked} onClick={() => submit(true)}>Опублікувати</button>

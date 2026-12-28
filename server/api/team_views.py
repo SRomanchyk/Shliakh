@@ -50,6 +50,7 @@ def _member(m: Membership, me: Membership) -> dict:
         "position": m.position,
         "position_display": m.get_position_display(),
         "is_admin": m.is_admin,
+        "can_sign": m.can_sign,
         "is_active": m.is_active,
         "is_me": m.id == me.id,
         "created_at": m.created_at,
@@ -125,24 +126,25 @@ def set_member_access(request, pk, action):
     return Response({"ok": True})
 
 
-def _bool(value):
+def _bool(value, field="is_admin"):
     if value is None or isinstance(value, bool):
         return value
     if str(value).lower() in ("1", "true", "так"):
         return True
     if str(value).lower() in ("0", "false", "ні"):
         return False
-    raise ValidationError({"is_admin": "Очікується так або ні."})
+    raise ValidationError({field: "Очікується так або ні."})
 
 
 @api_view(["POST"])
 @validation_errors
 def update_member(request, pk):
-    """Посада колеги й права адміністратора компанії: {position?, is_admin?}."""
+    """Посада колеги, права адміністратора компанії й право підпису: {position?, is_admin?, can_sign?}."""
     me = _admin(request)
     member = get_object_or_404(Membership.objects.filter(company=me.company).select_related("user", "company"), pk=pk)
     services.change_member(member, request.user, position=request.data.get("position"),
-                           is_admin=_bool(request.data.get("is_admin")))
+                           is_admin=_bool(request.data.get("is_admin")),
+                           can_sign=_bool(request.data.get("can_sign"), "can_sign"))
     return Response({"ok": True})
 
 

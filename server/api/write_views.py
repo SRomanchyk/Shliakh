@@ -20,6 +20,8 @@ from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 
 from audit.services import log
+from notifications import events as notify
+from companies import roles as perm
 from companies.models import Company
 from companies.validators import validate_scan
 from fleet.models import Driver, DriverAssignment, Tractor, Trailer, TrailerCoupling
@@ -167,6 +169,7 @@ def _retire(request, obj) -> list[str]:
 
 def _fleet_save(request, kind: str, pk=None):
     model, scope, fields, files, serializer, noun = FLEET[kind]
+    access.require(request.user, perm.FLEET)
     if pk is None:
         carrier = acting_company(request.user, "carrier", request.data.get("carrier"))
         obj = model(carrier=carrier)
@@ -234,6 +237,7 @@ def _own(request, field: str, scope, label: str):
 
 def _link_save(request, kind: str, pk=None):
     model, scope, side, side_scope, serializer, noun = LINKS[kind]
+    access.require(request.user, perm.FLEET)
     if pk is None:
         tractor = _own(request, "tractor", access.tractors, "тягач")
         other = _own(request, side, side_scope, "водія" if side == "driver" else "причіп")
@@ -287,6 +291,7 @@ def _point_company(user, wanted=None) -> Company:
 
 
 def _point_save(request, pk=None):
+    access.require(request.user, perm.POINTS)
     if pk is None:
         obj = Point(company=_point_company(request.user, request.data.get("company")))
     else:
@@ -320,8 +325,11 @@ COMPANY_NAME_FIELDS = ["legal_form", "name"]  # дозволено, але оп�
 @parser_classes(PARSERS)
 @validation_errors
 def company_update(request, pk):
-    """Реквізити своєї компанії. Код ЄДРПОУ, ролі й акредитацію тут не змінюють."""
+    """Реквізити своєї компанії. Код ЄДРПОУ, ролі й акредитацію тут не змінюють.
+    Змінює лише адміністратор компанії; колеги отримують сповіщення (рішення 28.12.2026 після хвилі В-1):
+    підмінений IBAN — найпростіший спосіб украсти гроші, тож про зміну мають знати всі."""
     company = get_object_or_404(access.companies(request.user), pk=pk)
+    access.require(request.user, perm.REQUISITES)
     old_title = str(company)
     changed = _apply(company, request, COMPANY_FIELDS + COMPANY_NAME_FIELDS,
                      normalize={"iban": lambda v: v.replace(" ", "").upper()})
@@ -339,4 +347,6 @@ def company_update(request, pk):
         if other:
             log(request.user, "company_changed", company, f"Реквізити: змінено {', '.join(other)}.",
                 company=company)
+        if changed:
+            notify.requisites_changed(company, changed, request.user)
     return Response(s.CompanySerializer(company).data)

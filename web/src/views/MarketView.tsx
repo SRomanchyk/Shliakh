@@ -80,13 +80,13 @@ type RowProps = {
 function OfferButton({ o, isOpen, onToggle, onWithdraw, busy }: RowProps) {
   const pending = o.my_offers.find((f) => f.status === "pending");
   return pending ? (
-    <CanDo>
+    <CanDo action="offers">
       <button className="btn-secondary" disabled={busy} onClick={() => onWithdraw(pending.id)}>
         Відкликати
       </button>
     </CanDo>
   ) : (
-    <CanDo trade>
+    <CanDo trade action="offers">
       <button className="btn" onClick={onToggle}>{isOpen ? "Сховати" : "Запропонувати"}</button>
     </CanDo>
   );

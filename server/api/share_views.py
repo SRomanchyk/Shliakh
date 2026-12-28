@@ -15,6 +15,7 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 
 from audit.services import log
+from companies import roles as perm
 from tracking.models import ShareLink
 from tracking.services import VISIBLE, share_link
 
@@ -33,15 +34,15 @@ def _sharer_company(user, trip):
     return None
 
 
-def _state(trip, link):
+def _state(trip, link, user):
     """Що показати в картці рейсу: діюче посилання (або None), до коли діє, чи можна створити нове."""
     live = link if link is not None and not link.is_expired() else None
     expires = live.expires_at() if live else None
     return {
         "path": live.path if live else None,
         "expires_at": expires,
-        "can_share": trip.status in VISIBLE,
-        "can_revoke": live is not None,
+        "can_share": trip.status in VISIBLE and access.can(user, perm.TRIPS),
+        "can_revoke": live is not None and access.can(user, perm.TRIPS),
     }
 
 
@@ -59,17 +60,18 @@ def trip_share(request, pk):
         raise PermissionDenied("Поділитися трекінгом може замовник, вантажовідправник чи вантажоодержувач рейсу.")
     link = ShareLink.objects.filter(trip=trip).first()
     if request.method == "GET":
-        return Response(_state(trip, link))
+        return Response(_state(trip, link, request.user))
+    access.require(request.user, perm.TRIPS)
     if request.method == "DELETE":
         if link is not None:
             link.delete()
             log(request.user, "share_link_revoked", trip,
                 f"Відкликано публічне посилання на трекінг рейсу {trip.ttn_number}.", company=company)
-        return Response(_state(trip, None))
+        return Response(_state(trip, None, request.user))
     if trip.status not in VISIBLE:
         raise PermissionDenied("Трекінгом можна поділитися від прибуття на завантаження до кінця розвантаження.")
     if link is None:
         link = share_link(trip)
         log(request.user, "share_link", trip, f"Створено публічне посилання на трекінг рейсу {trip.ttn_number}.",
             company=company)
-    return Response(_state(trip, link))
+    return Response(_state(trip, link, request.user))

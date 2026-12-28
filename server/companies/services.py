@@ -232,10 +232,11 @@ def set_member_active(member: Membership, active: bool, user) -> Membership:
 
 
 @transaction.atomic
-def change_member(member: Membership, user, position: str | None = None, is_admin: bool | None = None) -> Membership:
-    """Адміністратор змінює посаду колеги (лише інформаційна, права за посадами поки не діють)
-    і робить його адміністратором компанії або знімає ці права — у тому числі з себе,
-    якщо в компанії лишається інший активний адміністратор."""
+def change_member(member: Membership, user, position: str | None = None, is_admin: bool | None = None,
+                  can_sign: bool | None = None) -> Membership:
+    """Адміністратор змінює посаду колеги (від неї залежать права — companies/roles.py), робить його
+    адміністратором компанії або знімає ці права — у тому числі з себе, якщо в компанії лишається
+    інший активний адміністратор, — і ставить чи знімає позначку «має право підпису»."""
     who = f"{member.user} ({member.user.email})"
     if position is not None and position != member.position:
         if position not in Membership.Position.values:
@@ -257,6 +258,11 @@ def change_member(member: Membership, user, position: str | None = None, is_admi
         else:
             log(user, "member_admin_revoked", member, f"Знято права адміністратора компанії: {who}",
                 company=member.company)
+    if can_sign is not None and can_sign != member.can_sign:
+        member.can_sign = can_sign
+        member.save(update_fields=["can_sign"])
+        log(user, "member_sign_granted" if can_sign else "member_sign_revoked", member,
+            f"{'Надано' if can_sign else 'Знято'} право підпису договорів-заявок: {who}", company=member.company)
     return member
 
 

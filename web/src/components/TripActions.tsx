@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { fmtNum } from "@/lib/format";
-import { useAccess } from "@/lib/session";
+import { ROLE_HINTS, useAccess } from "@/lib/session";
 import { useAction } from "@/lib/useAction";
 import type { TripDetail } from "@/lib/types";
 
@@ -25,7 +25,9 @@ const ROLE_LABELS: Record<string, string> = {
 /** В-3 / О-3. Що може зробити з рейсом саме ця сторона: відвантаження, приймання, підпис е-ТТН, спір (ОП-3). */
 export default function TripActions({ t, onDone }: { t: TripDetail; onDone: () => void }) {
   const { run, busy, error } = useAction(onDone);
-  const { canWrite, writeHint } = useAccess();
+  const { canWrite, writeHint: blockedHint, can } = useAccess();
+  // Кроки рейсу, приймання й спір — керівник, логіст, диспетчер (docs/roles-draft.md); бухгалтер — лише перегляд
+  const writeHint = blockedHint ?? (can("trips") ? null : ROLE_HINTS.trips);
   const [weight, setWeight] = useState("");
   const [ticket, setTicket] = useState("");
   const [damage, setDamage] = useState("");
@@ -139,7 +141,7 @@ export default function TripActions({ t, onDone }: { t: TripDetail; onDone: () =
   }
 
   if (items.length === 0) return null;
-  if (!canWrite) {
+  if (!canWrite || writeHint) {
     return (
       <section className="sheet">
         <h2 className="mb-1 text-[13px] font-semibold text-plum">Дії</h2>

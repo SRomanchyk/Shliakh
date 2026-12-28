@@ -18,6 +18,7 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 
 from audit.services import log
+from companies import roles as perm
 from companies.models import Company
 from fleet.models import BodyType, LicenseCategory, Trailer, catalog_entries
 from notifications import events as notify
@@ -123,6 +124,7 @@ ORDER_FKS = ["shipper", "consignee", "loading_point", "unloading_point", "cargo_
 def create_order(request):
     """З-2. Нове замовлення (чернетка). Створює лише замовник."""
     data = request.data
+    access.require(request.user, perm.ORDERS)
     customer = acting_company(request.user, "customer", data.get("customer"))
     if data.get("publish"):
         access.require_accreditation(customer)
@@ -150,10 +152,11 @@ def _log_published(user, order: Order) -> None:
         f"Опубліковано замовлення №{order.number}: {order.cargo_name}, {order.total_t} т", company=order.customer)
 
 
-def _own_order(request, pk) -> Order:
+def _own_order(request, pk, action=perm.ORDERS) -> Order:
     order = get_object_or_404(access.orders(request.user), pk=pk)
     if access.CUSTOMER not in access.roles_in_order(request.user, order):
         raise PermissionDenied("Це може зробити лише замовник.")
+    access.require(request.user, action)
     return order
 
 
@@ -201,7 +204,7 @@ def cancel_order(request, pk):
 def accept_offer(request, pk):
     """Замовник приймає пропозицію повністю або на частину рейсів."""
     offer = get_object_or_404(Offer.objects.select_related("order"), pk=pk)
-    order = _own_order(request, offer.order_id)
+    order = _own_order(request, offer.order_id, perm.DECIDE)
     access.require_accreditation(order.customer)
     if offer.carrier.blocked_at is not None:
         raise ValidationError("Перевізника заблоковано оператором платформи: прийняти його пропозицію не можна.")
@@ -232,6 +235,7 @@ def sign_contract(request, pk):
         raise ValidationError("Зараз черга підпису іншої сторони.")
     else:
         return Response({"detail": "Не знайдено."}, status=status.HTTP_404_NOT_FOUND)
+    access.require(request.user, perm.SIGN)
     access.require_accreditation(allocation.order.customer if side == "customer" else allocation.carrier)
     other = allocation.carrier if side == "customer" else allocation.order.customer
     if other.blocked_at is not None:
@@ -295,6 +299,7 @@ def market(request):
 @validation_errors
 def make_offer(request, pk):
     order = get_object_or_404(market_orders(request.user), pk=pk)
+    access.require(request.user, perm.OFFERS)
     carrier = acting_company(request.user, "carrier", request.data.get("carrier"))
     access.require_accreditation(carrier)
     offer = Offer(
@@ -315,6 +320,7 @@ def make_offer(request, pk):
 @validation_errors
 def withdraw_offer(request, pk):
     access.require_writable(request.user)
+    access.require(request.user, perm.OFFERS)
     offer = get_object_or_404(
         Offer.objects.filter(carrier_id__in=access.company_ids(request.user)), pk=pk
     )
@@ -335,6 +341,7 @@ def withdraw_offer(request, pk):
 def create_trip(request):
     """Рейс у межах своєї частини: тягач і дата; причіп і водій — з прив'язок на цю дату."""
     access.require_writable(request.user)
+    access.require(request.user, perm.TRIPS)
     allocation = get_object_or_404(
         Allocation.objects.filter(carrier_id__in=access.company_ids(request.user)),
         pk=request.data.get("allocation") or 0,
@@ -355,6 +362,7 @@ def create_trip(request):
 @validation_errors
 def cancel_trip(request, pk):
     access.require_writable(request.user)
+    access.require(request.user, perm.TRIP_CANCEL)
     trip = get_object_or_404(Trip.objects.filter(
         Q(allocation__carrier_id__in=access.company_ids(request.user))
     ), pk=pk)
@@ -412,6 +420,7 @@ TRIP_STEPS = {
 @validation_errors
 def trip_step(request, pk, step):
     access.require_writable(request.user)
+    access.require(request.user, perm.TRIPS)
     trip = get_object_or_404(access.trips(request.user).select_related("allocation__order"), pk=pk)
     if step not in TRIP_STEPS:
         return Response({"detail": "Невідома дія."}, status=status.HTTP_404_NOT_FOUND)
@@ -457,6 +466,7 @@ def contract(request, pk):
     if allocation.order.customer_id not in ids and allocation.carrier_id not in ids:
         return Response({"detail": "Договір-заявку бачать лише замовник і перевізник."}, status=status.HTTP_404_NOT_FOUND)
     o = allocation.order
+    money = access.sees_money(request.user)  # диспетчер бачить договір без сум (рішення 28.12.2026)
     party = lambda c: {  # noqa: E731
         "title": str(c), "code": c.code, "address": c.legal_address, "iban": c.iban, "bank": c.bank_name,
         "vat": c.vat_number if c.is_vat_payer else "", "phone": c.phone, "email": c.email,
@@ -472,7 +482,8 @@ def contract(request, pk):
         "order": s.OrderListSerializer(o, context={"request": request}).data,
         "trips": allocation.trips,
         "volume_t": allocation.volume_t,
-        "rate": allocation.rate,
+        "rate": allocation.rate if money else None,
         "rate_unit_display": o.get_rate_unit_display(),
-        "amount": allocation.amount,
+        "amount": allocation.amount if money else None,
+        "sees_money": money,
     })
