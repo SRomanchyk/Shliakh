@@ -3,11 +3,13 @@
 from decimal import Decimal
 
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import transaction
 from django.shortcuts import get_object_or_404
 from rest_framework.decorators import api_view
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
+from audit.services import log
 from billing import services as billing
 from trips.models import Trip
 
@@ -92,7 +94,11 @@ def reserve(request, pk):
         Trip.objects.filter(allocation__order__customer_id__in=access.company_ids(request.user)), pk=pk,
     )
     try:
-        billing.reserve(trip, request.user)
+        with transaction.atomic():
+            payment = billing.reserve(trip, request.user)
+            log(request.user, "payment_reserved", trip,
+                f"Зарезервовано оплату рейсу ТТН {trip.ttn_number}: {payment.reserved_amount} грн "
+                f"(фрахт і комісія {payment.commission_percent} %)", company=trip.allocation.order.customer)
     except DjangoValidationError as e:
         raise ValidationError({"detail": e.messages[0]}) from e
     trip = TRIPS.get(pk=pk)

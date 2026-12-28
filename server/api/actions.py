@@ -8,6 +8,7 @@ import functools
 from decimal import Decimal, InvalidOperation
 
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from rest_framework import status
@@ -15,6 +16,7 @@ from rest_framework.decorators import api_view
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 
+from audit.services import log
 from companies.models import Company
 from fleet.models import BodyType, LicenseCategory, Trailer, catalog_entries
 from orders import services as order_services
@@ -112,10 +114,19 @@ def create_order(request):
         value = data.get(f)
         setattr(order, f"{f}_id", int(value) if str(value or "").isdigit() else None)
     order.full_clean()
-    order.save()
-    if data.get("publish"):
-        order_services.publish(order)
+    with transaction.atomic():
+        order.save()
+        if data.get("publish"):
+            order_services.publish(order)
+            _log_published(request.user, order)
     return Response(s.OrderDetailSerializer(order, context={"request": request}).data, status=status.HTTP_201_CREATED)
+
+
+# --- Журнал ключових дій угоди (ОП-5). Пишемо тут, у шарі API: хто діяв і для якої компанії. ---
+
+def _log_published(user, order: Order) -> None:
+    log(user, "order_published", order,
+        f"Опубліковано замовлення №{order.number}: {order.cargo_name}, {order.total_t} т", company=order.customer)
 
 
 def _own_order(request, pk) -> Order:
@@ -130,7 +141,9 @@ def _own_order(request, pk) -> Order:
 def publish_order(request, pk):
     order = _own_order(request, pk)
     access.require_accreditation(order.customer)
-    order_services.publish(order)
+    with transaction.atomic():
+        order_services.publish(order)
+        _log_published(request.user, order)
     return Response({"ok": True})
 
 
@@ -144,7 +157,11 @@ def accept_offer(request, pk):
     if offer.carrier.blocked_at is not None:
         raise ValidationError("Перевізника заблоковано оператором платформи: прийняти його пропозицію не можна.")
     trips = request.data.get("trips")
-    allocation = order_services.accept_offer(offer, int(trips) if str(trips or "").isdigit() else None)
+    with transaction.atomic():
+        allocation = order_services.accept_offer(offer, int(trips) if str(trips or "").isdigit() else None)
+        log(request.user, "offer_accepted", allocation,
+            f"Прийнято пропозицію {offer.carrier} до замовлення №{order.number}: {allocation.trips} рейс(ів) "
+            f"за ставкою {allocation.rate}", company=order.customer)
     return Response({"ok": True, "allocation": allocation.id})
 
 
@@ -167,7 +184,14 @@ def sign_contract(request, pk):
     other = allocation.carrier if side == "customer" else allocation.order.customer
     if other.blocked_at is not None:
         raise ValidationError(f"{other} заблоковано оператором платформи: підписати договір зараз не можна.")
-    order_services.sign_contract(allocation, side)
+    with transaction.atomic():
+        allocation = order_services.sign_contract(allocation, side)
+        company = allocation.order.customer if side == "customer" else allocation.carrier
+        who = "замовник" if side == "customer" else "перевізник"
+        done = " Договір підписано обома сторонами." if allocation.contract_status == S.SIGNED else ""
+        log(request.user, "contract_signed", allocation,
+            f"Договір-заявку {allocation.contract_number or f'до замовлення №{allocation.order.number}'} "
+            f"підписав {who} ({company}).{done}", company=company)
     return Response({"ok": True, "side": side})
 
 
@@ -206,7 +230,11 @@ def make_offer(request, pk):
         comment=request.data.get("comment") or "",
     )
     offer.full_clean()
-    offer.save()
+    with transaction.atomic():
+        offer.save()
+        log(request.user, "offer_made", offer,
+            f"Пропозиція до замовлення №{order.number}: {offer.trips} рейс(ів) за ставкою {offer.rate}",
+            company=carrier)
     return Response({"ok": True, "offer": offer.id}, status=status.HTTP_201_CREATED)
 
 
@@ -220,7 +248,10 @@ def withdraw_offer(request, pk):
     if offer.status != Offer.Status.PENDING:
         raise ValidationError("Відкликати можна лише нову пропозицію.")
     offer.status = Offer.Status.WITHDRAWN
-    offer.save(update_fields=["status"])
+    with transaction.atomic():
+        offer.save(update_fields=["status"])
+        log(request.user, "offer_withdrawn", offer, f"Відкликано пропозицію до замовлення №{offer.order.number}",
+            company=offer.carrier)
     return Response({"ok": True})
 
 
@@ -238,7 +269,11 @@ def create_trip(request):
     tractor = get_object_or_404(access.tractors(request.user), pk=request.data.get("tractor") or 0)
     trip = Trip(allocation=allocation, tractor=tractor, date=request.data.get("date"))
     trip.full_clean()
-    trip.save()
+    with transaction.atomic():
+        trip.save()
+        log(request.user, "trip_created", trip,
+            f"Рейс ТТН {trip.ttn_number} на {trip.date}: тягач {tractor.plate}, замовлення №{allocation.order.number}",
+            company=allocation.carrier)
     return Response(s.TripListSerializer(trip, context={"request": request}).data, status=status.HTTP_201_CREATED)
 
 
@@ -252,7 +287,10 @@ def cancel_trip(request, pk):
     if trip.status != Trip.Status.PLANNED:
         raise ValidationError("Скасувати можна лише запланований рейс; далі — через спір.")
     trip.status = Trip.Status.CANCELLED
-    trip.save(update_fields=["status"])
+    with transaction.atomic():
+        trip.save(update_fields=["status"])
+        log(request.user, "trip_cancelled", trip, f"Скасовано запланований рейс ТТН {trip.ttn_number}",
+            company=trip.allocation.carrier)
     return Response({"ok": True})
 
 
