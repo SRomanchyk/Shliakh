@@ -19,7 +19,8 @@ class InvoiceAdmin(admin.ModelAdmin):
     list_filter = ("kind", "year")
     search_fields = ("number", "trip__ttn_number", "payer__name", "issuer__name")
     readonly_fields = ("kind", "trip", "issuer", "payer", "year", "seq", "number", "date", "description",
-                       "quantity", "unit", "price", "total", "vat", "vat_payer", "created_at")
+                       "quantity", "unit", "price", "idle_description", "idle_hours", "idle_price", "idle_total",
+                       "total", "vat", "vat_payer", "created_at")
 
     @admin.display(description="виставник")
     def issuer_display(self, obj):

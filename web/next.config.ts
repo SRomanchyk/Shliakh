@@ -19,8 +19,7 @@ const nextConfig: NextConfig = {
     return [
       // Django чекає скісну риску в кінці адреси; Next.js її прибирає, тож додаємо тут.
       { source: "/api/:path*", destination: `${DJANGO_URL}/api/:path*/` },
-      // Публічна сторінка трекінгу для складу (П-6).
-      { source: "/t/:path*", destination: `${DJANGO_URL}/t/:path*/` },
+      // Публічну сторінку трекінгу (П-6) тепер віддає Next.js: src/app/t/[token]; дані — через /api/tracking/.
     ];
   },
 };

@@ -1,12 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useParams } from "next/navigation";
+import Link from "next/link";
+import { useParams, useRouter } from "next/navigation";
 import Logo from "@/components/Logo";
 import DriverIncidentForm, { type IncidentInput } from "@/components/DriverIncidentForm";
 import { Badge } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { forgetHome, loadHome, saveHome, useDriverQueue, type QueuedAction } from "@/lib/driverOffline";
+import { forgetDriverToken, saveDriverToken } from "@/lib/driverSession";
 import { fmtDate, fmtDateTime, fmtNum } from "@/lib/format";
 
 type DPoint = {
@@ -69,12 +71,14 @@ function useDriverHome(token: string) {
     api<Home>(`driver/${token}`)
       .then((data) => {
         saveHome(token, data);
+        saveDriverToken(token); // наступного разу /driver відкриє рейси без коду
         if (alive) setState({ data, error: null, savedAt: null });
       })
       .catch((e) => {
         if (!alive) return;
         if (e instanceof ApiError && e.status === 404) {
           forgetHome(token);
+          forgetDriverToken(token);
           setState({ data: null, error: e, savedAt: null });
           return;
         }
@@ -128,6 +132,7 @@ const QUEUED_NOTICE = "Немає зв’язку. Збережено на те�
 
 export default function DriverView() {
   const { token } = useParams<{ token: string }>();
+  const router = useRouter();
   const { data, error, savedAt, reload } = useDriverHome(token);
   const queue = useDriverQueue(token, reload);
   const [busy, setBusy] = useState(false);
@@ -213,14 +218,44 @@ export default function DriverView() {
     }
   }
 
+  /** «Вийти»: посилання на цьому телефоні перестає діяти на сервері й забувається тут. */
+  async function logout() {
+    const question = waiting.length
+      ? `Є ненадіслані дії (${waiting.length}) — після виходу вони пропадуть. Все одно вийти?`
+      : "Вийти? Увійти знову можна за номером телефону й кодом з SMS.";
+    if (!window.confirm(question)) return;
+    setBusy(true);
+    setProblem(null);
+    try {
+      await api(`driver/${token}/logout`, { method: "POST", body: {} });
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 404)) {
+        setProblem(e instanceof ApiError ? e.message : "Щоб вийти, потрібен зв’язок. Спробуйте, коли з’явиться мережа.");
+        setBusy(false);
+        return;
+      }
+    }
+    forgetHome(token);
+    forgetDriverToken(token);
+    router.replace("/driver");
+  }
+
   if (error) {
     return (
       <main className="mx-auto max-w-md p-4 text-[15px]">
         <Logo size={28} />
         <p className="mt-6 rounded-lg border border-red-200 bg-red-50 p-3 text-red-800">
-          {error.status === 404 ? "Посилання недійсне або відкликане. Попросіть диспетчера надіслати нове." : error.message}
+          {error.status === 404
+            ? "Вхід більше не діє: ви вийшли, посилання відкликане або ви давно не заходили. Увійдіть за номером телефону або попросіть диспетчера нове посилання."
+            : error.message}
         </p>
-        <button className="mt-3 h-12 w-full rounded-lg border border-edge bg-white font-semibold" onClick={reload}>Спробувати ще</button>
+        {error.status === 404 ? (
+          <Link href="/driver" className="mt-3 flex h-12 w-full items-center justify-center rounded-lg bg-plum font-semibold text-white hover:text-white">
+            Увійти за номером телефону
+          </Link>
+        ) : (
+          <button className="mt-3 h-12 w-full rounded-lg border border-edge bg-white font-semibold" onClick={reload}>Спробувати ще</button>
+        )}
       </main>
     );
   }
@@ -452,6 +487,11 @@ export default function DriverView() {
             </ul>
           </section>
         )}
+
+        <button className="mt-2 h-11 w-full rounded-lg border border-edge bg-white text-[15px] text-neutral-700 disabled:opacity-50"
+          disabled={busy} onClick={logout}>
+          Вийти
+        </button>
       </div>
     </main>
   );

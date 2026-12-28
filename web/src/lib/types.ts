@@ -98,6 +98,10 @@ export type Order = {
   progress: Progress;
   my_roles: Role[];
   carriers: string[];
+  /** Простої: безкоштовний час на кожній точці, год. */
+  free_hours: number;
+  /** Ставка простою понад норму, грн/год (0 — не оплачується); null — не видно (відправник, одержувач). */
+  idle_rate: number | null;
 } & Insurance;
 
 export type Allocation = {
@@ -186,6 +190,27 @@ export type Ttn = {
   };
 };
 
+/** Простій на одній точці. over_hours — понад норму (повними чвертями години); null, поки машина ще на точці. */
+export type IdlePoint = {
+  arrived_at: string | null;
+  departed_at: string | null;
+  stay_min: number | null;
+  elapsed_min: number | null;
+  over_hours: number | null;
+  amount: number | null;
+};
+
+/** Простої рейсу. rate й amount — null для тих, хто не бачить ціни фрахту. final — обидва простої відомі. */
+export type Idle = {
+  free_hours: number;
+  rate: number | null;
+  loading: IdlePoint;
+  unloading: IdlePoint;
+  over_hours: number;
+  amount: number | null;
+  final: boolean;
+};
+
 /** Спір за рейсом (ОП-3). resolution — порожньо, доки оператор не ухвалив рішення. */
 export type Dispute = {
   id: number;
@@ -220,6 +245,7 @@ export type TripDetail = Trip & {
   disputes: Dispute[];
   can_open_dispute: boolean;
   insurance: Insurance;
+  idle: Idle;
 };
 
 /** Реквізити сторони рахунку. configured=false — не заповнено IBAN чи банк (для платформи — щось із реквізитів). */
@@ -249,6 +275,8 @@ export type InvoiceBrief = {
 /** Рахунки рейсу, які бачить користувач. available=false — рейс ще не доставлено. */
 export type TripInvoices = { available: boolean; kinds: InvoiceKind[]; invoices: InvoiceBrief[] };
 
+export type InvoiceLine = { description: string; quantity: number; unit: string; price: number; total: number };
+
 export type InvoiceDoc = {
   id: number;
   kind: InvoiceKind;
@@ -264,6 +292,8 @@ export type InvoiceDoc = {
   quantity: number;
   unit: string;
   price: number;
+  /** Рядки рахунку: послуга і, якщо є, простій понад норму. */
+  lines: InvoiceLine[];
   total: number;
   vat: number;
   vat_payer: boolean;
@@ -392,3 +422,54 @@ export type Point = {
 
 /** Публічне посилання на трекінг рейсу для стороннього складу (П-6). */
 export type TripShare = { path: string | null; can_share: boolean };
+
+/** Контрагент (С-5): компанія зі спільними угодами. Лише реквізити для партнера, без IBAN. */
+export type Counterparty = {
+  id: number;
+  title: string;
+  code: string;
+  phone: string;
+  accreditation: number;
+  accreditation_display: string;
+  roles: { code: Role; label: string }[];
+  orders_count: number;
+  trips_count: number;
+  last_trip: string | null;
+  rating: CarrierRating | null;
+};
+
+export type CounterpartyDetail = Counterparty & {
+  legal_address: string;
+  platform_roles: string[];
+  reviews_visible: boolean;
+  orders: {
+    id: number;
+    number: number;
+    cargo_name: string;
+    total_t: number;
+    date_from: string;
+    date_to: string;
+    status: string;
+    status_display: string;
+    can_open: boolean;
+  }[];
+  trips: { id: number; ttn_number: string; date: string; status: string; status_display: string; order_number: number | null }[];
+};
+
+/** Публічна сторінка трекінгу за посиланням (П-6): без цін і даних водія. */
+export type PublicTracking = {
+  ttn: string;
+  status: string;
+  status_label: string;
+  visible: boolean;
+  cargo: string;
+  carrier: string;
+  tractor: string;
+  trailer: string;
+  from: { name: string; lat: number; lng: number };
+  to: { name: string; lat: number; lng: number; address: string };
+  track: [number, number][];
+  eta: string | null;
+  remaining_km: number | null;
+  events: { at: string; text: string }[];
+};

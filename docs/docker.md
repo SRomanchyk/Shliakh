@@ -144,6 +144,12 @@ docker compose exec server python manage.py createsuperuser
 | `DJANGO_LOG_LEVEL` | ні | докладність журналу Django | `INFO` |
 | `DJANGO_SILENCED_SYSTEM_CHECKS` | ні | які попередження `check --deploy` не показувати | `security.W021` |
 | `PLATFORM_COMMISSION_PERCENT` | ні | комісія платформи, % | `3` |
+| `BACKUP_DIR` | бажано | куди `manage.py backup` кладе копії; інший диск, не той, де база (`docs/backup.md`) | `server/backups` |
+| `BACKUP_KEEP` | ні | скільки останніх копій лишати | `14` |
+| `PG_BIN_DIR` | ні | папка з `pg_dump` / `pg_restore`, якщо їх немає в PATH | Windows: `C:\Program Files\PostgreSQL\17\bin` |
+| `INTEGRATION_REGISTRY_BACKEND` | ні | звідки брати дані ЄДР для «Заповнити з ЄДР» і «Перевірити в ЄДР»: `stub` (не підключено) або `youscore` (див. `docs/integrations.md`, розділ 2.1) | `stub` |
+| `YOUSCORE_API_KEY` | для `youscore` — так | ключ YouScore API; без нього реєстр вважається не підключеним, сервер працює далі | порожньо |
+| `YOUSCORE_API_URL`, `YOUSCORE_TIMEOUT` | ні | адреса YouScore API і скільки секунд чекати відповіді | `https://api.youscore.com.ua`, `10` |
 
 ### 6.3. Скани документів і фото (`media/`)
 
@@ -204,5 +210,33 @@ docker compose exec server python manage.py createsuperuser
 2. **Не `runserver` і не `next dev`.** Django — через `gunicorn config.wsgi` (пакет `gunicorn` ще не додано в `requirements.txt` — окреме погодження), кабінети — `next build` + `next start`. Статичні файли адмінки: `python manage.py collectstatic` (складає в `DJANGO_STATIC_ROOT`, віддає nginx) — або пакет `whitenoise` (теж окреме погодження).
 3. **Демо-вхід** вимкнено при `DEBUG=False`. Якщо для показу партнеру він потрібен — лише на окремій демо-базі без справжніх даних і за окремим паролем (зараз такого режиму немає).
 4. **Окремі секрети**: новий `DJANGO_SECRET_KEY` і пароль бази. База — не відкрита в інтернет (без проброшеного порту 5432/5433).
-5. **Резервні копії бази** (щоденний `pg_dump`) і папки `media/` — до появи перших справжніх даних.
-6. **Журнал**: `DJANGO_LOG_FILE` і `DJANGO_ADMINS` — щоб помилки сервера не губилися.
+5. **Резервні копії бази** і папки `media/` — до появи перших справжніх даних: щоденний `manage.py backup`, копії — на іншому диску й поза сервером. Докладно — `docs/backup.md`.
+6. **Журнал**: `DJANGO_LOG_FILE` і `DJANGO_ADMINS` — щоб помилки сервера не губилися (див. 6.6).
+7. **Моніторинг**: зовнішня служба перевіряє `/api/health/` (див. 6.5).
+
+### 6.5. Перевірка стану сервера (`/api/health/`)
+
+`GET /api/health/` — без входу, для служб моніторингу (UptimeRobot, Better Stack, Healthchecks тощо):
+
+| Стан | Відповідь |
+| --- | --- |
+| усе гаразд | `200` `{"status": "ok", "db": true, "time": "2026-12-28T16:30:00+02:00"}` |
+| база недоступна | `503` `{"status": "error", "db": false, "time": "…"}` |
+
+Без версій пакетів і подробиць помилки — адреса відкрита всім. Відповідь не кешується.
+
+Як налаштувати (на прикладі UptimeRobot, безкоштовний план):
+
+1. Monitor Type — **HTTP(s)** (або «Keyword», слово `"ok"`).
+2. URL — `https://shliakh.example.ua/api/health/` (публічна адреса через nginx/Next.js, по HTTPS: на `http://` Django відповість перенаправленням).
+3. Інтервал — 5 хвилин; сповіщення — на пошту / Telegram адміністратора.
+
+Якщо прийшла тривога: `503` — проблема з PostgreSQL (не запущений, закінчилось місце, змінився пароль); немає відповіді взагалі — не працює сам сервер, nginx або Next.js.
+
+### 6.6. Номер помилки (`X-Request-ID`)
+
+Кожна відповідь сервера має заголовок `X-Request-ID` — короткий номер запиту (12 символів, напр. `a233c4b4bf76`). Той самий номер стоїть у кожному рядку журналу цього запиту: `2026-12-28 16:29:07 ERROR [a233c4b4bf76] django.request: …`, і в листі адміністраторам про помилку (серед заголовків запиту — `HTTP_X_REQUEST_ID`).
+
+- Якщо стався збій (помилка 500), користувач бачить людське повідомлення українською з цим номером — без технічних подробиць. Для `/api/…` це JSON `{"detail": "…", "request_id": "…"}`, для адмінки — проста сторінка. (Лише при `DJANGO_DEBUG=False`; у розробці Django показує повний звіт.)
+- Підтримка шукає номер у журналі: `Select-String a233c4b4bf76 django.log` (Windows) або `grep a233c4b4bf76 /var/log/shliakh/django.log`.
+- Якщо nginx уже ставить свій номер (`proxy_set_header X-Request-ID $request_id;`), Django бере його — тоді номер однаковий у журналах nginx і Django. Чужі чи небезпечні значення (пробіли, переведення рядка, задовгі) відкидаються й замінюються своїм.

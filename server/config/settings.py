@@ -51,11 +51,14 @@ INSTALLED_APPS = [
     'audit',
     'notifications',
     'api',
+    'ops',  # службове: backup/restore, /api/health/, номер запиту (без моделей)
 ]
 
 AUTH_USER_MODEL = 'accounts.User'
 
 MIDDLEWARE = [
+    # Першим: номер запиту (X-Request-ID) потрапляє в журнал і в кожну відповідь, навіть у перенаправлення.
+    'ops.request_id.RequestIDMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
@@ -210,13 +213,15 @@ LOGGING = {
     'version': 1,
     'disable_existing_loggers': False,
     'formatters': {
-        'plain': {'format': '{asctime} {levelname} {name}: {message}', 'style': '{'},
+        # [{request_id}] — номер запиту (заголовок X-Request-ID); «-» поза запитом.
+        'plain': {'format': '{asctime} {levelname} [{request_id}] {name}: {message}', 'style': '{'},
     },
     'filters': {
         'require_debug_false': {'()': 'django.utils.log.RequireDebugFalse'},
+        'request_id': {'()': 'ops.request_id.RequestIDFilter'},
     },
     'handlers': {
-        'console': {'class': 'logging.StreamHandler', 'formatter': 'plain'},
+        'console': {'class': 'logging.StreamHandler', 'formatter': 'plain', 'filters': ['request_id']},
         'mail_admins': {
             'class': 'django.utils.log.AdminEmailHandler',
             'level': 'ERROR',
@@ -229,6 +234,7 @@ LOGGING = {
             'backupCount': 5,
             'encoding': 'utf-8',
             'formatter': 'plain',
+            'filters': ['request_id'],
         }} if LOG_FILE else {}),
     },
     'root': {'handlers': LOG_HANDLERS, 'level': 'WARNING'},
@@ -238,6 +244,13 @@ LOGGING = {
         'django.security': {'handlers': [*LOG_HANDLERS, 'mail_admins'], 'level': 'WARNING', 'propagate': False},
     },
 }
+
+
+# Резервні копії (manage.py backup / restore, docs/backup.md).
+BACKUP_DIR = env.path('BACKUP_DIR', default=BASE_DIR / 'backups')
+BACKUP_KEEP = env.int('BACKUP_KEEP', default=14)
+# Папка з pg_dump / pg_restore, якщо їх немає в PATH (Windows: C:\Program Files\PostgreSQL\17\bin).
+PG_BIN_DIR = env.str('PG_BIN_DIR', default='')
 
 
 # API для кабінетів (Next.js). Кабінети працюють через той самий домен (проксі Next.js),

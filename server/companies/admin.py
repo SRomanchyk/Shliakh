@@ -7,6 +7,7 @@ from django.utils.html import format_html, format_html_join
 from django.utils.safestring import mark_safe
 
 from audit.models import AuditEntry
+from integrations.registry_admin import RegistryCheckAdminMixin
 
 from . import services
 from .models import Company, CompanyDocument, Invitation, Membership
@@ -75,16 +76,17 @@ class CompanyAdminForm(BlockForm):
 
 
 @admin.register(Company)
-class CompanyAdmin(admin.ModelAdmin):
+class CompanyAdmin(RegistryCheckAdminMixin, admin.ModelAdmin):
     form = CompanyAdminForm
     list_display = ["__str__", "code", "roles_display", "accreditation", "docs_pending", "blocked_display", "phone"]
     list_filter = [("blocked_at", admin.EmptyFieldListFilter), "is_customer", "is_carrier", "is_shipper",
                    "is_consignee", "accreditation", "legal_form"]
     search_fields = ["name", "code", "legal_address"]
     inlines = [DocumentInline, MembershipInline]
-    readonly_fields = ["blocked_at", "blocked_by", "block_reason", "history"]
+    readonly_fields = ["blocked_at", "blocked_by", "block_reason", "history", "registry_check"]
     fieldsets = [
-        ("Реквізити", {"fields": ["legal_form", "name", "code", ("is_vat_payer", "vat_number"), "legal_address"]}),
+        ("Реквізити", {"fields": ["legal_form", "name", "code", ("is_vat_payer", "vat_number"), "legal_address",
+                                  "registry_check"]}),
         ("Контакти й банк", {"fields": [("phone", "email"), "iban", "bank_name"]}),
         ("Ролі на платформі", {"fields": [("is_customer", "is_carrier", "is_shipper", "is_consignee")]}),
         ("Акредитація", {

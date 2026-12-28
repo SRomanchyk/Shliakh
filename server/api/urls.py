@@ -8,6 +8,9 @@ from . import (
     team_views, views, write_views,
 )
 from . import notification_views  # сповіщення (С-4) — окремим рядком, щоб не конфліктувати з іншими гілками
+from . import counterparty_views  # контрагенти (С-5)
+from tracking import views as tracking_views  # П-6: дані публічної сторінки трекінгу
+from . import registry_views  # автозаповнення з ЄДР (агент 6) — окремим рядком
 
 app_name = "api"
 
@@ -35,12 +38,19 @@ urlpatterns = [
     path("auth/password-reset/check/", auth_views.password_reset_check, name="password-reset-check"),
     path("auth/password-reset/confirm/", auth_views.password_reset_confirm, name="password-reset-confirm"),
     path("me/", views.me, name="me"),
+    # Автозаповнення реквізитів з ЄДР (П-4, С-1)
+    path("registry/lookup/", registry_views.lookup, name="registry-lookup"),
     # Сповіщення (С-4)
     path("notifications/", notification_views.notifications, name="notifications"),
     path("notifications/unread/", notification_views.unread_count, name="notifications-unread"),
     path("notifications/read-all/", notification_views.mark_all_read, name="notifications-read-all"),
     path("notifications/settings/", notification_views.notification_settings, name="notifications-settings"),
     path("notifications/<int:pk>/read/", notification_views.mark_read, name="notification-read"),
+    # Контрагенти (С-5)
+    path("counterparties/", counterparty_views.counterparties, name="counterparties"),
+    path("counterparties/<int:pk>/", counterparty_views.counterparty, name="counterparty"),
+    # П-6: трекінг за посиланням — без входу, лише за кодом посилання
+    path("tracking/<str:token>/", tracking_views.public_data, name="tracking-public"),
     # Дії угоди (до роутера, щоб не перекривались адресами переглядів)
     path("catalog/", actions.catalog, name="catalog"),
     path("companies/<int:pk>/documents/", company_views.documents, name="company-documents"),
@@ -70,7 +80,10 @@ urlpatterns = [
     # Водій: запрошення з кабінету перевізника і мобільна сторінка за посиланням
     path("drivers/<int:pk>/invite/", driver_views.invite_driver, name="driver-invite"),
     path("drivers/<int:pk>/revoke/", driver_views.revoke_driver, name="driver-revoke"),
+    path("driver-login/request/", driver_views.driver_login_request, name="driver-login-request"),
+    path("driver-login/verify/", driver_views.driver_login_verify, name="driver-login-verify"),
     path("driver/<str:token>/", driver_views.driver_home, name="driver-home"),
+    path("driver/<str:token>/logout/", driver_views.driver_logout, name="driver-logout"),
     path("driver/<str:token>/trips/<int:pk>/<slug:step>/", driver_views.driver_step, name="driver-step"),
     # Колеги компанії (С-2) і прийняття запрошення за посиланням
     path("team/", team_views.team, name="team"),

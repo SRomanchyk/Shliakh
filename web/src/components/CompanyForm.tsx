@@ -1,6 +1,7 @@
 "use client";
 
 import { Dialog, Problem, Row, useForm, type FormValues } from "@/components/FormKit";
+import { RegistryNote, useRegistryLookup } from "@/components/RegistryLookup";
 import { LEGAL_FORM } from "@/lib/choices";
 import type { Company } from "@/lib/types";
 
@@ -12,10 +13,20 @@ export default function CompanyForm({ company, onClose, onSaved }: { company: Co
     vat_number: company.vat_number,
   });
   const v = f.values;
+  const registry = useRegistryLookup();
   const renamed = v.legal_form !== company.legal_form || String(v.name).trim() !== company.name;
   const text = (name: string, extra: React.InputHTMLAttributes<HTMLInputElement> = {}) => (
     <input className="field" value={String(v[name] ?? "")} onChange={(e) => f.set(name, e.target.value)} {...extra} />
   );
+
+  /** Реквізити з ЄДР підставляються в поля; зберігаються лише після «Зберегти». */
+  async function fillFromRegistry() {
+    const found = await registry.lookup(company.code);
+    if (!found) return;
+    if (LEGAL_FORM.some((o) => o.value === found.legal_form_code)) f.set("legal_form", found.legal_form_code);
+    if (found.name) f.set("name", found.name);
+    if (found.address) f.set("legal_address", found.address);
+  }
 
   async function run() {
     const saved = await f.submit<Company>(`companies/${company.id}/edit`);
@@ -34,6 +45,16 @@ export default function CompanyForm({ company, onClose, onSaved }: { company: Co
       <Row label="ЄДРПОУ / РНОКПП" hint="Код не змінюється: це інша компанія">
         <span className="pt-1.5 font-semibold tabular-nums">{company.code}</span>
       </Row>
+      {/* Поза <label> рядка: клік по підпису не має запускати платний запит до реєстру. */}
+      <div className="grid grid-cols-[170px_1fr] gap-3 pb-1">
+        <span />
+        <span className="flex flex-col items-start gap-0.5">
+          <button type="button" className="btn-secondary" disabled={registry.busy || f.busy} onClick={fillFromRegistry}>
+            {registry.busy ? "Шукаю…" : "Заповнити з ЄДР"}
+          </button>
+          <RegistryNote note={registry.note} />
+        </span>
+      </div>
       <Row label="Форма власності" error={f.err("legal_form")}>
         <select className="field" value={String(v.legal_form)} onChange={(e) => f.set("legal_form", e.target.value)}>
           {LEGAL_FORM.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}

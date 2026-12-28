@@ -61,14 +61,17 @@ export default function InvoiceDocView() {
           </tr>
         </thead>
         <tbody>
-          <tr>
-            <td className="border border-neutral-400 px-1 py-1">1</td>
-            <td className="border border-neutral-400 px-1 py-1 text-left">{inv.description}</td>
-            <td className="border border-neutral-400 px-1 py-1">{inv.unit}</td>
-            <td className="border border-neutral-400 px-1 py-1">{fmtNum(inv.quantity, 3)}</td>
-            <td className="border border-neutral-400 px-1 py-1 whitespace-nowrap">{money(inv.price)}</td>
-            <td className="border border-neutral-400 px-1 py-1 whitespace-nowrap">{money(inv.total)}</td>
-          </tr>
+          {/* Рядки: послуга і, якщо є, простій понад норму (рахунок на фрахт) */}
+          {inv.lines.map((l, i) => (
+            <tr key={i}>
+              <td className="border border-neutral-400 px-1 py-1">{i + 1}</td>
+              <td className="border border-neutral-400 px-1 py-1 text-left">{l.description}</td>
+              <td className="border border-neutral-400 px-1 py-1">{l.unit}</td>
+              <td className="border border-neutral-400 px-1 py-1">{fmtNum(l.quantity, 3)}</td>
+              <td className="border border-neutral-400 px-1 py-1 whitespace-nowrap">{money(l.price)}</td>
+              <td className="border border-neutral-400 px-1 py-1 whitespace-nowrap">{money(l.total)}</td>
+            </tr>
+          ))}
         </tbody>
       </table>
       <table className="mt-2 ml-auto border-collapse">
@@ -93,7 +96,9 @@ export default function InvoiceDocView() {
         </p>
       ) : (
         <p className="mt-2 text-[11px] text-neutral-700">
-          Сума — за фактичною вагою на вивантаженні (талон зважування). Договір перевезення укладено напряму між
+          Сума — за фактичною вагою на вивантаженні (талон зважування).
+          {inv.lines.length > 1 && " Простій понад норму — за умовами договору-заявки й часом прибуття та виїзду з ТТН; у резерв оплати не входить, комісія платформи на нього не нараховується."}
+          {" "}Договір перевезення укладено напряму між
           замовником і перевізником; платформа «Шлях» не є експедитором.
         </p>
       )}
