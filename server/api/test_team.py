@@ -181,6 +181,139 @@ class TeamTests(TestCase):
         self.assertEqual(self.post("team-member-access", None, foreign.id, "disable").status_code, 404)
         self.assertEqual(self.post("team-member-access", None, self.colleague_m.id, "delete").status_code, 404)
 
+    # --- посада й права адміністратора ---
+
+    def test_admin_changes_position_and_admin_rights(self):
+        self.login(self.admin)
+        r = self.post("team-member-update", {"position": "logist"}, self.colleague_m.id)
+        self.assertEqual(r.status_code, 200, r.content)
+        self.colleague_m.refresh_from_db()
+        self.assertEqual(self.colleague_m.position, "logist")
+        self.assertTrue(AuditEntry.objects.filter(action="member_role_changed", company=self.agro).exists())
+
+        self.assertEqual(self.post("team-member-update", {"position": "boss"}, self.colleague_m.id).status_code, 400)
+
+        self.assertEqual(self.post("team-member-update", {"is_admin": True}, self.colleague_m.id).status_code, 200)
+        self.colleague_m.refresh_from_db()
+        self.assertTrue(self.colleague_m.is_admin)
+        self.assertTrue(AuditEntry.objects.filter(action="member_admin_granted").exists())
+
+        # тепер адміністраторів двоє — можна зняти права й із себе
+        own = Membership.objects.get(user=self.admin)
+        self.assertEqual(self.post("team-member-update", {"is_admin": False}, own.id).status_code, 200)
+        own.refresh_from_db()
+        self.assertFalse(own.is_admin)
+        self.assertTrue(AuditEntry.objects.filter(action="member_admin_revoked").exists())
+        self.assertFalse(self.client.get(reverse("api:team")).json()["can_manage"])
+        self.assertEqual(self.post("team-member-update", {"is_admin": True}, own.id).status_code, 403)
+
+    def test_last_admin_keeps_rights(self):
+        self.login(self.admin)
+        own = Membership.objects.get(user=self.admin)
+        r = self.post("team-member-update", {"is_admin": False}, own.id)
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("хоча б один активний адміністратор", r.json()["detail"])
+        own.refresh_from_db()
+        self.assertTrue(own.is_admin)
+        # вимкнений адміністратор не рахується
+        self.colleague_m.is_admin, self.colleague_m.is_active = True, False
+        self.colleague_m.save()
+        self.assertEqual(self.post("team-member-update", {"is_admin": False}, own.id).status_code, 400)
+        self.assertEqual(self.post("team-member-dismiss", None, own.id).status_code, 400)
+
+    def test_non_admin_cannot_change_or_dismiss(self):
+        self.login(self.colleague)
+        admin_m = Membership.objects.get(user=self.admin)
+        self.assertEqual(self.post("team-member-update", {"position": "logist"}, admin_m.id).status_code, 403)
+        self.assertEqual(self.post("team-member-update", {"is_admin": True}, self.colleague_m.id).status_code, 403)
+        self.assertEqual(self.post("team-member-dismiss", None, admin_m.id).status_code, 403)
+        self.assertTrue(Membership.objects.filter(pk=admin_m.pk).exists())
+
+    def test_foreign_member_not_found(self):
+        self.login(self.admin)
+        foreign = Membership.objects.get(user__email=ZL)
+        self.assertEqual(self.post("team-member-update", {"position": "logist"}, foreign.id).status_code, 404)
+        self.assertEqual(self.post("team-member-dismiss", None, foreign.id).status_code, 404)
+        foreign.refresh_from_db()
+        self.assertEqual(foreign.company, self.zl)
+
+    # --- звільнення ---
+
+    def test_admin_dismisses_colleague(self):
+        self.login(self.admin)
+        self.assertEqual(self.post("team-member-dismiss", None, self.colleague_m.id).status_code, 200)
+        self.assertFalse(Membership.objects.filter(pk=self.colleague_m.pk).exists())
+        self.assertTrue(User.objects.filter(pk=self.colleague.pk).exists())  # обліковий запис лишається
+        self.assertTrue(AuditEntry.objects.filter(action="member_dismissed", company=self.agro).exists())
+        emails = {m["email"] for m in self.client.get(reverse("api:team")).json()["members"]}
+        self.assertEqual(emails, {AGRO})
+
+    def test_admin_cannot_dismiss_self(self):
+        self.login(self.admin)
+        own = Membership.objects.get(user=self.admin)
+        r = self.post("team-member-dismiss", None, own.id)
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("Себе звільнити не можна", r.json()["detail"])
+
+    def test_user_without_company_gets_clear_answer(self):
+        self.login(self.admin)
+        self.post("team-member-dismiss", None, self.colleague_m.id)
+        self.login(self.colleague)
+        me = self.client.get(reverse("api:me"))
+        self.assertEqual(me.status_code, 200)
+        self.assertEqual(me.json()["memberships"], [])
+        self.assertIn("не працюєте в жодній компанії", me.json()["notice"])
+        r = self.client.get(reverse("api:team"))
+        self.assertEqual(r.status_code, 403)
+        self.assertIn("не працюєте в жодній компанії", r.json()["detail"])
+        # працівник із вимкненим доступом бачить, що саме сталося
+        Membership.objects.filter(user__email=ZL).update(is_active=False)
+        self.login(ZL)
+        self.assertIn("вимкнено", self.client.get(reverse("api:me")).json()["notice"])
+        # у кого доступ є — без пояснень
+        self.login(self.admin)
+        self.assertEqual(self.client.get(reverse("api:me")).json()["notice"], "")
+
+    def test_dismissed_person_joins_another_company(self):
+        self.colleague.set_password(STRONG)
+        self.colleague.save()
+        # поки працює в «Агро-Схід» (навіть із вимкненим доступом) — запросити в іншу компанію не можна
+        self.colleague_m.is_active = False
+        self.colleague_m.save()
+        self.login(ZL)
+        r = self.post("team-invite", {"email": self.colleague.email, "position": "dispatcher"})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("іншій компанії", r.json()["detail"])
+
+        self.login(self.admin)
+        self.post("team-member-dismiss", None, self.colleague_m.id)
+
+        self.login(ZL)
+        r = self.post("team-invite", {"email": self.colleague.email, "position": "dispatcher"})
+        self.assertEqual(r.status_code, 201, r.content)
+        token = r.json()["path"].rsplit("/", 1)[1]
+        self.client.logout()
+        self.assertTrue(self.client.get(reverse("api:invitation", args=[token])).json()["existing_account"])
+        # посилання не дає змінити пароль чужого облікового запису: потрібен наявний пароль
+        r = self.post("invitation-accept", {"first_name": "Х", "last_name": "Y", "password": "Інший-пароль-2027"}, token)
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("password", r.json()["errors"])
+        r = self.post("invitation-accept", {"password": STRONG}, token)
+        self.assertEqual(r.status_code, 200, r.content)
+        self.colleague.refresh_from_db()
+        self.assertEqual((self.colleague.first_name, self.colleague.last_name), ("Олена", "Бондар"))
+        m = self.colleague.memberships.get()
+        self.assertEqual((m.company, m.position, m.is_admin, m.is_active), (self.zl, "dispatcher", False, True))
+        me = self.client.get(reverse("api:me")).json()
+        self.assertEqual([x["company"]["code"] for x in me["memberships"]], ["99000109"])
+
+    def test_operator_account_cannot_be_invited(self):
+        User.objects.create_user("operator@platform.example", "x", is_staff=True)
+        self.login(self.admin)
+        r = self.post("team-invite", {"email": "operator@platform.example", "position": "logist"})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("оператора", r.json()["detail"])
+
 
 class AccreditationRuleTests(TestCase):
     """До акредитації компанія заповнює свої дані, але не торгує."""

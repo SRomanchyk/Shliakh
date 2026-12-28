@@ -54,7 +54,11 @@ def upload_document(company: Company, user, kind: str, file, number: str = "", v
 # --- Колеги компанії (С-2) -------------------------------------------------------------------
 
 def _email_taken(email: str, company: Company) -> str | None:
-    """Чому цю пошту не можна запросити в компанію; None — можна."""
+    """Чому цю пошту не можна запросити в компанію; None — можна.
+
+    Людину без компанії (напр. звільнену з попередньої) запросити можна: вона приймає запрошення
+    своїм наявним паролем. Обліковий запис оператора платформи чи заблокований — лише через оператора.
+    """
     user = get_user_model().objects.filter(email__iexact=email).first()
     if user is None:
         return None
@@ -63,8 +67,18 @@ def _email_taken(email: str, company: Company) -> str | None:
         return "Ця людина вже працює у вашій компанії."
     if m:
         return ("Людина з цією поштою вже працює в іншій компанії на платформі. Одна людина — одна компанія: "
-                "запросіть її на іншу пошту або попросіть ту компанію спершу вимкнути їй доступ і звернутися до оператора.")
-    return "Обліковий запис із цією поштою вже є на платформі. Зверніться до оператора платформи."
+                "запросіть її на іншу пошту або попросіть ту компанію спершу звільнити її.")
+    if user.is_staff or not user.is_active:
+        return "Обліковий запис із цією поштою вже є на платформі. Зверніться до оператора платформи."
+    return None
+
+
+def existing_account(email: str):
+    """Наявний обліковий запис без компанії, який приймає запрошення своїм паролем; інакше None."""
+    user = get_user_model().objects.filter(email__iexact=email).first()
+    if user is None or user.memberships.exists():
+        return None
+    return user
 
 
 @transaction.atomic
@@ -113,34 +127,54 @@ def revoke_invitation(inv: Invitation, user) -> Invitation:
 
 @transaction.atomic
 def accept_invitation(inv: Invitation, first_name: str, last_name: str, password: str):
-    """Нова людина приймає запрошення: обліковий запис + членство в компанії."""
+    """Людина приймає запрошення: членство в компанії.
+
+    Нова людина задає ім'я, прізвище й пароль — створюємо обліковий запис. Людина, що вже має
+    обліковий запис без компанії (напр. звільнена з попередньої), підтверджує його своїм паролем:
+    посилання не дає змінити пароль чужого облікового запису.
+    """
     inv = Invitation.objects.select_for_update().select_related("company").get(pk=inv.pk)
     if inv.status != "pending":
         raise ValidationError("Запрошення вже недійсне. Попросіть адміністратора компанії надіслати нове.")
-    first_name, last_name = (first_name or "").strip()[:150], (last_name or "").strip()[:150]
-    errors = {}
-    if not first_name:
-        errors["first_name"] = ["Вкажіть ім'я."]
-    if not last_name:
-        errors["last_name"] = ["Вкажіть прізвище."]
     reason = _email_taken(inv.email, inv.company)
     if reason:
         raise ValidationError(reason)
-    User = get_user_model()
-    user = User(email=inv.email, first_name=first_name, last_name=last_name)
-    try:
-        validate_password(password or "", user)
-    except ValidationError as e:
-        errors["password"] = e.messages
-    if errors:
-        raise ValidationError(errors)
-    user.set_password(password)
-    user.save()
+    user = existing_account(inv.email)
+    if user is not None:
+        if not user.check_password(password or ""):
+            raise ValidationError({"password": ["Невірний пароль від вашого облікового запису."]})
+        joined = "Запрошення прийнято наявним обліковим записом"
+    else:
+        first_name, last_name = (first_name or "").strip()[:150], (last_name or "").strip()[:150]
+        errors = {}
+        if not first_name:
+            errors["first_name"] = ["Вкажіть ім'я."]
+        if not last_name:
+            errors["last_name"] = ["Вкажіть прізвище."]
+        User = get_user_model()
+        user = User(email=inv.email, first_name=first_name, last_name=last_name)
+        try:
+            validate_password(password or "", user)
+        except ValidationError as e:
+            errors["password"] = e.messages
+        if errors:
+            raise ValidationError(errors)
+        user.set_password(password)
+        user.save()
+        joined = "Запрошення прийнято"
     Membership.objects.create(user=user, company=inv.company, position=inv.position)
     inv.accepted_at = timezone.now()
     inv.save(update_fields=["accepted_at"])
-    log(user, "invitation_accepted", inv, f"Запрошення прийнято, доступ надано: {user} ({inv.email})", company=inv.company)
+    log(user, "invitation_accepted", inv, f"{joined}, доступ надано: {user} ({inv.email})", company=inv.company)
     return user
+
+
+def _keep_an_admin(member: Membership, text: str) -> None:
+    """У компанії завжди лишається хоча б один активний адміністратор, крім member."""
+    others = (Membership.objects.select_for_update()
+              .filter(company_id=member.company_id, is_admin=True, is_active=True).exclude(pk=member.pk))
+    if member.is_admin and member.is_active and not others.exists():
+        raise ValidationError(text)
 
 
 @transaction.atomic
@@ -150,9 +184,52 @@ def set_member_active(member: Membership, active: bool, user) -> Membership:
         raise ValidationError("Власний доступ вимкнути не можна.")
     if member.is_active == active:
         return member
+    if not active:
+        _keep_an_admin(member, "Це останній адміністратор компанії: спершу призначте іншого.")
     member.is_active = active
     member.save(update_fields=["is_active"])
     text = "Увімкнено" if active else "Вимкнено"
     log(user, "member_enabled" if active else "member_disabled", member,
         f"{text} доступ: {member.user} ({member.user.email})", company=member.company)
     return member
+
+
+@transaction.atomic
+def change_member(member: Membership, user, position: str | None = None, is_admin: bool | None = None) -> Membership:
+    """Адміністратор змінює посаду колеги (лише інформаційна, права за посадами поки не діють)
+    і робить його адміністратором компанії або знімає ці права — у тому числі з себе,
+    якщо в компанії лишається інший активний адміністратор."""
+    who = f"{member.user} ({member.user.email})"
+    if position is not None and position != member.position:
+        if position not in Membership.Position.values:
+            raise ValidationError({"position": "Оберіть посаду."})
+        old = member.get_position_display()
+        member.position = position
+        member.save(update_fields=["position"])
+        log(user, "member_role_changed", member,
+            f"Посада {who}: {old.lower()} → {member.get_position_display().lower()}", company=member.company)
+    if is_admin is not None and is_admin != member.is_admin:
+        if not is_admin:
+            _keep_an_admin(member, "У компанії має лишатися хоча б один активний адміністратор: "
+                                   "спершу призначте іншого.")
+        member.is_admin = is_admin
+        member.save(update_fields=["is_admin"])
+        if is_admin:
+            log(user, "member_admin_granted", member, f"Призначено адміністратором компанії: {who}",
+                company=member.company)
+        else:
+            log(user, "member_admin_revoked", member, f"Знято права адміністратора компанії: {who}",
+                company=member.company)
+    return member
+
+
+@transaction.atomic
+def dismiss_member(member: Membership, user) -> None:
+    """Звільнити колегу: членство видаляємо, обліковий запис лишається. Без компанії людина
+    не входить у кабінет, але її можна запросити в іншу компанію. Себе звільнити не можна."""
+    if member.user_id == user.id:
+        raise ValidationError("Себе звільнити не можна. Попросіть іншого адміністратора компанії.")
+    _keep_an_admin(member, "Це останній адміністратор компанії: спершу призначте іншого.")
+    who = f"{member.user} ({member.user.email}), {member.get_position_display().lower()}"
+    log(user, "member_dismissed", member, f"Звільнено з компанії: {who}", company=member.company)
+    member.delete()

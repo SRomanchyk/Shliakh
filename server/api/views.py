@@ -18,12 +18,23 @@ def me(request):
         Membership.objects.filter(user=user, is_active=True).select_related("company")
         .order_by("company__name")
     )
+    notice = ""
+    if not memberships:
+        # Людина без доступу до кабінету: пояснюємо чому, замість помилки.
+        disabled = Membership.objects.filter(user=user, is_active=False).select_related("company").first()
+        notice = (
+            f"Ваш доступ до кабінету компанії {disabled.company} вимкнено. Зверніться до адміністратора своєї компанії."
+            if disabled else
+            "Ви не працюєте в жодній компанії на платформі. Щоб працювати в кабінеті, попросіть адміністратора "
+            "компанії надіслати вам запрошення на цю пошту."
+        )
     return Response({
         "id": user.id,
         "email": user.email,
         "first_name": user.first_name,
         "last_name": user.last_name,
         "memberships": s.MyMembershipSerializer(memberships, many=True).data,
+        "notice": notice,
     })
 
 

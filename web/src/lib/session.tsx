@@ -43,10 +43,12 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   if (me && me.memberships.length === 0) {
     return (
       <div className="p-6 text-sm">
-        <p>Ви ввійшли як {me.email}, але не маєте доступу до кабінету жодної компанії.</p>
+        <p className="font-medium">Ви ввійшли як {me.email}.</p>
+        <p className="mt-2">
+          {(me as Me & { notice?: string }).notice || "Ви не працюєте в жодній компанії на платформі."}
+        </p>
         <p className="mt-2 text-neutral-600">
-          Якщо доступ вимкнули, зверніться до адміністратора своєї компанії. Оператор платформи працює в адмінці:
-          http://127.0.0.1:8000/admin/
+          Оператор платформи працює в адмінці: http://127.0.0.1:8000/admin/
         </p>
         <button className="btn mt-4" onClick={logout}>Вийти</button>
       </div>
