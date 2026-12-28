@@ -147,6 +147,9 @@ docker compose exec server python manage.py createsuperuser
 | `BACKUP_DIR` | бажано | куди `manage.py backup` кладе копії; інший диск, не той, де база (`docs/backup.md`) | `server/backups` |
 | `BACKUP_KEEP` | ні | скільки останніх копій лишати | `14` |
 | `PG_BIN_DIR` | ні | папка з `pg_dump` / `pg_restore`, якщо їх немає в PATH | Windows: `C:\Program Files\PostgreSQL\17\bin` |
+| `INTEGRATION_REGISTRY_BACKEND` | ні | звідки брати дані ЄДР для «Заповнити з ЄДР» і «Перевірити в ЄДР»: `stub` (не підключено) або `youscore` (див. `docs/integrations.md`, розділ 2.1) | `stub` |
+| `YOUSCORE_API_KEY` | для `youscore` — так | ключ YouScore API; без нього реєстр вважається не підключеним, сервер працює далі | порожньо |
+| `YOUSCORE_API_URL`, `YOUSCORE_TIMEOUT` | ні | адреса YouScore API і скільки секунд чекати відповіді | `https://api.youscore.com.ua`, `10` |
 
 ### 6.3. Скани документів і фото (`media/`)
 

@@ -4,10 +4,11 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import Logo from "@/components/Logo";
+import { isRegistryCode, RegistryNote, useRegistryLookup } from "@/components/RegistryLookup";
 import { api, ApiError } from "@/lib/api";
 
 /** П-4. Реєстрація компанії: реквізити й ролі → перший користувач (адміністратор компанії) → кабінет.
- *  Поки реквізити вводяться вручну; автозаповнення з ЄДР і вхід через КЕП — після договорів із постачальниками. */
+ *  Реквізити можна підтягнути з ЄДР за кодом (якщо реєстр підключено) або ввести вручну; вхід через КЕП — згодом. */
 
 const LEGAL_FORMS = ["ТОВ", "ФОП", "ПП", "ПСП", "ФГ", "СТОВ", "АТ", "ПрАТ", "Інше"];
 
@@ -82,6 +83,19 @@ export default function RegisterPage() {
   const setC = <K extends keyof CompanyForm>(key: K, value: CompanyForm[K]) => setCompany((c) => ({ ...c, [key]: value }));
   const setU = <K extends keyof UserForm>(key: K, value: UserForm[K]) => setUser((u) => ({ ...u, [key]: value }));
   const invalid = (name: string) => (errors[name] ? { "aria-invalid": true, "aria-describedby": `${name}-error` } : {});
+  const registry = useRegistryLookup();
+
+  /** Код → реквізити з ЄДР. Підставляємо лише те, що реєстр повернув; людина може виправити. */
+  async function fillFromRegistry() {
+    const found = await registry.lookup(company.code);
+    if (!found) return;
+    setCompany((c) => ({
+      ...c,
+      legal_form: LEGAL_FORMS.includes(found.legal_form_code) ? found.legal_form_code : c.legal_form,
+      name: found.name || c.name,
+      legal_address: found.address || c.legal_address,
+    }));
+  }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -155,7 +169,7 @@ export default function RegisterPage() {
         <div>
           <h1 className="text-[20px] font-semibold text-plum">Реєстрація компанії</h1>
           <p className="mt-1 text-[13px] text-quiet">
-            Реквізити поки вводяться вручну — автозаповнення з ЄДР і вхід через КЕП готуємо. Уже маєте кабінет?{" "}
+            Введіть код і натисніть «Заповнити з ЄДР» — або заповніть реквізити вручну. Вхід через КЕП готуємо. Уже маєте кабінет?{" "}
             <Link href="/login">Увійти</Link>
           </p>
         </div>
@@ -176,11 +190,20 @@ export default function RegisterPage() {
             </Field>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label={isFop ? "РНОКПП" : "Код ЄДРПОУ"} name="company.code" errors={errors}
-              hint={isFop ? "10 цифр" : "8 цифр"}>
-              <input className="field h-9" required inputMode="numeric" value={company.code} {...invalid("company.code")}
-                onChange={(e) => setC("code", e.target.value)} />
-            </Field>
+            <div className="flex flex-col gap-1">
+              <Field label={isFop ? "РНОКПП" : "Код ЄДРПОУ"} name="company.code" errors={errors}
+                hint={registry.note ? undefined : isFop ? "10 цифр" : "8 цифр"}>
+                <span className="flex gap-2">
+                  <input className="field h-9 min-w-0 flex-1" required inputMode="numeric" value={company.code}
+                    {...invalid("company.code")} onChange={(e) => setC("code", e.target.value)} />
+                  <button type="button" className="btn-secondary h-9 shrink-0 px-3"
+                    disabled={registry.busy || !isRegistryCode(company.code)} onClick={fillFromRegistry}>
+                    {registry.busy ? "Шукаю…" : "Заповнити з ЄДР"}
+                  </button>
+                </span>
+              </Field>
+              <RegistryNote note={registry.note} />
+            </div>
             <Field label="Юридична адреса" name="company.legal_address" errors={errors}>
               <input className="field h-9" required value={company.legal_address} {...invalid("company.legal_address")}
                 onChange={(e) => setC("legal_address", e.target.value)} />

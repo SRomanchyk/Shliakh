@@ -10,6 +10,7 @@ from . import (
 from . import notification_views  # сповіщення (С-4) — окремим рядком, щоб не конфліктувати з іншими гілками
 from . import counterparty_views  # контрагенти (С-5)
 from tracking import views as tracking_views  # П-6: дані публічної сторінки трекінгу
+from . import registry_views  # автозаповнення з ЄДР (агент 6) — окремим рядком
 
 app_name = "api"
 
@@ -37,6 +38,8 @@ urlpatterns = [
     path("auth/password-reset/check/", auth_views.password_reset_check, name="password-reset-check"),
     path("auth/password-reset/confirm/", auth_views.password_reset_confirm, name="password-reset-confirm"),
     path("me/", views.me, name="me"),
+    # Автозаповнення реквізитів з ЄДР (П-4, С-1)
+    path("registry/lookup/", registry_views.lookup, name="registry-lookup"),
     # Сповіщення (С-4)
     path("notifications/", notification_views.notifications, name="notifications"),
     path("notifications/unread/", notification_views.unread_count, name="notifications-unread"),

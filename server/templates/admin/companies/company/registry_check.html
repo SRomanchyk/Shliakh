@@ -1,0 +1,64 @@
+{% extends "admin/base_site.html" %}
+{% load admin_urls %}
+{% comment %}Перевірка компанії в ЄДР (integrations/registry_admin.py). Лише показує — нічого не зберігає.{% endcomment %}
+
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+  <a href="{% url 'admin:index' %}">Головна</a>
+  &rsaquo; <a href="{% url 'admin:app_list' app_label=opts.app_label %}">{{ opts.app_config.verbose_name }}</a>
+  &rsaquo; <a href="{% url opts|admin_urlname:'changelist' %}">{{ opts.verbose_name_plural|capfirst }}</a>
+  &rsaquo; <a href="{{ change_url }}">{{ company }}</a>
+  &rsaquo; Перевірка в ЄДР
+</div>
+{% endblock %}
+
+{% block content %}
+<div id="content-main">
+  <p>Код: <b>{{ company.code }}</b>. Сторінка лише показує відповідь реєстру — реквізити компанії не змінюються.
+     Якщо щось не збігається, виправте картку вручну або попросіть компанію.</p>
+
+  <h2>Реєстраційні дані</h2>
+  {% if lookup.status == statuses.found %}
+    <p>Стан: <b>{{ state_label|default:"—" }}</b>{% if info.state and info.state != state_label %} ({{ info.state }}){% endif %}.
+       Джерело: {{ lookup.provider }}.</p>
+    <table>
+      <thead><tr><th></th><th>у реєстрі</th><th>на платформі</th></tr></thead>
+      <tbody>
+      {% for row in rows %}
+        <tr>
+          <td>{{ row.label }}</td>
+          <td>{{ row.theirs }}</td>
+          <td>{% if row.compare %}{{ row.ours|default:"—" }}{% if row.differs %} <b style="color:#b45309">≠ не збігається</b>{% endif %}{% else %}—{% endif %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p>{{ lookup.message|default:"Реєстр нічого не повернув." }}</p>
+  {% endif %}
+
+  <h2 style="margin-top:1.5em">Санкції й ризики</h2>
+  {% if risks.status == statuses.checked %}
+    <p>
+      Санкції:
+      {% if risks.sanctions is None %}не перевірено{% elif risks.sanctions %}<b style="color:#b91c1c">є</b>{% else %}немає{% endif %}.
+      {{ risks.message }}
+      {% if risks.url %}<a href="{{ risks.url }}" target="_blank" rel="noopener noreferrer">Подробиці в сервісі →</a>{% endif %}
+    </p>
+    {% if risks.factors %}
+      <table>
+        <thead><tr><th>рівень</th><th>група</th><th>ознака</th><th>значення</th></tr></thead>
+        <tbody>
+        {% for f in risks.factors %}
+          <tr><td>{{ f.level }}</td><td>{{ f.group }}</td><td>{{ f.name }}</td><td>{{ f.value }}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    {% endif %}
+  {% else %}
+    <p>{{ risks.message|default:"Сервіс нічого не повернув." }}</p>
+  {% endif %}
+
+  <p style="margin-top:1.5em"><a class="button" href="{{ change_url }}">← До картки компанії</a></p>
+</div>
+{% endblock %}
