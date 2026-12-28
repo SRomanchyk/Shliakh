@@ -5,7 +5,7 @@ import { useState } from "react";
 import { Badge, ControlPanel, Empty, Loading } from "@/components/ui";
 import { useApi } from "@/lib/api";
 import { fmtDate, fmtDateTime, fmtNum, fmtUah } from "@/lib/format";
-import { useSession } from "@/lib/session";
+import { CanDo, useSession } from "@/lib/session";
 import { useAction } from "@/lib/useAction";
 
 type Row = {
@@ -151,14 +151,16 @@ export default function FinanceView() {
                     {asCustomer && (
                       <td className="text-right">
                         {r.can_reserve && (
-                          <button
-                            className="btn"
-                            disabled={action.busy}
-                            title="Імітація банку: справжній резерв — після договору з банком"
-                            onClick={() => action.run(`trips/${r.id}/reserve`)}
-                          >
-                            Зарезервувати
-                          </button>
+                          <CanDo hide>
+                            <button
+                              className="btn"
+                              disabled={action.busy}
+                              title="Імітація банку: справжній резерв — після договору з банком"
+                              onClick={() => action.run(`trips/${r.id}/reserve`)}
+                            >
+                              Зарезервувати
+                            </button>
+                          </CanDo>
                         )}
                         {r.status === "awaiting" && !r.can_reserve && (
                           <span className="text-[12px] text-quiet">після підпису договору</span>

@@ -49,6 +49,7 @@ INSTALLED_APPS = [
     'tracking',
     'billing',
     'audit',
+    'notifications',
     'api',
 ]
 

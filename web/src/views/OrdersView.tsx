@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { Badge, ControlPanel, Empty, Loading, ProgressBar } from "@/components/ui";
 import { useApi } from "@/lib/api";
 import { fmtNum, fmtPeriod } from "@/lib/format";
-import { useSession } from "@/lib/session";
+import { CanDo, useSession } from "@/lib/session";
 import type { Order, Role } from "@/lib/types";
 
 const FILTERS = {
@@ -56,7 +56,9 @@ export default function OrdersView() {
           onChange={(e) => setQuery(e.target.value)}
         />
         {company.is_customer && (
-          <Link href="/cabinet/orders/new" className="btn hover:text-white">Нове замовлення</Link>
+          <CanDo>
+            <Link href="/cabinet/orders/new" className="btn hover:text-white">Нове замовлення</Link>
+          </CanDo>
         )}
       </ControlPanel>
 

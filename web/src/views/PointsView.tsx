@@ -5,7 +5,7 @@ import MapView, { type MapMarker } from "@/components/MapView";
 import PointForm from "@/components/PointForm";
 import { ControlPanel, Empty, Loading } from "@/components/ui";
 import { useApi } from "@/lib/api";
-import { useSession } from "@/lib/session";
+import { CanDo, useSession } from "@/lib/session";
 import type { Point } from "@/lib/types";
 
 /** В-1 / О-1. Мої точки завантаження й вивантаження з картою. */
@@ -29,7 +29,11 @@ export default function PointsView() {
   return (
     <>
       <ControlPanel title="Мої точки">
-        {canEdit && <button className="btn" onClick={() => setEditing(null)}>Додати точку</button>}
+        {canEdit && (
+          <CanDo>
+            <button className="btn" onClick={() => setEditing(null)}>Додати точку</button>
+          </CanDo>
+        )}
       </ControlPanel>
       <Loading error={error} loading={loading && !data} />
       {data &&
@@ -65,7 +69,11 @@ export default function PointsView() {
                       <td className="whitespace-nowrap">{p.contact_name}<div className="text-[12px] text-quiet">{p.contact_phone}</div></td>
                       <td>{p.queue_required ? "запис обов’язковий" : "—"}</td>
                       {canEdit && (
-                        <td><button className="btn-secondary h-6 px-2 text-[12px]" onClick={() => setEditing(p)}>Змінити</button></td>
+                        <td>
+                          <CanDo hide>
+                            <button className="btn-secondary h-6 px-2 text-[12px]" onClick={() => setEditing(p)}>Змінити</button>
+                          </CanDo>
+                        </td>
                       )}
                     </tr>
                   ))}

@@ -1,0 +1,74 @@
+"""Сповіщення (С-4): мої сповіщення, лічильник непрочитаних, позначка «прочитано», налаштування e-mail.
+
+Лише власні сповіщення користувача. Працює й для заблокованої компанії: прочитати сповіщення —
+не зміна даних угоди, тому центральна перевірка NotBlocked тут не потрібна.
+"""
+
+from django.db.models import F
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+
+from notifications.models import Notification, NotificationSettings
+
+LIMIT = 50
+
+
+def _mine(request):
+    return Notification.objects.filter(user=request.user)
+
+
+def _unread(request) -> int:
+    return _mine(request).filter(read_at__isnull=True).count()
+
+
+def _item(n: Notification) -> dict:
+    return {
+        "id": n.id, "kind": n.kind, "kind_display": n.get_kind_display(), "text": n.text, "link": n.link,
+        "urgent": n.urgent, "read_at": n.read_at, "created_at": n.created_at,
+    }
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def notifications(request):
+    """Останні 50: непрочитані спершу, далі новіші."""
+    rows = _mine(request).order_by(F("read_at").asc(nulls_first=True), "-created_at", "-id")[:LIMIT]
+    return Response({"unread": _unread(request), "items": [_item(n) for n in rows]})
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def unread_count(request):
+    return Response({"unread": _unread(request)})
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def mark_read(request, pk):
+    n = get_object_or_404(_mine(request), pk=pk)
+    if n.read_at is None:
+        n.read_at = timezone.now()
+        n.save(update_fields=["read_at"])
+    return Response({"ok": True, "unread": _unread(request)})
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def mark_all_read(request):
+    _mine(request).filter(read_at__isnull=True).update(read_at=timezone.now())
+    return Response({"ok": True, "unread": 0})
+
+
+@api_view(["GET", "POST"])
+@permission_classes([IsAuthenticated])
+def notification_settings(request):
+    """Чи надсилати сповіщення на e-mail (типово — так)."""
+    if request.method == "POST":
+        value = request.data.get("email")
+        if not isinstance(value, bool):
+            return Response({"detail": "Вкажіть email: true або false."}, status=400)
+        NotificationSettings.objects.update_or_create(user=request.user, defaults={"email": value})
+    return Response({"email": NotificationSettings.wants_email(request.user), "address": request.user.email})

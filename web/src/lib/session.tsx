@@ -82,3 +82,46 @@ export function useSession(): Session {
   if (!s) throw new Error("useSession поза SessionProvider");
   return s;
 }
+
+/* --- Що компанії дозволено робити в кабінеті (ОП-2, рішення 28.12 п. 6) --------------------------- */
+
+export const BLOCKED_HINT = "Компанію заблоковано — лише перегляд";
+export const NOT_ACCREDITED_HINT = "Доступно після акредитації";
+
+type Access = {
+  /** Можна змінювати свої дані (автопарк, точки, реквізити, колеги) і робити кроки рейсу. */
+  canWrite: boolean;
+  /** Можна торгувати: публікувати замовлення, подавати й приймати пропозиції, підписувати договори. */
+  canTrade: boolean;
+  /** Чому не можна змінювати (null — можна). */
+  writeHint: string | null;
+  /** Чому не можна торгувати (null — можна). */
+  tradeHint: string | null;
+};
+
+/** Одна перевірка для всіх кнопок: заблокована компанія лише переглядає, до акредитації — не торгує.
+ * Сервер однаково відхилить заборонену дію; тут — щоб не показувати марних кнопок. */
+export function useAccess(): Access {
+  const { blocked, company } = useSession();
+  const writeHint = blocked ? BLOCKED_HINT : null;
+  const tradeHint = writeHint ?? (company.accreditation === 0 ? NOT_ACCREDITED_HINT : null);
+  return { canWrite: !writeHint, canTrade: !tradeHint, writeHint, tradeHint };
+}
+
+/** Показати кнопку дії лише тоді, коли її можна виконати; інакше — тиху підказку чому.
+ * trade — дія торгівлі (потрібна акредитація); hide — нічого не показувати замість кнопки. */
+export function CanDo({ trade = false, hide = false, children }: { trade?: boolean; hide?: boolean; children: React.ReactNode }) {
+  const a = useAccess();
+  const hint = trade ? a.tradeHint : a.writeHint;
+  if (!hint) return <>{children}</>;
+  if (hide) return null;
+  return (
+    <span className="inline-flex items-center gap-1 text-[12px] text-quiet" title={hint}>
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+        <rect x="5" y="11" width="14" height="10" rx="2" />
+        <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+      </svg>
+      {hint}
+    </span>
+  );
+}

@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ControlPanel, Loading } from "@/components/ui";
 import { api, ApiError, useApi } from "@/lib/api";
-import { useSession } from "@/lib/session";
+import { CanDo, useSession } from "@/lib/session";
 import type { CompanyBrief, OrderDetail, PointBrief } from "@/lib/types";
 
 type Catalog = {
@@ -77,8 +77,12 @@ export default function NewOrderView() {
   return (
     <>
       <ControlPanel crumbs={[{ label: "Замовлення", href: "/cabinet/orders" }]} title="Нове">
-        <button className="btn-secondary" disabled={busy || !cat} onClick={() => submit(false)}>Зберегти чернетку</button>
-        <button className="btn" disabled={busy || !cat} onClick={() => submit(true)}>Опублікувати</button>
+        <CanDo>
+          <button className="btn-secondary" disabled={busy || !cat} onClick={() => submit(false)}>Зберегти чернетку</button>
+          <CanDo trade>
+            <button className="btn" disabled={busy || !cat} onClick={() => submit(true)}>Опублікувати</button>
+          </CanDo>
+        </CanDo>
       </ControlPanel>
       <Loading error={error} loading={!cat && !error} />
       {cat && (

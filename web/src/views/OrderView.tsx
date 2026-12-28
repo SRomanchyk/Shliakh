@@ -8,7 +8,7 @@ import TripsTable from "@/components/TripsTable";
 import { Badge, ControlPanel, Empty, Field, Loading, ProgressBar } from "@/components/ui";
 import { useApi } from "@/lib/api";
 import { fmtDateTime, fmtNum, fmtPeriod, fmtUah } from "@/lib/format";
-import { useSession } from "@/lib/session";
+import { CanDo, useSession } from "@/lib/session";
 import { useAction } from "@/lib/useAction";
 import type { OrderDetail, Trip } from "@/lib/types";
 
@@ -55,7 +55,9 @@ export default function OrderView() {
       <ControlPanel crumbs={[{ label: "Замовлення", href: "/cabinet/orders" }]} title={`№${o.number}`}>
         <Badge code={o.status}>{o.status_display}</Badge>
         {isCustomer && o.status === "draft" && (
-          <button className="btn" disabled={action.busy} onClick={() => action.run(`orders/${o.id}/publish`)}>Опублікувати</button>
+          <CanDo trade>
+            <button className="btn" disabled={action.busy} onClick={() => action.run(`orders/${o.id}/publish`)}>Опублікувати</button>
+          </CanDo>
         )}
       </ControlPanel>
       {action.error && <p role="alert" className="border-b border-red-200 bg-red-50 px-4 py-2 text-red-800">{action.error}</p>}
@@ -161,16 +163,20 @@ export default function OrderView() {
                       </td>
                       <td className="text-right whitespace-nowrap">
                         {canSign && (
-                          <button className="btn" disabled={action.busy} onClick={() => action.run(`allocations/${a.id}/sign`)}
-                            title="Імітація підпису КЕП; справжній підпис — після договору з Вчасно">
-                            Підписати{isCustomer ? " як замовник" : " як перевізник"}
-                          </button>
+                          <CanDo trade>
+                            <button className="btn" disabled={action.busy} onClick={() => action.run(`allocations/${a.id}/sign`)}
+                              title="Імітація підпису КЕП; справжній підпис — після договору з Вчасно">
+                              Підписати{isCustomer ? " як замовник" : " як перевізник"}
+                            </button>
+                          </CanDo>
                         )}
                         {/* Підписаний договір — уже можна планувати рейси, навіть якщо решту обсягу ще не розподілено */}
                         {mine && a.contract_status === "signed" && !["completed", "cancelled"].includes(o.status) && (
-                          <button className="btn-secondary" onClick={() => setAssigning(assigning === a.id ? null : a.id)}>
-                            {assigning === a.id ? "Сховати" : "Призначити рейс"}
-                          </button>
+                          <CanDo hide>
+                            <button className="btn-secondary" onClick={() => setAssigning(assigning === a.id ? null : a.id)}>
+                              {assigning === a.id ? "Сховати" : "Призначити рейс"}
+                            </button>
+                          </CanDo>
                         )}
                       </td>
                     </tr>
@@ -216,22 +222,24 @@ export default function OrderView() {
                       {isCustomer && o.status === "published" && (
                         <td className="text-right whitespace-nowrap">
                           {f.status === "pending" && (
-                            <span className="inline-flex items-center gap-2">
-                              <input
-                                className="field w-16 text-right"
-                                aria-label="Скільки рейсів прийняти"
-                                inputMode="numeric"
-                                value={acceptTrips[f.id] ?? String(Math.min(f.trips, freeTrips))}
-                                onChange={(e) => setAcceptTrips((s) => ({ ...s, [f.id]: e.target.value }))}
-                              />
-                              <button
-                                className="btn"
-                                disabled={action.busy}
-                                onClick={() => action.run(`offers/${f.id}/accept`, { trips: acceptTrips[f.id] ?? Math.min(f.trips, freeTrips) })}
-                              >
-                                Прийняти
-                              </button>
-                            </span>
+                            <CanDo trade>
+                              <span className="inline-flex items-center gap-2">
+                                <input
+                                  className="field w-16 text-right"
+                                  aria-label="Скільки рейсів прийняти"
+                                  inputMode="numeric"
+                                  value={acceptTrips[f.id] ?? String(Math.min(f.trips, freeTrips))}
+                                  onChange={(e) => setAcceptTrips((s) => ({ ...s, [f.id]: e.target.value }))}
+                                />
+                                <button
+                                  className="btn"
+                                  disabled={action.busy}
+                                  onClick={() => action.run(`offers/${f.id}/accept`, { trips: acceptTrips[f.id] ?? Math.min(f.trips, freeTrips) })}
+                                >
+                                  Прийняти
+                                </button>
+                              </span>
+                            </CanDo>
                           )}
                         </td>
                       )}

@@ -6,6 +6,7 @@ from . import (
     share_views,
     team_views, views, write_views,
 )
+from . import notification_views  # сповіщення (С-4) — окремим рядком, щоб не конфліктувати з іншими гілками
 
 app_name = "api"
 
@@ -28,6 +29,12 @@ urlpatterns = [
     path("auth/demo-login/", auth_views.demo_login, name="demo-login"),
     path("auth/register/", registration_views.register, name="register"),
     path("me/", views.me, name="me"),
+    # Сповіщення (С-4)
+    path("notifications/", notification_views.notifications, name="notifications"),
+    path("notifications/unread/", notification_views.unread_count, name="notifications-unread"),
+    path("notifications/read-all/", notification_views.mark_all_read, name="notifications-read-all"),
+    path("notifications/settings/", notification_views.notification_settings, name="notifications-settings"),
+    path("notifications/<int:pk>/read/", notification_views.mark_read, name="notification-read"),
     # Дії угоди (до роутера, щоб не перекривались адресами переглядів)
     path("catalog/", actions.catalog, name="catalog"),
     path("companies/<int:pk>/documents/", company_views.documents, name="company-documents"),

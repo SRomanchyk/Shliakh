@@ -6,7 +6,7 @@ import { ControlPanel, Empty, Loading } from "@/components/ui";
 import Until from "@/components/Until";
 import { api, ApiError, useApi } from "@/lib/api";
 import { fmtDate, fmtDateTime, fmtNum } from "@/lib/format";
-import { useSession } from "@/lib/session";
+import { CanDo, useSession } from "@/lib/session";
 import { useAction } from "@/lib/useAction";
 import type { Driver, DriverAssignment, Tractor, Trailer, TrailerCoupling } from "@/lib/types";
 
@@ -21,7 +21,9 @@ type Editing =
   | { kind: "trailer-couplings"; item?: TrailerCoupling };
 
 const EditBtn = ({ onClick }: { onClick: () => void }) => (
-  <button className="btn-secondary h-6 px-2 text-[12px]" onClick={onClick}>Змінити</button>
+  <CanDo hide>
+    <button className="btn-secondary h-6 px-2 text-[12px]" onClick={onClick}>Змінити</button>
+  </CanDo>
 );
 
 const Scan = ({ has }: { has: boolean }) =>
@@ -70,17 +72,19 @@ function DriverApp({ d, onChange }: { d: Driver; onChange: () => void }) {
           <span className="text-quiet">посилання відкликано</span>
         )}
       </div>
-      <div className="flex gap-2">
-        <button className="btn-secondary h-6 px-2 text-[12px]" onClick={invite} disabled={!d.is_active}>
-          {d.app_access?.active ? "Нове посилання" : "Запросити"}
-        </button>
-        {d.app_access?.active && (
-          <button className="btn-secondary h-6 px-2 text-[12px]" disabled={revoke.busy}
-            onClick={() => window.confirm(`Відкликати доступ ${d.full_name}?`) && revoke.run(`drivers/${d.id}/revoke`)}>
-            Відкликати
+      <CanDo hide>
+        <div className="flex gap-2">
+          <button className="btn-secondary h-6 px-2 text-[12px]" onClick={invite} disabled={!d.is_active}>
+            {d.app_access?.active ? "Нове посилання" : "Запросити"}
           </button>
-        )}
-      </div>
+          {d.app_access?.active && (
+            <button className="btn-secondary h-6 px-2 text-[12px]" disabled={revoke.busy}
+              onClick={() => window.confirm(`Відкликати доступ ${d.full_name}?`) && revoke.run(`drivers/${d.id}/revoke`)}>
+              Відкликати
+            </button>
+          )}
+        </div>
+      </CanDo>
       {link && (
         <div className="rounded border border-teal bg-teal-light p-2 text-[12px]">
           <div className="mb-1">Надішліть водію (Viber, SMS). Посилання показується лише зараз:</div>
@@ -143,14 +147,16 @@ export default function FleetView() {
   return (
     <>
       <ControlPanel title="Автопарк">
-        {tab === "links" ? (
-          <>
-            <button className="btn" onClick={() => setEditing({ kind: "driver-assignments" })}>Водія на тягач</button>
-            <button className="btn" onClick={() => setEditing({ kind: "trailer-couplings" })}>Причіп до тягача</button>
-          </>
-        ) : (
-          <button className="btn" onClick={() => setEditing({ kind: tab })}>{addLabel[tab]}</button>
-        )}
+        <CanDo>
+          {tab === "links" ? (
+            <>
+              <button className="btn" onClick={() => setEditing({ kind: "driver-assignments" })}>Водія на тягач</button>
+              <button className="btn" onClick={() => setEditing({ kind: "trailer-couplings" })}>Причіп до тягача</button>
+            </>
+          ) : (
+            <button className="btn" onClick={() => setEditing({ kind: tab })}>{addLabel[tab]}</button>
+          )}
+        </CanDo>
       </ControlPanel>
       <div className="flex gap-1 border-b border-line bg-white px-4" role="tablist">
         {tabs.map((t) => (

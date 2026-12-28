@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { api, ApiError } from "@/lib/api";
+import { useAccess } from "@/lib/session";
 import type { TripDetail, TripShare } from "@/lib/types";
 
 const SHARERS = ["customer", "shipper", "consignee"] as const;
@@ -18,8 +19,9 @@ export default function ShareTracking({ t }: { t: TripDetail }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const { canWrite } = useAccess();
 
-  if (!canShareTracking(t)) return null;
+  if (!canShareTracking(t) || !canWrite) return null;
 
   async function share() {
     setBusy(true);
