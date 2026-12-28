@@ -6,9 +6,17 @@ import Logo from "@/components/Logo";
 import { api, ApiError, useApi } from "@/lib/api";
 import { fmtDateTime } from "@/lib/format";
 
-type Invite = { company: string; email: string; position_display: string; invited_by: string; expires_at: string };
+type Invite = {
+  company: string;
+  email: string;
+  position_display: string;
+  invited_by: string;
+  expires_at: string;
+  /** Уже є обліковий запис без компанії: підтверджує запрошення своїм паролем. */
+  existing_account?: boolean;
+};
 
-/** Прийняття запрошення колеги: ім'я, прізвище й пароль → одразу в кабінет компанії. */
+/** Прийняття запрошення колеги: ім'я, прізвище й пароль (або пароль наявного облікового запису) → одразу в кабінет компанії. */
 export default function InviteView() {
   const { token } = useParams<{ token: string }>();
   const router = useRouter();
@@ -24,7 +32,7 @@ export default function InviteView() {
     e.preventDefault();
     setProblem(null);
     setErrors({});
-    if (form.password !== form.password2) {
+    if (!data?.existing_account && form.password !== form.password2) {
       setErrors({ password2: ["Паролі не збігаються."] });
       return;
     }
@@ -70,27 +78,42 @@ export default function InviteView() {
             <span className="label">Пошта (логін)</span>
             <input className="field" type="email" autoComplete="username" value={data.email} readOnly />
           </label>
-          <label className="flex flex-col gap-1">
-            <span className="label">Ім’я</span>
-            <input className="field" autoComplete="given-name" required maxLength={150} value={form.first_name} onChange={set("first_name")} />
-            {hint("first_name")}
-          </label>
-          <label className="flex flex-col gap-1">
-            <span className="label">Прізвище</span>
-            <input className="field" autoComplete="family-name" required maxLength={150} value={form.last_name} onChange={set("last_name")} />
-            {hint("last_name")}
-          </label>
-          <label className="flex flex-col gap-1">
-            <span className="label">Пароль</span>
-            <input className="field" type="password" autoComplete="new-password" required value={form.password} onChange={set("password")} />
-            <span className="text-[11px] text-quiet">Щонайменше 8 символів; не лише цифри й не схожий на пошту чи ім’я.</span>
-            {hint("password")}
-          </label>
-          <label className="flex flex-col gap-1">
-            <span className="label">Пароль ще раз</span>
-            <input className="field" type="password" autoComplete="new-password" required value={form.password2} onChange={set("password2")} />
-            {hint("password2")}
-          </label>
+          {data.existing_account ? (
+            <>
+              <p className="text-[12px] text-quiet">
+                На платформі вже є ваш обліковий запис із цією поштою. Введіть свій пароль, щоб приєднатися до компанії.
+              </p>
+              <label className="flex flex-col gap-1">
+                <span className="label">Ваш пароль</span>
+                <input className="field" type="password" autoComplete="current-password" required value={form.password} onChange={set("password")} />
+                {hint("password")}
+              </label>
+            </>
+          ) : (
+            <>
+              <label className="flex flex-col gap-1">
+                <span className="label">Ім’я</span>
+                <input className="field" autoComplete="given-name" required maxLength={150} value={form.first_name} onChange={set("first_name")} />
+                {hint("first_name")}
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="label">Прізвище</span>
+                <input className="field" autoComplete="family-name" required maxLength={150} value={form.last_name} onChange={set("last_name")} />
+                {hint("last_name")}
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="label">Пароль</span>
+                <input className="field" type="password" autoComplete="new-password" required value={form.password} onChange={set("password")} />
+                <span className="text-[11px] text-quiet">Щонайменше 8 символів; не лише цифри й не схожий на пошту чи ім’я.</span>
+                {hint("password")}
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="label">Пароль ще раз</span>
+                <input className="field" type="password" autoComplete="new-password" required value={form.password2} onChange={set("password2")} />
+                {hint("password2")}
+              </label>
+            </>
+          )}
           {problem && <p role="alert" className="text-[12px] text-red-700">{problem}</p>}
           <button className="btn" disabled={busy}>Прийняти й увійти</button>
         </form>

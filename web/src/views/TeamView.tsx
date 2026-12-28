@@ -109,10 +109,20 @@ function InviteForm({ positions, onDone }: { positions: Team["positions"]; onDon
   );
 }
 
-/** С-2. Колеги компанії: список, запрошення, вимкнення доступу (керує адміністратор компанії). */
+/** С-2. Колеги компанії: список, запрошення, посада, права адміністратора, вимкнення доступу,
+ *  звільнення (керує адміністратор компанії). Посада поки лише інформаційна: права за посадами не діють. */
 export default function TeamView() {
   const { data, error, loading, reload } = useApi<Team>("team");
   const act = useAction(reload);
+
+  function toggleAdmin(m: Member, isAdmin: boolean) {
+    const question = isAdmin
+      ? `Зробити ${m.name} адміністратором компанії? Адміністратор запрошує й звільняє колег і змінює їхні права.`
+      : m.is_me
+        ? "Зняти з себе права адміністратора? Ви більше не зможете керувати колегами."
+        : `Зняти права адміністратора з ${m.name}?`;
+    if (window.confirm(question)) act.run(`team/members/${m.id}/update`, { is_admin: isAdmin });
+  }
 
   if (!data) return <Loading error={error} loading={loading} />;
   const pending = data.invitations;
@@ -125,10 +135,11 @@ export default function TeamView() {
       <div className="grid gap-4 p-4">
         {!data.can_manage && (
           <p className="text-[12px] text-quiet">
-            Запрошувати колег і вимикати доступ може адміністратор вашої компанії.
+            Запрошувати й звільняти колег, змінювати посади й права може адміністратор вашої компанії.
           </p>
         )}
         {data.can_manage && <InviteForm positions={data.positions} onDone={reload} />}
+        {act.error && <p role="alert" className="text-[12px] text-red-700">{act.error}</p>}
 
         <section className="sheet p-0">
           <table className="list">
@@ -150,8 +161,24 @@ export default function TeamView() {
                     <div className="text-[12px] text-quiet">{m.email}{m.phone ? ` · ${m.phone}` : ""}</div>
                   </td>
                   <td>
-                    {m.position_display}
-                    {m.is_admin && <div className="text-[12px] text-quiet">адміністратор компанії</div>}
+                    {data.can_manage ? (
+                      <div className="flex flex-col gap-1">
+                        <select className="field h-7 w-40 text-[12px]" aria-label={`Посада: ${m.name}`} value={m.position}
+                          disabled={act.busy} onChange={(e) => act.run(`team/members/${m.id}/update`, { position: e.target.value })}>
+                          {data.positions.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+                        </select>
+                        <label className="flex items-center gap-1 text-[12px]">
+                          <input type="checkbox" checked={m.is_admin} disabled={act.busy}
+                            onChange={(e) => toggleAdmin(m, e.target.checked)} />
+                          адміністратор компанії
+                        </label>
+                      </div>
+                    ) : (
+                      <>
+                        {m.position_display}
+                        {m.is_admin && <div className="text-[12px] text-quiet">адміністратор компанії</div>}
+                      </>
+                    )}
                   </td>
                   <td>
                     {m.is_active ? <Badge code="approved">активний</Badge> : <Badge code="withdrawn">вимкнено</Badge>}
@@ -160,18 +187,28 @@ export default function TeamView() {
                   {data.can_manage && (
                     <td className="text-right">
                       {!m.is_me && (
-                        m.is_active ? (
-                          <button className="btn-secondary h-6 px-2 text-[12px]" disabled={act.busy}
-                            onClick={() => window.confirm(`Вимкнути доступ: ${m.name}? Людина більше не зможе увійти в кабінет компанії.`)
-                              && act.run(`team/members/${m.id}/disable`)}>
-                            Вимкнути доступ
+                        <div className="flex justify-end gap-1">
+                          {m.is_active ? (
+                            <button className="btn-secondary h-6 px-2 text-[12px]" disabled={act.busy}
+                              onClick={() => window.confirm(`Вимкнути доступ: ${m.name}? Людина більше не зможе увійти в кабінет компанії.`)
+                                && act.run(`team/members/${m.id}/disable`)}>
+                              Вимкнути доступ
+                            </button>
+                          ) : (
+                            <button className="btn-secondary h-6 px-2 text-[12px]" disabled={act.busy}
+                              onClick={() => act.run(`team/members/${m.id}/enable`)}>
+                              Увімкнути доступ
+                            </button>
+                          )}
+                          <button className="btn-secondary h-6 px-2 text-[12px] text-red-700" disabled={act.busy}
+                            onClick={() => window.confirm(
+                              `Звільнити ${m.name} з компанії ${data.company}?\n\nЛюдина зникне зі списку колег і більше не зможе ` +
+                              "увійти в кабінет вашої компанії. Її обліковий запис лишиться: згодом її можна запросити знову " +
+                              "або вона зможе працювати в іншій компанії.",
+                            ) && act.run(`team/members/${m.id}/dismiss`)}>
+                            Звільнити
                           </button>
-                        ) : (
-                          <button className="btn-secondary h-6 px-2 text-[12px]" disabled={act.busy}
-                            onClick={() => act.run(`team/members/${m.id}/enable`)}>
-                            Увімкнути доступ
-                          </button>
-                        )
+                        </div>
                       )}
                     </td>
                   )}
@@ -224,7 +261,6 @@ export default function TeamView() {
             <Empty>Неприйнятих запрошень немає.</Empty>
           )}
         </section>
-        {act.error && <p role="alert" className="text-[12px] text-red-700">{act.error}</p>}
       </div>
     </>
   );
