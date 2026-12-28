@@ -64,8 +64,33 @@ def acting_company(user, role: str, wanted=None) -> Company:
 
 @api_view(["GET"])
 def catalog(request):
-    """Вид вантажу, типи кузова й категорії посвідчень (довідники оператора, ОП-4),
-    відправники й одержувачі з їхніми точками (З-2). У форми — лише активні значення."""
+    """Вид вантажу, типи кузова й категорії посвідчень (довідники оператора, ОП-4). У форми — лише
+    активні значення. Відправники й одержувачі — окремо (`catalog_parties`), лише для акредитованих."""
+    return Response({
+        "cargo_types": [
+            {"id": c.id, "name": c.name, "needs_temperature": c.needs_temperature, "default_body": c.default_body}
+            for c in CargoType.objects.order_by("name")
+        ],
+        "bodies": [{"value": c, "label": n} for c, n, active in catalog_entries(BodyType) if active],
+        "license_categories": [
+            {"value": c, "label": n} for c, n, active in catalog_entries(LicenseCategory) if active
+        ],
+        "rate_units": [{"value": v, "label": l} for v, l in Order.RateUnit.choices],
+    })
+
+
+PARTIES_NOT_ACCREDITED = (
+    "Список вантажовідправників і вантажоодержувачів відкривається після акредитації вашої компанії: "
+    "завантажте документи в розділі «Компанія» й дочекайтеся перевірки оператора."
+)
+
+
+@api_view(["GET"])
+def catalog_parties(request):
+    """З-2. Відправники й одержувачі з їхніми точками для форми замовлення. Там коди ЄДРПОУ, адреси й
+    координати складів, тож довідник бачать лише акредитовані компанії (рішення 28.12.2026); решті — 403."""
+    if not access.companies(request.user).exclude(accreditation=Company.Accreditation.NONE).exists():
+        raise PermissionDenied(PARTIES_NOT_ACCREDITED)
 
     def companies(role, use):
         points = Point.objects.filter(is_active=True, use__in=[use, Point.Use.BOTH]).order_by("name")
@@ -77,15 +102,6 @@ def catalog(request):
         return result
 
     return Response({
-        "cargo_types": [
-            {"id": c.id, "name": c.name, "needs_temperature": c.needs_temperature, "default_body": c.default_body}
-            for c in CargoType.objects.order_by("name")
-        ],
-        "bodies": [{"value": c, "label": n} for c, n, active in catalog_entries(BodyType) if active],
-        "license_categories": [
-            {"value": c, "label": n} for c, n, active in catalog_entries(LicenseCategory) if active
-        ],
-        "rate_units": [{"value": v, "label": l} for v, l in Order.RateUnit.choices],
         "shippers": companies("shipper", Point.Use.LOADING),
         "consignees": companies("consignee", Point.Use.UNLOADING),
     })

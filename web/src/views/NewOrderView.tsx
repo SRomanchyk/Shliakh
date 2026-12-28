@@ -11,6 +11,10 @@ type Catalog = {
   cargo_types: { id: number; name: string; needs_temperature: boolean; default_body: string }[];
   bodies: { value: string; label: string }[];
   rate_units: { value: string; label: string }[];
+};
+
+/** Відправники й одержувачі з точками — окремий довідник, лише для акредитованих компаній (403 — інакше). */
+type Parties = {
   shippers: (CompanyBrief & { points: PointBrief[] })[];
   consignees: (CompanyBrief & { points: PointBrief[] })[];
 };
@@ -42,6 +46,11 @@ export default function NewOrderView() {
   const router = useRouter();
   const { company } = useSession();
   const { data: cat, error } = useApi<Catalog>("catalog");
+  const { data: parties, error: partiesError } = useApi<Parties>(company.is_customer ? "catalog/parties" : null);
+  // Неакредитованій компанії сервер не дає довідник відправників і одержувачів — пояснюємо чому
+  const partiesLocked = partiesError?.status === 403 ? partiesError.message : null;
+  const shippers = parties?.shippers ?? [];
+  const consignees = parties?.consignees ?? [];
   const [f, setF] = useState<Form>(EMPTY);
   const [errors, setErrors] = useState<Record<string, string[]>>({});
   const [problem, setProblem] = useState<string | null>(null);
@@ -53,8 +62,8 @@ export default function NewOrderView() {
 
   const set = (k: string, v: string) => setF((s) => ({ ...s, [k]: v }));
   const err = (k: string) => errors[k]?.[0];
-  const shipper = cat?.shippers.find((c) => String(c.id) === f.shipper);
-  const consignee = cat?.consignees.find((c) => String(c.id) === f.consignee);
+  const shipper = shippers.find((c) => String(c.id) === f.shipper);
+  const consignee = consignees.find((c) => String(c.id) === f.consignee);
   const cargo = cat?.cargo_types.find((c) => String(c.id) === f.cargo_type);
   const trips = Number(f.total_t) > 0 && Number(f.trip_t) > 0 ? Math.ceil(Number(f.total_t) / Number(f.trip_t)) : 0;
 
@@ -79,9 +88,9 @@ export default function NewOrderView() {
     <>
       <ControlPanel crumbs={[{ label: "Замовлення", href: "/cabinet/orders" }]} title="Нове">
         <CanDo>
-          <button className="btn-secondary" disabled={busy || !cat} onClick={() => submit(false)}>Зберегти чернетку</button>
+          <button className="btn-secondary" disabled={busy || !cat || !!partiesLocked} onClick={() => submit(false)}>Зберегти чернетку</button>
           <CanDo trade>
-            <button className="btn" disabled={busy || !cat} onClick={() => submit(true)}>Опублікувати</button>
+            <button className="btn" disabled={busy || !cat || !!partiesLocked} onClick={() => submit(true)}>Опублікувати</button>
           </CanDo>
         </CanDo>
       </ControlPanel>
@@ -89,6 +98,16 @@ export default function NewOrderView() {
       {cat && (
         <form className="grid gap-4 p-4 xl:grid-cols-2" onSubmit={(e) => e.preventDefault()}>
           {problem && <p role="alert" className="rounded border border-red-200 bg-red-50 px-3 py-2 text-red-800 xl:col-span-2">{problem}</p>}
+          {partiesLocked && (
+            <p role="status" className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-amber-900 xl:col-span-2">
+              {partiesLocked}
+            </p>
+          )}
+          {partiesError && !partiesLocked && (
+            <p role="alert" className="rounded border border-red-200 bg-red-50 px-3 py-2 text-red-800 xl:col-span-2">
+              Не вдалося завантажити відправників і одержувачів: {partiesError.message}
+            </p>
+          )}
 
           <section className="sheet">
             <h2 className="mb-2 text-[13px] font-semibold text-plum">Вантаж і обсяг</h2>
@@ -136,11 +155,11 @@ export default function NewOrderView() {
             <h2 className="mb-2 text-[13px] font-semibold text-plum">Маршрут, період і ставка</h2>
             <Row label="Вантажовідправник" error={err("shipper")} hint="Замовник може бути й відправником, якщо має свою точку">
               <select className="field" value={f.shipper} onChange={(e) => {
-                const c = cat.shippers.find((x) => String(x.id) === e.target.value);
+                const c = shippers.find((x) => String(x.id) === e.target.value);
                 setF((s) => ({ ...s, shipper: e.target.value, loading_point: c?.points.length === 1 ? String(c.points[0].id) : "" }));
               }}>
                 <option value="">— оберіть —</option>
-                {cat.shippers.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
+                {shippers.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
               </select>
             </Row>
             <Row label="Пункт навантаження" error={err("loading_point")}>
@@ -151,11 +170,11 @@ export default function NewOrderView() {
             </Row>
             <Row label="Вантажоодержувач" error={err("consignee")}>
               <select className="field" value={f.consignee} onChange={(e) => {
-                const c = cat.consignees.find((x) => String(x.id) === e.target.value);
+                const c = consignees.find((x) => String(x.id) === e.target.value);
                 setF((s) => ({ ...s, consignee: e.target.value, unloading_point: c?.points.length === 1 ? String(c.points[0].id) : "" }));
               }}>
                 <option value="">— оберіть —</option>
-                {cat.consignees.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
+                {consignees.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
               </select>
             </Row>
             <Row label="Пункт розвантаження" error={err("unloading_point")}>

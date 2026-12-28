@@ -238,7 +238,7 @@ export default function TripView() {
           </div>
           <TripInvoices key={`inv-${t.status}`} tripId={t.id} />
           <TripReview key={`rev-${t.status}`} tripId={t.id} carrierTitle={t.carrier.title} />
-          <ShareTracking t={t} />
+          <ShareTracking key={`share-${t.status}`} t={t} />
           <section className="sheet">
             <h2 className="mb-2 text-[13px] font-semibold text-plum">Етапи</h2>
             <ol className="flex flex-col gap-2">
