@@ -256,7 +256,15 @@ CACHES = {'default': env.cache_url('DJANGO_CACHE_URL', default='locmemcache://')
 
 # Резервні копії (manage.py backup / restore, docs/backup.md).
 BACKUP_DIR = env.path('BACKUP_DIR', default=BASE_DIR / 'backups')
-BACKUP_KEEP = env.int('BACKUP_KEEP', default=14)
+# Скільки зберігати: остання копія кожного дня за BACKUP_KEEP_DAILY днів + перша копія кожного місяця
+# за BACKUP_KEEP_MONTHLY місяців. BACKUP_KEEP — стара назва BACKUP_KEEP_DAILY (працює, якщо нової немає).
+BACKUP_KEEP_DAILY = env.int('BACKUP_KEEP_DAILY', default=env.int('BACKUP_KEEP', default=14))
+BACKUP_KEEP_MONTHLY = env.int('BACKUP_KEEP_MONTHLY', default=6)
+BACKUP_KEEP = BACKUP_KEEP_DAILY
+# Друга копія — зашифрована, у папку, яку синхронізує «Google Drive для комп'ютера». Порожньо — вимкнено.
+BACKUP_CLOUD_DIR = env.str('BACKUP_CLOUD_DIR', default='')
+# Пароль шифрування хмарних копій (щонайменше 16 символів). Без нього копію з хмари не відновити.
+BACKUP_ENCRYPTION_KEY = env.str('BACKUP_ENCRYPTION_KEY', default='')
 # Папка з pg_dump / pg_restore, якщо їх немає в PATH (Windows: C:\Program Files\PostgreSQL\17\bin).
 PG_BIN_DIR = env.str('PG_BIN_DIR', default='')
 

@@ -147,7 +147,10 @@ docker compose exec server python manage.py createsuperuser
 | `DJANGO_SILENCED_SYSTEM_CHECKS` | ні | які попередження `check --deploy` не показувати | `security.W021` |
 | `PLATFORM_COMMISSION_PERCENT` | ні | комісія платформи, % | `3` |
 | `BACKUP_DIR` | бажано | куди `manage.py backup` кладе копії; інший диск, не той, де база (`docs/backup.md`) | `server/backups` |
-| `BACKUP_KEEP` | ні | скільки останніх копій лишати | `14` |
+| `BACKUP_KEEP_DAILY` | ні | щоденні копії: скільки днів лишати (стара назва — `BACKUP_KEEP`) | `14` |
+| `BACKUP_KEEP_MONTHLY` | ні | щомісячні копії (перша копія місяця): скільки місяців лишати | `6` |
+| `BACKUP_CLOUD_DIR` | бажано | папка, яку синхронізує хмара (Google Drive для комп'ютера); туди кладеться зашифрована друга копія; порожньо — вимкнено | `G:\Мій диск\shliakh-backups` |
+| `BACKUP_ENCRYPTION_KEY` | для `BACKUP_CLOUD_DIR` — так | пароль шифрування хмарних копій (щонайменше 16 символів); зберігати ще й окремо, без нього копію не відновити | згенерувати (`docs/backup.md`) |
 | `PG_BIN_DIR` | ні | папка з `pg_dump` / `pg_restore`, якщо їх немає в PATH | Windows: `C:\Program Files\PostgreSQL\17\bin` |
 | `INTEGRATION_REGISTRY_BACKEND` | ні | звідки брати дані ЄДР для «Заповнити з ЄДР» і «Перевірити в ЄДР»: `stub` (не підключено) або `youscore` (див. `docs/integrations.md`, розділ 2.1) | `stub` |
 | `YOUSCORE_API_KEY` | для `youscore` — так | ключ YouScore API; без нього реєстр вважається не підключеним, сервер працює далі | порожньо |
