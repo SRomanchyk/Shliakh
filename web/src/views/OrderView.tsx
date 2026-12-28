@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Fragment, useState } from "react";
 import { useParams } from "next/navigation";
 import AssignTrip from "@/components/AssignTrip";
+import OrderInsurance from "@/components/OrderInsurance";
 import { CarrierReviewsList, RatingBadge } from "@/components/Reviews";
 import TripsTable from "@/components/TripsTable";
 import { Badge, ControlPanel, Empty, Field, Loading, ProgressBar } from "@/components/ui";
@@ -96,6 +97,7 @@ export default function OrderView() {
             </dl>
           </div>
           {o.notes && <p className="mt-3 border-t border-line pt-2 text-[12px] text-neutral-700">{o.notes}</p>}
+          <OrderInsurance order={o} canEdit={isCustomer && o.status !== "cancelled"} onSaved={reload} />
 
           <div className="mt-4 border-t border-line pt-3">
             <div className="mb-1 flex flex-wrap justify-between gap-2 text-[12px]">

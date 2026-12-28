@@ -250,6 +250,7 @@ class OrderListSerializer(serializers.ModelSerializer):
             "packaging", "accompanying_docs", "total_t", "trip_t", "body", "body_display",
             "temperature", "date_from", "date_to", "rate_unit", "rate_unit_display", "budget_rate",
             "distance_km", "planned_trips", "allocated_trips", "progress", "my_roles", "carriers",
+            "insured", "insured_sum", "insurer", "policy_number",
         ]
 
 
@@ -376,6 +377,13 @@ class TripDetailSerializer(TripListSerializer):
     my_roles = serializers.SerializerMethodField()
     disputes = DisputeSerializer(many=True, read_only=True)
     can_open_dispute = serializers.SerializerMethodField()
+    insurance = serializers.SerializerMethodField()
+
+    def get_insurance(self, obj):
+        """Страхування вантажу — з замовлення: поліс замовлення діє для кожного рейсу."""
+        o = obj.order
+        return {"insured": o.insured, "insured_sum": o.insured_sum, "insurer": o.insurer,
+                "policy_number": o.policy_number}
 
     def get_my_roles(self, obj):
         from .actions import trip_roles  # тут, щоб не було циклічного імпорту
@@ -415,6 +423,7 @@ class TripDetailSerializer(TripListSerializer):
             "loading_ticket", "unloading_ticket", "shortage_t", "ttn", "ttn_fixed", "events",
             "track", "remaining_km", "route", "my_roles", "damage_note",
             "signed_shipper_at", "signed_driver_at", "signed_consignee_at", "disputes", "can_open_dispute",
+            "insurance",
         ]
 
 

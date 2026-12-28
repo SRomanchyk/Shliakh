@@ -59,6 +59,14 @@ export type Role = "customer" | "carrier" | "shipper" | "consignee";
 /** Рейтинг перевізника: середня оцінка відгуків (1–5, до десятих) і кількість відгуків. */
 export type CarrierRating = { average: number | null; count: number };
 
+/** Страхування вантажу замовлення (поки вручну; справжнє — через integrations.insurance). */
+export type Insurance = {
+  insured: boolean;
+  insured_sum: number | null;
+  insurer: string;
+  policy_number: string;
+};
+
 export type Order = {
   id: number;
   number: number;
@@ -90,7 +98,7 @@ export type Order = {
   progress: Progress;
   my_roles: Role[];
   carriers: string[];
-};
+} & Insurance;
 
 export type Allocation = {
   id: number;
@@ -211,6 +219,7 @@ export type TripDetail = Trip & {
   signed_consignee_at: string | null;
   disputes: Dispute[];
   can_open_dispute: boolean;
+  insurance: Insurance;
 };
 
 /** Реквізити сторони рахунку. configured=false — не заповнено IBAN чи банк (для платформи — щось із реквізитів). */

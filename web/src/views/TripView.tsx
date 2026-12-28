@@ -10,7 +10,7 @@ import TripActions from "@/components/TripActions";
 import TripInvoices from "@/components/TripInvoices";
 import { Badge, ControlPanel, Field, Loading } from "@/components/ui";
 import { useApi } from "@/lib/api";
-import { fmtDate, fmtDateTime, fmtNum, fmtT } from "@/lib/format";
+import { fmtDate, fmtDateTime, fmtNum, fmtT, fmtUah } from "@/lib/format";
 import { useSession } from "@/lib/session";
 import type { Dispute, TripDetail } from "@/lib/types";
 import { useAction } from "@/lib/useAction";
@@ -181,6 +181,16 @@ export default function TripView() {
                 </Field>
                 <Field label="Пакування">{ttn.cargo.packaging}</Field>
                 <Field label="Супровідні документи">{ttn.cargo.accompanying_docs}</Field>
+                <Field label="Страхування вантажу">
+                  {t.insurance.insured ? (
+                    <>
+                      Застраховано{t.insurance.insured_sum != null && ` на ${fmtUah(t.insurance.insured_sum)}`}
+                      <div className="text-[12px] text-quiet">{t.insurance.insurer}, поліс № {t.insurance.policy_number}</div>
+                    </>
+                  ) : (
+                    <span className="text-quiet">не застраховано</span>
+                  )}
+                </Field>
                 <Field label="Талони зважування">
                   {[t.loading_ticket && `завант. ${t.loading_ticket}`, t.unloading_ticket && `вивант. ${t.unloading_ticket}`]
                     .filter(Boolean)
