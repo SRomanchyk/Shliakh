@@ -152,7 +152,8 @@ def open_dispute(trip: Trip, company, role: str, reason: str, description: str, 
     trip = Trip.objects.select_for_update().get(pk=trip.pk)
     if trip.status not in Dispute.ALLOWED_TRIP_STATUSES:
         raise ValidationError(
-            "Спір можна відкрити лише після завантаження: коли рейс у дорозі, на розвантаженні або доставлений."
+            "Спір можна відкрити, коли машина вже на завантаженні: на завантаженні, у дорозі, "
+            "на розвантаженні або після доставки."
             if trip.status != S.DISPUTE else "За цим рейсом уже відкрито спір."
         )
     if trip.disputes.filter(state__in=Dispute.ACTIVE).exists():

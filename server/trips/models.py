@@ -138,6 +138,9 @@ class Trip(models.Model):
         a, order = self.allocation, self.allocation.order
         errors = []
         if self._state.adding:
+            # Підписаний договір — достатня умова: чекати, доки розподілять увесь обсяг, не треба
+            if order.status in (order.Status.COMPLETED, order.Status.CANCELLED):
+                errors.append(f"Замовлення {order.get_status_display().lower()}: нові рейси не плануються.")
             if a.contract_status != Allocation.ContractStatus.SIGNED:
                 errors.append("Рейси можна планувати лише після підписання договору-заявки обома сторонами.")
             used = a.trips_set.exclude(status=self.Status.CANCELLED).count()
@@ -246,7 +249,7 @@ class TripEvent(models.Model):
 
 
 class Dispute(models.Model):
-    """Спір за рейсом (ОП-3). Відкриває учасник рейсу після завантаження; рейс переходить у
+    """Спір за рейсом (ОП-3). Відкриває учасник рейсу з початку завантаження; рейс переходить у
     статус «Спір». Оператор платформи розглядає його в адмінці й ухвалює рішення — тоді рейс
     повертається в той статус, з якого перейшов у спір. Розподіл грошей за рішенням — пізніше."""
 
@@ -270,8 +273,10 @@ class Dispute(models.Model):
         CONSIGNEE = "consignee", "Вантажоодержувач"
 
     ACTIVE = [State.OPEN, State.REVIEW]
-    # Відкрити спір можна лише після завантаження
-    ALLOWED_TRIP_STATUSES = [Trip.Status.IN_TRANSIT, Trip.Status.UNLOADING, Trip.Status.DELIVERED]
+    # Відкрити спір можна з початку завантаження (напр. простій на елеваторі) і до кінця рейсу
+    ALLOWED_TRIP_STATUSES = [
+        Trip.Status.LOADING, Trip.Status.IN_TRANSIT, Trip.Status.UNLOADING, Trip.Status.DELIVERED,
+    ]
 
     trip = models.ForeignKey(Trip, on_delete=models.CASCADE, related_name="disputes", verbose_name="рейс")
     opened_by = models.ForeignKey(

@@ -5,9 +5,10 @@
 перестворюються з нуля (за номерами), інші замовлення не чіпає.
 Замовлення проходять ті самі кроки, що й справжні: публікація → пропозиції →
 прийняття → підпис договорів.
+Дати — відносно дня показу (`--day РРРР-ММ-ДД`, за замовчуванням сьогодні): №1042 у роботі,
+№1036 виконано тиждень тому, №1047 і №1048 — попереду. Див. trips/demo_clock.py.
 """
 
-import datetime
 from decimal import Decimal
 
 from django.apps import apps
@@ -19,8 +20,7 @@ from companies.models import Company
 from orders import services
 from orders.models import CargoType, Offer, Order
 from points.models import Point
-
-D = datetime.date.fromisoformat
+from trips.demo_clock import add_day_argument, clock
 CUSTOMER = "99000101"
 CO = {"pt": "99000108", "zl": "99000109", "kv": "9900011012", "dk": "99000111"}
 POINT = {
@@ -32,17 +32,17 @@ POINT = {
     "dunai": "Дунай-Агротермінал, Ізмаїл",
 }
 
-# номер, вантаж, найменування, ціна/т, т, звідки, куди, з, по, км, договори підписано,
+# номер, вантаж, найменування, ціна/т, т, звідки, куди, з, по (дні від дня показу), км, договори підписано,
 # пропозиції: (перевізник, ставка грн/т, рейсів, прийняти)
 DEMO = [
-    (1036, "Соняшник", "Соняшник", 19800, 75, "khp", "dunai", "2026-12-09", "2026-12-12", 560, True,
+    (1036, "Соняшник", "Соняшник", 19800, 75, "khp", "dunai", -11, -8, 560, True,
      [("dk", 2300, 3, True)]),
     (1042, "Кукурудза", "Кукурудза 3 клас, урожай 2026", 8400, 300, "nyva", "terminal",
-     "2026-12-16", "2026-12-23", 480, True,
+     -4, 3, 480, True,
      [("pt", 1950, 8, True), ("zl", 1900, 4, True), ("dk", 2050, 6, False)]),
-    (1047, "Пшениця", "Пшениця 2 клас", 9100, 125, "vorskla", "mlyn", "2026-12-22", "2026-12-26", 345, False,
+    (1047, "Пшениця", "Пшениця 2 клас", 9100, 125, "vorskla", "mlyn", 2, 6, 345, False,
      [("kv", 1150, 5, True)]),
-    (1048, "Пшениця", "Пшениця 3 клас", 8700, 500, "vorskla", "terminal", "2026-12-27", "2027-01-10", 470, False,
+    (1048, "Пшениця", "Пшениця 3 клас", 8700, 500, "vorskla", "terminal", 7, 21, 470, False,
      [("pt", 1700, 8, False), ("zl", 1680, 6, False), ("kv", 1750, 4, False)]),
 ]
 
@@ -50,8 +50,12 @@ DEMO = [
 class Command(BaseCommand):
     help = "Завантажує демо-замовлення з пропозиціями й розподілом між перевізниками"
 
+    def add_arguments(self, parser):
+        add_day_argument(parser)
+
     @transaction.atomic
     def handle(self, *args, **options):
+        c = clock(options.get("day"))
         call_command("load_demo_fleet", stdout=self.stdout)
         call_command("load_demo_points", stdout=self.stdout)
         numbers = [d[0] for d in DEMO]
@@ -69,7 +73,7 @@ class Command(BaseCommand):
                 cargo_name=name, cargo_price_per_t=Decimal(price),
                 accompanying_docs="Посвідчення про якість, фітосанітарний сертифікат",
                 total_t=Decimal(total), trip_t=Decimal(25), body="grain",
-                date_from=D(start), date_to=D(end), distance_km=km,
+                date_from=c.offset(start), date_to=c.offset(end), distance_km=km,
             )
             order.full_clean()
             order.save()
@@ -94,4 +98,4 @@ class Command(BaseCommand):
             order.refresh_from_db()
             self.stdout.write(f"  №{number}: {order.get_status_display()}, рейсів {order.allocated_trips} з {order.planned_trips}")
 
-        self.stdout.write(self.style.SUCCESS(f"Замовлення: {len(DEMO)}"))
+        self.stdout.write(self.style.SUCCESS(f"Замовлення: {len(DEMO)} (день показу {c})"))
