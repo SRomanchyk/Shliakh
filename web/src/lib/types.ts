@@ -392,3 +392,54 @@ export type Point = {
 
 /** Публічне посилання на трекінг рейсу для стороннього складу (П-6). */
 export type TripShare = { path: string | null; can_share: boolean };
+
+/** Контрагент (С-5): компанія зі спільними угодами. Лише реквізити для партнера, без IBAN. */
+export type Counterparty = {
+  id: number;
+  title: string;
+  code: string;
+  phone: string;
+  accreditation: number;
+  accreditation_display: string;
+  roles: { code: Role; label: string }[];
+  orders_count: number;
+  trips_count: number;
+  last_trip: string | null;
+  rating: CarrierRating | null;
+};
+
+export type CounterpartyDetail = Counterparty & {
+  legal_address: string;
+  platform_roles: string[];
+  reviews_visible: boolean;
+  orders: {
+    id: number;
+    number: number;
+    cargo_name: string;
+    total_t: number;
+    date_from: string;
+    date_to: string;
+    status: string;
+    status_display: string;
+    can_open: boolean;
+  }[];
+  trips: { id: number; ttn_number: string; date: string; status: string; status_display: string; order_number: number | null }[];
+};
+
+/** Публічна сторінка трекінгу за посиланням (П-6): без цін і даних водія. */
+export type PublicTracking = {
+  ttn: string;
+  status: string;
+  status_label: string;
+  visible: boolean;
+  cargo: string;
+  carrier: string;
+  tractor: string;
+  trailer: string;
+  from: { name: string; lat: number; lng: number };
+  to: { name: string; lat: number; lng: number; address: string };
+  track: [number, number][];
+  eta: string | null;
+  remaining_km: number | null;
+  events: { at: string; text: string }[];
+};

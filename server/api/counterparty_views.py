@@ -30,6 +30,7 @@ from orders.models import Allocation, Offer, Order
 from trips.models import Trip, carrier_rating
 
 from . import access
+from .review_views import can_see_carrier_reviews
 
 CUSTOMER, CARRIER, SHIPPER, CONSIGNEE = access.CUSTOMER, access.CARRIER, access.SHIPPER, access.CONSIGNEE
 SITE_SIDE = {CUSTOMER, SHIPPER, CONSIGNEE}
@@ -161,6 +162,8 @@ def counterparty(request, pk):
         **_brief(company, link),
         "legal_address": company.legal_address,
         "platform_roles": company.roles,
+        # Відгуки про перевізника — за правилами відгуків (замовнику, якому він подавав пропозицію чи віз)
+        "reviews_visible": company.is_carrier and can_see_carrier_reviews(request.user, company),
         "orders": [
             {
                 "id": o["id"], "number": o["number"], "cargo_name": o["cargo_name"], "total_t": o["total_t"],

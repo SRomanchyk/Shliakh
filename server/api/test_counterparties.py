@@ -67,6 +67,8 @@ class CounterpartyTests(TestCase):
         self.assertIn("average", pt["rating"])
         self.assertIsNone(data[self.nyva.id]["rating"])  # не перевізник — без рейтингу
         self.assertEqual(data[self.dk.id]["roles"][0]["label"], "перевізник")
+        self.assertTrue(self.detail(self.pt).json()["reviews_visible"])
+        self.assertFalse(self.detail(self.nyva).json()["reviews_visible"])
 
     def test_carrier_does_not_see_other_carriers(self):
         """Перевізники одного замовлення — конкуренти, а не контрагенти."""
