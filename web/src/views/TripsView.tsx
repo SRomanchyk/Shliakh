@@ -56,6 +56,14 @@ export default function TripsView() {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
+        {/* Звіт CSV з тим самим фільтром і пошуком: UTF-8 з BOM, «;», десяткова кома — відкривається в Excel */}
+        <a
+          className="btn-secondary whitespace-nowrap"
+          download
+          href={`/api/reports/trips?${new URLSearchParams({ status: (FILTERS[filter].statuses ?? []).join(","), q: query.trim() })}`}
+        >
+          Вивантажити в Excel (CSV)
+        </a>
       </ControlPanel>
       <div className="flex gap-1 overflow-x-auto border-b border-line bg-white px-2 sm:px-4" role="group" aria-label="Фільтр рейсів">
         {(Object.keys(FILTERS) as FilterKey[]).map((k) => (
