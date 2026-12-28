@@ -1,4 +1,4 @@
-﻿# Секрети й локальні налаштування
+# Секрети й локальні налаштування
 .env
 .env.*
 .claude/settings.local.json
@@ -16,3 +16,6 @@ Thumbs.db
 
 # Копії коду агентів (git worktree)
 .claude/worktrees/
+
+# Копії бази (pg_dump) — не в Git
+*.dump

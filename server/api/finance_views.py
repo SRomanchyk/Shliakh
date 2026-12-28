@@ -67,9 +67,9 @@ def finance(request):
         rows = [_row(t, True) for t in trips]
         data["customer"] = {"rows": rows, "totals": {
             "awaiting": _sum(rows, "total", {billing.AWAITING}),
-            "reserved": _sum(rows, "reserved_amount", {billing.RESERVED}),
+            "reserved": _sum(rows, "reserved_amount", {billing.RESERVED, billing.DISPUTE}),  # спір: заморожено в резерві
             "paid": _sum(rows, "total", {billing.PAID}),
-            "commission": _sum(rows, "commission", {billing.RESERVED, billing.PAID}),
+            "commission": _sum(rows, "commission", {billing.RESERVED, billing.DISPUTE, billing.PAID}),
         }}
 
     trips = [t for t in TRIPS.filter(allocation__carrier_id__in=ids)
@@ -78,7 +78,7 @@ def finance(request):
         rows = [_row(t, False) for t in trips]
         data["carrier"] = {"rows": rows, "totals": {
             "awaiting": _sum(rows, "freight", {billing.AWAITING}),
-            "reserved": _sum(rows, "freight", {billing.RESERVED}),
+            "reserved": _sum(rows, "freight", {billing.RESERVED, billing.DISPUTE}),
             "paid": _sum(rows, "freight", {billing.PAID}),
         }}
     return Response(data)

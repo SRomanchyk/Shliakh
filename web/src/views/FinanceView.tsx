@@ -21,7 +21,7 @@ type Row = {
   rate: number;
   rate_suffix: string;
   freight: number;
-  status: "awaiting" | "reserved" | "paid" | "refund";
+  status: "awaiting" | "reserved" | "paid" | "refund" | "dispute";
   status_display: string;
   reserved_at: string | null;
   paid_at: string | null;
@@ -58,7 +58,10 @@ export default function FinanceView() {
   const asCustomer = company.is_customer && !!data.customer;
   const section = asCustomer ? data.customer : company.is_carrier ? data.carrier : null;
   const t = section?.totals ?? {};
-  const rows = (section?.rows ?? []).filter((r) => filter === "all" || r.status === filter);
+  // «У резерві» показує й заморожені спором
+  const rows = (section?.rows ?? []).filter(
+    (r) => filter === "all" || r.status === filter || (filter === "reserved" && r.status === "dispute"),
+  );
   const pct = fmtNum(data.commission_percent);
 
   return (
