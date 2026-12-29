@@ -104,7 +104,9 @@ def _id_blocks(qs, size=CHUNK):
 
 def trips_report(request) -> Export:
     user = request.user
-    qs = filter_trips(access.trips(user), request.query_params, user).select_related(*TRIP_RELATED)
+    # ті самі рейси, що на екрані: «Рейси» — робочі, ?scope=shipped — історія відправника «Відвантажено»
+    scope = access.shipped_trips if request.query_params.get("scope") == "shipped" else access.working_trips
+    qs = filter_trips(scope(user), request.query_params, user).select_related(*TRIP_RELATED)
     qs = qs.order_by("-date", "ttn_number")
     money = _sees_money(user)
     cols = [

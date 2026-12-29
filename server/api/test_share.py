@@ -47,9 +47,15 @@ class ShareTrackingTests(TestCase):
         self.assertEqual(self.client.get(f"/api/tracking/{token}/").status_code, 200)  # дані без входу
 
     def test_shipper_and_consignee_can_share(self):
-        for company in (self.shipper, self.consignee):
-            self.login(company)
-            self.assertEqual(self.client.post(self.url()).status_code, 200)
+        # Машина в дорозі: ділиться одержувач (до нього їде); відправник — лише доки машина в нього
+        self.login(self.consignee)
+        self.assertEqual(self.client.post(self.url()).status_code, 200)
+        loading = Trip.objects.filter(status=Trip.Status.LOADING, allocation__order__shipper=self.shipper).exclude(
+            allocation__order__customer=self.shipper).first()
+        self.login(self.shipper)
+        self.assertEqual(self.client.post(self.url(loading)).status_code, 200)
+        if self.shipper.pk not in (self.customer.pk, self.consignee.pk):
+            self.assertEqual(self.client.post(self.url()).status_code, 403)
 
     def test_carrier_and_outsider_cannot(self):
         self.login(self.carrier)

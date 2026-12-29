@@ -411,19 +411,7 @@ def parse_weight(value) -> Decimal:
     return v
 
 
-def trip_roles(user, trip: Trip) -> set[str]:
-    ids = access.company_ids(user)
-    o = trip.order
-    roles = set()
-    if trip.allocation.carrier_id in ids:
-        roles.add(access.CARRIER)
-    if o.shipper_id in ids:
-        roles.add(access.SHIPPER)
-    if o.consignee_id in ids:
-        roles.add(access.CONSIGNEE)
-    if o.customer_id in ids:
-        roles.add(access.CUSTOMER)
-    return roles
+trip_roles = access.trip_roles  # перенесено в access.py (видимість за роллю)
 
 
 # крок: хто може його зробити

@@ -19,7 +19,7 @@ from integrations.signature import SignatureRequest, get_signer
 from notifications import events as notify
 from orders.models import Offer, Order, num
 
-from .models import Dispute, Trip, TripEvent, dispute_acceptance_days, dispute_response_days, order_progress
+from .models import Dispute, SiteReport, Trip, TripEvent, dispute_acceptance_days, dispute_response_days, order_progress
 
 # Норма природної втрати (недостачі) зерна при перевезенні — 0,5 % від обсягу
 SHORTAGE_NORM = Decimal("0.005")
@@ -723,3 +723,77 @@ def clear_incident(trip: Trip, user=None, note: str = "", eta=None) -> Trip:
     TripEvent.objects.create(trip=trip, kind=TripEvent.Kind.NOTE, at=now, note=_short(text), created_by=_user(user))
     log(user, "trip_incident_cleared", trip, _short(text), company=trip.allocation.carrier)
     return trip
+
+
+# --- Повідомлення складів: невідповідна машина, затримка відвантаження, відмова в прийманні (хвиля Д-1) ---
+
+SR = SiteReport.Kind
+
+# вид: (хто може, у яких статусах рейсу; текст помилки)
+SITE_REPORT_RULES = {
+    (SR.MISMATCH, SiteReport.Role.SHIPPER): (
+        {S.PLANNED, S.LOADING}, "Про невідповідну машину на завантаженні можна повідомити до «Завантажено»."),
+    (SR.MISMATCH, SiteReport.Role.CONSIGNEE): (
+        {S.IN_TRANSIT, S.UNLOADING}, "Про невідповідну машину на вивантаженні можна повідомити до приймання."),
+    (SR.LOADING_DELAY, SiteReport.Role.SHIPPER): (
+        {S.PLANNED, S.LOADING}, "Затримку відвантаження можна зафіксувати лише до «Завантажено»."),
+    (SR.REFUSAL, SiteReport.Role.CONSIGNEE): (
+        {S.UNLOADING}, "Відмовити в прийманні можна, коли машина прибула на вивантаження."),
+}
+
+
+@transaction.atomic
+def create_site_report(trip: Trip, kind: str, role: str, company, reason: str, note: str = "", photo=None,
+                       ready_at=None, user=None, at=None) -> SiteReport:
+    """Склад повідомляє про машину на своїй точці. Хто має право (роль у рейсі) — перевіряє виклик;
+    тут — бізнес-правила: статус рейсу, причина, фото, час готовності. Статус рейсу не змінюється."""
+    at = at or timezone.now()
+    trip = Trip.objects.select_for_update().get(pk=trip.pk)
+    rule = SITE_REPORT_RULES.get((kind, role))
+    if rule is None:
+        raise ValidationError("Ця дія доступна іншій стороні рейсу.")
+    statuses, wrong_status = rule
+    if trip.status not in statuses:
+        raise ValidationError(wrong_status)
+    if reason not in SiteReport.REASONS[kind]:
+        raise ValidationError("Оберіть причину.")
+    note = (note or "").strip()[:2000]
+    if reason == SiteReport.Reason.OTHER and len(note) < 5:
+        raise ValidationError("Опишіть, що сталося.")
+    if kind in (SR.MISMATCH, SR.REFUSAL) and not photo:
+        raise ValidationError("Додайте фото: воно потрібне як доказ для перевізника, замовника й оператора.")
+    if kind == SR.LOADING_DELAY:
+        if ready_at is None:
+            raise ValidationError("Вкажіть, коли вантаж буде готовий.")
+        if ready_at <= at:
+            raise ValidationError("Час готовності має бути пізніше, ніж зараз.")
+    report = SiteReport.objects.create(
+        trip=trip, kind=kind, role=role, company=company, reason=reason, note=note, photo=photo or "",
+        ready_at=ready_at if kind == SR.LOADING_DELAY else None,
+        created_by=user if getattr(user, "is_authenticated", False) else None, created_at=at,
+    )
+    reason_label = SiteReport.Reason(reason).label.lower()
+    # Затримка й відмова — факти перебігу рейсу (простій, рішення сторін): пишемо в журнал.
+    # Скаргу на невідповідну машину в журнал не пишемо — її бачать лише перевізник (без автора),
+    # замовник, автор і оператор.
+    if kind == SR.LOADING_DELAY:
+        ready = timezone.localtime(ready_at).strftime("%d.%m %H:%M")
+        TripEvent.objects.create(
+            trip=trip, kind=TripEvent.Kind.LOADING_ISSUE, at=at, created_by=report.created_by,
+            note=_short(f"Затримка відвантаження з вини відправника: {reason_label}, готовність — {ready}. {note}"),
+        )
+    elif kind == SR.REFUSAL:
+        TripEvent.objects.create(
+            trip=trip, kind=TripEvent.Kind.UNLOADING_ISSUE, at=at, created_by=report.created_by,
+            note=_short(f"Одержувач відмовив у прийманні: {reason_label}. {note} Рейс не скасовано: рішення — "
+                        "за замовником і перевізником."),
+        )
+    log(user, "site_report", trip, _short(f"{report.get_kind_display()}: {reason_label}. {note}", 300),
+        company=company)
+    return report
+
+
+def loading_delay_since(trip: Trip):
+    """Від коли простій на завантаженні — з вини відправника (перша зафіксована затримка відвантаження)."""
+    first = trip.site_reports.filter(kind=SR.LOADING_DELAY).order_by("created_at").first()
+    return first.created_at if first else None

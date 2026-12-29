@@ -565,3 +565,71 @@ def order_progress(order) -> dict:
         "planned_trips": trips.filter(status=Trip.Status.PLANNED).count(),
         "percent": int(delivered_t * 100 / order.total_t) if order.total_t else 0,
     }
+
+
+class SiteReport(models.Model):
+    """Повідомлення складу про машину на своїй точці (хвиля Д-1, docs/exception-processes.md розділ 6).
+
+    - «Машина не відповідає ТТН» — відправник чи одержувач: інший номер, інший водій, не той кузов (з фото).
+      Іде перевізнику, замовнику й оператору як скарга. Перевізник бачить суть, але не автора (рішення Сергія).
+    - «Затримка відвантаження» — відправник: вантаж не готовий. Фіксує час і нову готовність; простій
+      перевізника з цього моменту — з вини відправника.
+    - «Відмова в прийманні» — одержувач, з причиною й фото. Рейс не скасовується: що далі (чекати,
+      переадресувати, повернути), вирішують замовник і перевізник.
+    Оператор бачить усі повідомлення в адмінці й позначає розглянуті.
+    """
+
+    class Kind(models.TextChoices):
+        MISMATCH = "mismatch", "Машина не відповідає ТТН"
+        LOADING_DELAY = "loading_delay", "Затримка відвантаження"
+        REFUSAL = "refusal", "Відмова в прийманні"
+
+    class Reason(models.TextChoices):
+        # Машина не відповідає ТТН
+        OTHER_PLATE = "other_plate", "Інший номер тягача чи причепа"
+        OTHER_DRIVER = "other_driver", "Інший водій"
+        WRONG_BODY = "wrong_body", "Не той кузов або стан кузова"
+        # Затримка відвантаження
+        NOT_READY = "not_ready", "Вантаж не готовий"
+        # Відмова в прийманні
+        QUALITY = "quality", "Якість вантажу"
+        DOCUMENTS = "documents", "Документи"
+        NO_SPACE = "no_space", "Немає місця"
+        OTHER = "other", "Інше"
+
+    REASONS = {
+        Kind.MISMATCH: [Reason.OTHER_PLATE, Reason.OTHER_DRIVER, Reason.WRONG_BODY, Reason.OTHER],
+        Kind.LOADING_DELAY: [Reason.NOT_READY, Reason.OTHER],
+        Kind.REFUSAL: [Reason.QUALITY, Reason.DOCUMENTS, Reason.NO_SPACE, Reason.OTHER],
+    }
+
+    class Role(models.TextChoices):
+        SHIPPER = "shipper", "Вантажовідправник"
+        CONSIGNEE = "consignee", "Вантажоодержувач"
+
+    trip = models.ForeignKey(Trip, on_delete=models.CASCADE, related_name="site_reports", verbose_name="рейс")
+    kind = models.CharField("вид", max_length=16, choices=Kind.choices)
+    reason = models.CharField("причина", max_length=16, choices=Reason.choices)
+    note = models.TextField("опис", blank=True)
+    photo = models.FileField("фото", upload_to="trips/site_reports/%Y/%m/", blank=True)
+    ready_at = models.DateTimeField("вантаж буде готовий", null=True, blank=True,
+                                    help_text="Лише для затримки відвантаження")
+    role = models.CharField("роль автора в рейсі", max_length=10, choices=Role.choices)
+    company = models.ForeignKey(
+        "companies.Company", on_delete=models.PROTECT, related_name="+", verbose_name="компанія автора",
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="+", verbose_name="хто повідомив",
+    )
+    created_at = models.DateTimeField("коли", default=timezone.now)
+    reviewed_at = models.DateTimeField("розглянуто оператором", null=True, blank=True)
+    operator_note = models.TextField("примітка оператора", blank=True)
+
+    class Meta:
+        verbose_name = "повідомлення складу"
+        verbose_name_plural = "повідомлення складів"
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.trip}: {self.get_kind_display().lower()}"

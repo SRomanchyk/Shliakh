@@ -4,6 +4,8 @@
 сповіщення не надсилаємо (колегам із його компанії — так).
 """
 
+from django.utils import timezone
+
 from companies import roles
 from orders.models import num
 
@@ -83,10 +85,25 @@ def contract_signed(allocation, side: str, actor=None):
 
 # --- Рейси ---------------------------------------------------------------------------------
 
+def _loaded(trip) -> bool:
+    """Машина виїхала із завантаження. До цього рейс цікавить відправника, після — одержувача (хвиля Д-1):
+    відправнику після виїзду сповіщень не надсилаємо, одержувачу до завантаження — теж."""
+    return trip.departed_loading_at is not None
+
+
+def _shipper_until_loaded(trip):
+    return [] if _loaded(trip) else [trip.order.shipper]
+
+
+def _consignee_once_loaded(trip):
+    return [trip.order.consignee] if _loaded(trip) else []
+
+
 def trip_assigned(trip, actor=None):
-    """Перевізник призначив машину → замовнику, відправнику, одержувачу."""
+    """Перевізник призначив машину → замовнику й відправнику. Одержувачу — ні: склад вивантаження
+    бачить машину лише після завантаження (вимога Сергія 28.12; якщо він же замовник — отримає як замовник)."""
     o = trip.order
-    notify_companies([o.customer, o.shipper, o.consignee], K.TRIP_ASSIGNED,
+    notify_companies([o.customer, o.shipper], K.TRIP_ASSIGNED,
                      f"Призначено рейс ТТН {trip.ttn_number} на {trip.date:%d.%m.%Y}: {trip.allocation.carrier}, "
                      f"тягач {trip.tractor.plate}, замовлення №{o.number}",
                      _trip_link(trip), exclude=actor)
@@ -101,7 +118,8 @@ STEP_TEXT = {
 
 
 def trip_progress(trip, step: str, actor=None):
-    """Машина прибула / завантажено / прибула на вивантаження → замовнику, одержувачу й перевізнику;
+    """Прибула на завантаження → замовнику, відправнику (машина в нього на точці) й перевізнику;
+    завантажено / прибула на вивантаження → замовнику, одержувачу (машина їде до нього) й перевізнику;
     доставлено → замовнику й перевізнику (далі — акт і оплата). Водій — не перевізник: логіст,
     диспетчер і власник перевізника мають знати про кожен крок (рішення Сергія 28.12)."""
     if step not in STEP_TEXT:
@@ -112,16 +130,22 @@ def trip_progress(trip, step: str, actor=None):
         unloading=o.unloading_point.name, loaded=num(trip.loaded_t or 0), unloaded=num(trip.unloaded_t or 0),
     )
     carrier = trip.allocation.carrier
-    to = [o.customer, carrier] if step == "deliver" else [o.customer, o.consignee, carrier]
+    if step == "deliver":
+        to = [o.customer, carrier]
+    elif step == "arrive_loading":
+        to = [o.customer, o.shipper, carrier]
+    else:
+        to = [o.customer, o.consignee, carrier]
     notify_companies(to, K.TRIP_PROGRESS, text, _trip_link(trip), exclude=actor)
 
 
 def delay(trip, minutes: int, reason: str, actor=None):
     """Затримка від водія → перевізнику (логіст, диспетчер, власник вирішують, що робити), замовнику й
-    одержувачу (коли чекати машину). Рішення Сергія 28.12."""
+    складу, до якого машина зараз їде: до завантаження — відправнику, після — одержувачу. Рішення Сергія 28.12."""
     o = trip.order
     text = (f"Затримка +{minutes} хв у рейсі ТТН {trip.ttn_number} (машина {trip.tractor.plate}): {reason}")
-    notify_companies([trip.allocation.carrier, o.customer, o.consignee], K.TRIP_PROGRESS, text, _trip_link(trip),
+    notify_companies([trip.allocation.carrier, o.customer, *_shipper_until_loaded(trip), *_consignee_once_loaded(trip)],
+                     K.TRIP_PROGRESS, text, _trip_link(trip),
                      exclude=actor)
 
 
@@ -135,9 +159,13 @@ def incident(event, actor=None):
     notify_companies(to, K.INCIDENT, text, _trip_link(trip), exclude=actor, urgent=urgent)
 
 
-def _trip_parties(trip):
+def _trip_parties(trip, dispute=None):
+    """Учасники рейсу для сповіщень про спір: відправник — до виїзду машини або якщо спір відкрив він;
+    одержувач — після завантаження (раніше він рейсу не бачить)."""
     o = trip.order
-    return [o.customer, trip.allocation.carrier, o.shipper, o.consignee]
+    opened = dispute.opened_role if dispute is not None else None
+    shipper = [o.shipper] if opened == "shipper" else _shipper_until_loaded(trip)
+    return [o.customer, trip.allocation.carrier, *shipper, *_consignee_once_loaded(trip)]
 
 
 def _date(value) -> str:
@@ -146,10 +174,10 @@ def _date(value) -> str:
 
 
 def dispute_opened(dispute, actor=None):
-    """Відкрито спір → усім учасникам рейсу; другій стороні — строк відповіді. Суми в тексті немає:
+    """Відкрито спір → учасникам рейсу (див. _trip_parties); другій стороні — строк відповіді. Суми в тексті немає:
     сповіщення бачать і посади без доступу до сум (диспетчер)."""
     trip = dispute.trip
-    notify_companies(_trip_parties(trip), K.DISPUTE_OPENED,
+    notify_companies(_trip_parties(trip, dispute), K.DISPUTE_OPENED,
                      f"Відкрито спір за рейсом ТТН {trip.ttn_number}: {dispute.get_reason_display().lower()} "
                      f"({dispute.opened_company}). Відповідає {dispute.respondent_company} — до "
                      f"{_date(dispute.response_due_at)}; без відповіді спір перейде до оператора. Рейс триває.",
@@ -175,7 +203,7 @@ def dispute_changed(dispute, actor=None):
         text, kind = f"{head} закрито — рішення оператора прийнято ({verdict}).", K.DISPUTE_DECIDED
     else:
         return
-    notify_companies(_trip_parties(trip), kind, text, _trip_link(trip), exclude=actor)
+    notify_companies(_trip_parties(trip, dispute), kind, text, _trip_link(trip), exclude=actor)
 
 
 def dispute_decided(dispute):
@@ -183,7 +211,7 @@ def dispute_decided(dispute):
     у строк (ПС-9)."""
     trip = dispute.trip
     verdict = "вимогу відхилено" if dispute.decision_rejects else "вимогу вирішено на користь заявника"
-    notify_companies(_trip_parties(trip), K.DISPUTE_DECIDED,
+    notify_companies(_trip_parties(trip, dispute), K.DISPUTE_DECIDED,
                      f"Рішення оператора за спором (ТТН {trip.ttn_number}): {verdict}. Заперечити можна до "
                      f"{_date(dispute.acceptance_due_at)}, інакше рішення вважається прийнятим. {dispute.resolution}",
                      _trip_link(trip))
@@ -194,6 +222,35 @@ def incident_cleared(trip, actor=None):
     notify_companies([trip.allocation.carrier, trip.order.customer], K.INCIDENT,
                      f"Рейс ТТН {trip.ttn_number} (машина {trip.tractor.plate}) продовжується: інцидент знято.",
                      _trip_link(trip), exclude=actor)
+
+
+def site_report(report, actor=None):
+    """Повідомлення складу (хвиля Д-1) → перевізнику й замовнику, вид сповіщення «Інцидент у рейсі».
+
+    Скарга «машина не відповідає ТТН»: перевізник бачить суть, але не автора (рішення Сергія); замовник —
+    з автором. Відмова в прийманні — термінова: замовник має вирішити, що далі (чекати, переадресувати,
+    повернути). Оператор бачить усі повідомлення в адмінці."""
+    trip = report.trip
+    o, carrier = trip.order, trip.allocation.carrier
+    reason = report.get_reason_display().lower()
+    note = f" {report.note}" if report.note else ""
+    head = f"рейс ТТН {trip.ttn_number}, машина {trip.tractor.plate}"
+    if report.kind == "mismatch":
+        where = "на завантаженні" if report.role == "shipper" else "на вивантаженні"
+        notify(carrier, K.INCIDENT, f"Скарга {where}: машина не відповідає ТТН — {reason} ({head}).{note} "
+               "Перевірте машину й водія; за потреби замініть.", _trip_link(trip), exclude=actor)
+        notify(o.customer, K.INCIDENT, f"{report.company} ({report.get_role_display().lower()}) повідомляє: машина "
+               f"не відповідає ТТН — {reason} ({head}).{note}", _trip_link(trip), exclude=actor)
+    elif report.kind == "loading_delay":
+        ready = timezone.localtime(report.ready_at).strftime("%d.%m %H:%M")
+        notify_companies([carrier, o.customer], K.INCIDENT,
+                         f"Затримка відвантаження на «{o.loading_point.name}»: {reason}, готовність — {ready} ({head}). "
+                         f"Простій з цього часу — з вини відправника.{note}", _trip_link(trip), exclude=actor)
+    else:
+        notify_companies([carrier, o.customer], K.INCIDENT,
+                         f"{report.company} відмовив у прийманні: {reason} ({head}).{note} Рейс не скасовано — "
+                         "замовник і перевізник вирішують: чекати, переадресувати чи повернути.",
+                         _trip_link(trip), exclude=actor, urgent=True)
 
 
 def payment_reserved(trip, payment, freight, actor=None):

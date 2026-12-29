@@ -7,6 +7,7 @@ import { TripIdle } from "@/components/IdleTime";
 import MapView, { type MapMarker } from "@/components/MapView";
 import { TripReview } from "@/components/Reviews";
 import ShareTracking from "@/components/ShareTracking";
+import { SiteReportList } from "@/components/SiteReports";
 import TripActions from "@/components/TripActions";
 import TripDisputes, { IncidentBanner } from "@/components/TripDisputes";
 import TripInvoices from "@/components/TripInvoices";
@@ -148,7 +149,12 @@ export default function TripView() {
                 <Field label="Вид перевезень">{ttn.vehicle.transport_kind}</Field>
                 <Field label="Водій">
                   {ttn.driver.name}
-                  <div className="text-[12px] text-quiet">посвідчення {ttn.driver.license}{t.driver?.phone && ` · ${t.driver.phone}`}</div>
+                  {/* Посвідчення — лише перевізнику; телефон — перевізнику й замовнику (хвиля Д-1) */}
+                  {(t.driver?.license || t.driver?.phone) && (
+                    <div className="text-[12px] text-quiet">
+                      {[t.driver.license && `посвідчення ${t.driver.license}`, t.driver.phone].filter(Boolean).join(" · ")}
+                    </div>
+                  )}
                 </Field>
                 <Field label="Вантаж">{ttn.cargo.name}</Field>
                 <Field label="Кількість">{ttn.cargo.quantity} {ttn.cargo.unit}</Field>
@@ -205,6 +211,11 @@ export default function TripView() {
           <div className="-order-1 empty:hidden xl:order-none">
             <TripActions t={t} onDone={reload} />
           </div>
+          {t.site_reports.length > 0 && (
+            <div className="-order-1 xl:order-none">
+              <SiteReportList items={t.site_reports} />
+            </div>
+          )}
           {seesMoney && <TripInvoices key={`inv-${t.status}`} tripId={t.id} />}
           <TripReview key={`rev-${t.status}`} tripId={t.id} carrierTitle={t.carrier.title} />
           <ShareTracking key={`share-${t.status}`} t={t} />

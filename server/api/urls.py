@@ -12,6 +12,7 @@ from . import counterparty_views  # контрагенти (С-5)
 from tracking import views as tracking_views  # П-6: дані публічної сторінки трекінгу
 from . import registry_views  # автозаповнення з ЄДР (агент 6) — окремим рядком
 from . import report_views  # звіти CSV (агент 1, хвиля В) — окремим рядком
+from . import site_views  # склади: скарги, затримка, відмова, прогноз (агент 2, хвиля Д-1)
 
 app_name = "api"
 
@@ -79,6 +80,9 @@ urlpatterns = [
     path("market/", actions.market, name="market"),
     path("market/<int:pk>/offer/", actions.make_offer, name="market-offer"),
     path("trips/new/", actions.create_trip, name="trip-create"),
+    path("trips/forecast/", site_views.trips_forecast, name="trip-forecast"),
+    path("trips/<int:pk>/site-report/", site_views.site_report, name="trip-site-report"),
+    path("site-reports/<int:pk>/photo/", site_views.site_report_photo, name="site-report-photo"),
     path("trips/<int:pk>/cancel/", actions.cancel_trip, name="trip-cancel"),
     path("trips/<int:pk>/step/<slug:step>/", actions.trip_step, name="trip-step"),
     path("trips/<int:pk>/dispute/", dispute_views.open_dispute, name="trip-dispute"),

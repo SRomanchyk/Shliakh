@@ -19,6 +19,8 @@ const FILTERS = {
   incidents: { label: "Інциденти", statuses: null, flag: "incident" },
   cancelled: { label: "Скасовані", statuses: ["cancelled"] },
   all: { label: "Усі", statuses: null },
+  // Історія відправника: машини, що вже виїхали з його точок (вага й ТТН для звірки, без карти)
+  shipped: { label: "Відвантажено", statuses: null },
 } satisfies Record<string, Filter>;
 type FilterKey = keyof typeof FILTERS;
 
@@ -32,7 +34,7 @@ type Counts = { status_counts: Record<string, number>; flag_counts?: { dispute: 
 
 /** Скільки рейсів у вкладці — з лічильників сервера (по всіх рейсах пошуку, а не лише завантажених). */
 function tabCount(data: Counts | undefined, k: FilterKey): number | null {
-  if (!data) return null;
+  if (!data || k === "shipped") return null; // інший набір рейсів: лічильник — лише коли вкладка відкрита
   const f: Filter = FILTERS[k];
   if (f.flag) return data.flag_counts?.[f.flag] ?? null;
   const s = f.statuses;
@@ -50,6 +52,9 @@ export default function TripsView() {
   const current: Filter = FILTERS[filter];
   const statuses = current.statuses;
   const flags = { dispute: current.flag === "dispute" ? 1 : null, incident: current.flag === "incident" ? 1 : null };
+  // «Рейси» відправника — машини, що ще не виїхали від нього; після «Завантажено» — у вкладці «Відвантажено»
+  const tabs = (Object.keys(FILTERS) as FilterKey[]).filter((k) => k !== "shipped" || (company.is_shipper && !company.is_customer));
+  const scope = filter === "shipped" ? "shipped" : null;
   // Активні — спершу ті, що прибувають раніше; решта — найновіші вгорі.
   const path = withParams("trips", {
     status: statuses?.join(","),
@@ -58,6 +63,7 @@ export default function TripsView() {
     date_to: range.to,
     ...flags,
     sort: filter === "active" ? "eta" : null,
+    scope,
   });
   const list = usePagedList<Trip, Page<Trip, Counts>>(path);
   const counts = list.data ?? undefined;
@@ -75,17 +81,17 @@ export default function TripsView() {
         />
         <DateRange label="Завантаження" from={range.from} to={range.to} onChange={(from, to) => setRange({ from, to })} />
         {/* Реєстр рейсів в Excel з тими самими фільтрами, що на екрані */}
-        <ExcelLink report="trips" params={{ status: statuses?.join(","), q, date_from: range.from, date_to: range.to, ...flags }} />
+        <ExcelLink report="trips" params={{ status: statuses?.join(","), q, date_from: range.from, date_to: range.to, ...flags, scope }} />
       </ControlPanel>
       <div className="flex gap-1 overflow-x-auto border-b border-line bg-white px-2 sm:px-4" role="group" aria-label="Фільтр рейсів">
-        {(Object.keys(FILTERS) as FilterKey[]).map((k) => (
+        {tabs.map((k) => (
           <button
             key={k}
             aria-pressed={filter === k}
             onClick={() => setFilter(k)}
             className={`-mb-px shrink-0 border-b-2 px-3 py-1.5 text-[13px] whitespace-nowrap pointer-coarse:py-2.5 ${filter === k ? "border-teal font-semibold text-teal" : "border-transparent text-neutral-600 hover:text-neutral-900"}`}
           >
-            {FILTERS[k].label} <span className="text-quiet">{tabCount(counts, k) ?? ""}</span>
+            {FILTERS[k].label} <span className="text-quiet">{k === "shipped" ? (filter === k ? list.data?.count ?? "" : "") : tabCount(counts, k) ?? ""}</span>
           </button>
         ))}
       </div>

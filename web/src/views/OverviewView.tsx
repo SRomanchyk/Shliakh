@@ -6,7 +6,7 @@ import Until, { isExpiring } from "@/components/Until";
 import { useApi, withParams } from "@/lib/api";
 import { fmtUah } from "@/lib/format";
 import { useAccess, useSession } from "@/lib/session";
-import type { Driver, Tractor, Trailer } from "@/lib/types";
+import type { Driver, Tractor, Trailer, TripForecast } from "@/lib/types";
 
 function Row({ label, value }: { label: string; value: React.ReactNode }) {
   return (
@@ -30,8 +30,9 @@ function useCount(path: string | null, params: Record<string, string | null> = {
 }
 
 /** Сьогоднішня дата у форматі сервера (YYYY-MM-DD) за місцевим часом. */
-function today(): string {
+function today(offsetDays = 0): string {
   const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
@@ -87,6 +88,10 @@ export default function OverviewView() {
   const shipperLoading = useCount(company.is_shipper ? "trips" : null, { role: "shipper", status: "loading" });
   const shipperToday = useCount(company.is_shipper ? "trips" : null, { role: "shipper", status: "planned", date_from: day, date_to: day });
   const toMe = useCount(company.is_consignee ? "trips" : null, { role: "consignee", status: "in_transit,unloading" });
+  // Склад одержувача бачить заплановані машини лише кількістю, без номерів (хвиля Д-1)
+  const forecast = useApi<TripForecast[]>(company.is_consignee ? "trips/forecast" : null);
+  const forecastOn = (d: string) => (forecast.data ? forecast.data.filter((r) => r.date === d).reduce((n, r) => n + r.trips, 0) : null);
+  const tomorrow = today(1);
   const tractors = useApi<Tractor[]>(company.is_carrier ? "tractors" : null);
   const trailers = useApi<Trailer[]>(company.is_carrier ? "trailers" : null);
   const drivers = useApi<Driver[]>(company.is_carrier ? "drivers" : null);
@@ -195,6 +200,14 @@ export default function OverviewView() {
                   label="Машини до мене"
                   value={toMe.value}
                   hint="у дорозі й на розвантаженні"
+                  href="/cabinet/trips"
+                />
+              )}
+              {company.is_consignee && (
+                <Stat
+                  label="Прогноз до мене: сьогодні / завтра"
+                  value={forecastOn(day)}
+                  hint={`ще не завантажені; завтра — ${forecastOn(tomorrow) ?? "…"}. Номери з'являться після завантаження`}
                   href="/cabinet/trips"
                 />
               )}

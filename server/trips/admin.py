@@ -9,7 +9,7 @@ from django.utils.timezone import localtime
 from orders.models import num
 
 from . import services
-from .models import Dispute, Trip, TripEvent
+from .models import Dispute, SiteReport, Trip, TripEvent
 
 TTN_ROWS = [
     ("Реквізити", lambda t: f"№ {t['number']} від {t['date'][8:10]}.{t['date'][5:7]}.{t['date'][:4]}"),
@@ -419,3 +419,38 @@ class DisputeAdmin(admin.ModelAdmin):
         events = obj.trip.events.order_by("at")
         return format_html_join(mark_safe("<br>"), "{} · {} · {}",
                                 ((_dt(e.at), e.get_kind_display(), e.note) for e in events))
+
+
+@admin.register(SiteReport)
+class SiteReportAdmin(admin.ModelAdmin):
+    """Повідомлення складів (хвиля Д-1): скарги «машина не відповідає ТТН», затримки відвантаження,
+    відмови в прийманні. Оператор бачить автора; перевізник у кабінеті — ні (для скарги)."""
+
+    list_display = ["created_at", "kind", "reason", "trip_link", "company", "role", "reviewed_at"]
+    list_filter = ["kind", ("reviewed_at", admin.EmptyFieldListFilter), "created_at"]
+    search_fields = ["trip__ttn_number", "company__name", "note"]
+    readonly_fields = ["trip", "kind", "reason", "note", "photo_view", "ready_at", "role", "company", "created_by",
+                       "created_at", "reviewed_at"]
+    fields = readonly_fields + ["operator_note"]
+    actions = ["mark_reviewed"]
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    @admin.display(description="рейс")
+    def trip_link(self, obj):
+        return format_html('<a href="{}">{}</a>', reverse("admin:trips_trip_change", args=[obj.trip_id]),
+                           obj.trip.ttn_number)
+
+    @admin.display(description="фото")
+    def photo_view(self, obj):
+        return format_html('<a href="{}" target="_blank">відкрити</a>', obj.photo.url) if obj.photo else "—"
+
+    @admin.action(description="Позначити розглянутими")
+    def mark_reviewed(self, request, qs):
+        from django.utils import timezone
+        n = qs.filter(reviewed_at__isnull=True).update(reviewed_at=timezone.now())
+        self.message_user(request, f"Позначено розглянутими: {n}.", messages.SUCCESS)

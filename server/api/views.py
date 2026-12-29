@@ -152,16 +152,24 @@ class TripViewSet(ScopedViewSet):
     serializer_class = s.TripListSerializer
     detail_serializer_class = s.TripDetailSerializer
 
-    def get_queryset(self):
+    # Який набір показує список: «Рейси» й карта — робочі рейси; ?scope=shipped — історія відправника
+    # «Відвантажено» (машини вже виїхали з його точок). Картка рейсу (detail) — усе, що можна відкрити.
+    LIST_SCOPES = {"shipped": access.shipped_trips}
+
+    def _scoped(self, scope):
         # Набір з access — підзапитом (див. OrderViewSet): так у 5 разів швидше на 3000 рейсів.
-        return Trip.objects.filter(pk__in=access.trips(self.request.user).values("pk")).select_related(
-            "allocation__carrier", "allocation__order__loading_point",
+        return Trip.objects.filter(pk__in=scope(self.request.user).values("pk")).select_related(
+            "allocation__carrier", "allocation__order__customer", "allocation__order__loading_point",
             "allocation__order__unloading_point", "tractor", "trailer", "driver",
         ).order_by("-date", "-seq")
 
+    def get_queryset(self):
+        return self._scoped(access.trips)
+
     def list(self, request, *args, **kwargs):
         params = request.query_params
-        base = filters.filter_trips(self.get_queryset().defer("ttn_data"), params, request.user, with_status=False)
+        scope = self.LIST_SCOPES.get(params.get("scope"), access.working_trips)
+        base = filters.filter_trips(self._scoped(scope).defer("ttn_data"), params, request.user, with_status=False)
         qs = filters.sort_trips(filters.filter_trips(base, params), params)
 
         def serialize(rows):
