@@ -1,7 +1,10 @@
 """Фінанси: замовник (З-5) — фрахт, комісія, резерви; перевізник (Р-4) — виплати й резерв.
 
 Простій понад норму показується окремо: він не входить у резерв (резерв робиться до рейсу)
-і доплачується замовником понад резерв за рахунком на фрахт, без комісії платформи."""
+і доплачується замовником понад резерв за рахунком на фрахт, без комісії платформи.
+
+Переадресація: доплата — погоджена доплата за зміну маршруту й простій на попередній точці показуються
+окремо (redirect) і резервуються окремою сумою (redirect_reserved; кнопка «Зарезервувати доплату»)."""
 
 from decimal import Decimal
 
@@ -28,6 +31,7 @@ TRIPS = Trip.objects.select_related(
 ).prefetch_related(
     "queue_visits",  # черга: простій від слоту без запиту на рейс
     "compensations",  # компенсації — одним запитом
+    "change_requests",  # переадресація: доплата — погоджені зміни маршруту одним запитом
 ).order_by("-date", "-id")
 
 
@@ -60,7 +64,13 @@ def _row(trip: Trip, as_customer: bool, fees: dict | None = None) -> dict:
         "paid_at": paid_at,
         # компенсації (задача 2.7): утримано / до виплати / повернення — лише показ, без руху грошей
         "compensation": compensation.finance_info(trip),
+        # переадресація: доплата — погоджена доплата за зміну маршруту й простій на попередній точці
+        "redirect": a["redirect"],
+        "redirect_reserved": payment.redirect_reserved if payment else Decimal("0.00"),
     }
+    if as_customer:
+        row |= {"redirect_to_reserve": billing.redirect_to_reserve(trip, a["redirect"]),
+                "can_reserve_redirect": billing.can_reserve_redirect(trip)}
     if as_customer:  # плату платформи сплачує замовник; перевізнику вона ні до чого
         row |= {
             "commission": a["commission"],  # плата платформи, грн
@@ -98,9 +108,12 @@ def _section(request, trips, as_customer: bool):
             continue
         a = billing.amounts(t, fees)
         a["frozen"] = billing.frozen(t)
+        payment = billing.payment_of(t)
         if as_customer:
-            payment = billing.payment_of(t)
             a["reserved_amount"] = payment.reserved_amount if payment else None
+        # переадресація: доплата — у резерві й ще не зарезервовано
+        a["redirect_reserved"] = payment.redirect_reserved if payment else Decimal(0)
+        a["redirect_to_reserve"] = max(a["redirect"] - a["redirect_reserved"], Decimal(0))
         computed.append((t, code, a))
     if not computed and not trips.exclude(status=Trip.Status.CANCELLED, payment__isnull=True).exists():
         return None  # у цій ролі грошей ще немає — розділ не показуємо
@@ -114,6 +127,10 @@ def _section(request, trips, as_customer: bool):
             "paid": _sum(items, "total", {billing.PAID}),
             "commission": _sum(items, "commission", {billing.RESERVED, billing.DISPUTE, billing.PAID}),
             "idle": _sum(items, "idle", LIVE),
+            # переадресація: доплата — разом, у резерві, ще треба зарезервувати
+            "redirect": _sum(items, "redirect", LIVE),
+            "redirect_reserved": _sum(items, "redirect_reserved", LIVE),
+            "redirect_awaiting": _sum(items, "redirect_to_reserve", LIVE),
         }
     else:
         totals = {
@@ -122,6 +139,8 @@ def _section(request, trips, as_customer: bool):
             "frozen": _sum(items, "frozen", {billing.DISPUTE}),
             "paid": _sum(items, "freight", {billing.PAID}),
             "idle": _sum(items, "idle", LIVE),
+            "redirect": _sum(items, "redirect", LIVE),  # переадресація: доплата
+            "redirect_reserved": _sum(items, "redirect_reserved", LIVE),
         }
     counts = {code: 0 for code in PAY_STATUSES}
     for code, _ in items:
@@ -161,6 +180,7 @@ def finance(request):
     if data["customer"] and not access.can(request.user, perm.RESERVE):  # резервує керівник або бухгалтер
         for row in data["customer"]["rows"]:
             row["can_reserve"] = False
+            row["can_reserve_redirect"] = False  # переадресація: доплата
     return Response(data)
 
 
@@ -175,10 +195,35 @@ def reserve(request, pk):
     try:
         with transaction.atomic():
             payment = billing.reserve(trip, request.user)
+            extra = (f"; доплата за зміну маршруту {payment.redirect_reserved} грн окремо"
+                     if payment.redirect_reserved else "")  # переадресація: доплата
             log(request.user, "payment_reserved", trip,
                 f"Зарезервовано оплату рейсу ТТН {trip.ttn_number}: {payment.reserved_amount} грн "
-                f"(фрахт і плата платформи {payment.fee_per_t} грн/т)", company=trip.allocation.order.customer)
+                f"(фрахт і плата платформи {payment.fee_per_t} грн/т{extra})", company=trip.allocation.order.customer)
             notify.payment_reserved(trip, payment, billing.amounts(trip)["freight"], request.user)
+    except DjangoValidationError as e:
+        raise ValidationError({"detail": e.messages[0]}) from e
+    trip = TRIPS.get(pk=pk)
+    return Response(_row(trip, True))
+
+
+# --- переадресація: доплата ---------------------------------------------------------------------
+
+@api_view(["POST"])
+def reserve_redirect(request, pk):
+    """Замовник резервує погоджену доплату за зміну маршруту (окремою сумою поверх резерву фрахту)."""
+    access.require_writable(request.user)
+    trip = get_object_or_404(
+        Trip.objects.filter(allocation__order__customer_id__in=access.company_ids(request.user)), pk=pk,
+    )
+    access.require(request.user, perm.RESERVE)
+    try:
+        with transaction.atomic():
+            payment, delta = billing.reserve_redirect(trip, request.user)
+            log(request.user, "payment_reserved", trip,
+                f"Зарезервовано доплату за зміну маршруту рейсу ТТН {trip.ttn_number}: {delta} грн "
+                f"(разом доплати в резерві {payment.redirect_reserved} грн)", company=trip.allocation.order.customer)
+            notify.redirect_reserved(trip, delta, request.user)
     except DjangoValidationError as e:
         raise ValidationError({"detail": e.messages[0]}) from e
     trip = TRIPS.get(pk=pk)

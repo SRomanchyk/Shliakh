@@ -9,6 +9,11 @@
 понад резерв; комісія платформи на простій не нараховується. Ставки договору вже включають ПДВ,
 якщо виставник — платник ПДВ; ПДВ виділяється з суми (20/120).
 
+Переадресація: доплата — погоджена доплата за зміну маршруту й простій на попередній точці теж
+окремими рядками рахунку на фрахт (redirect_lines), з ПДВ, як фрахт; плата платформи від них не
+нараховується. Рахунку-доповнення не треба: маршрут змінюється лише до доставки, а рахунок виставляється
+після неї, тож на момент виставлення всі доплати рейсу вже відомі.
+
 Реквізити платформи — налаштування (змінні середовища), див. PLATFORM_FIELDS. Реквізити обох сторін
 фіксуються знімком у рахунку при виставленні (snapshot_requisites) і далі не змінюються.
 """
@@ -197,14 +202,17 @@ def issue_invoices(trip: Trip) -> list[Invoice]:
             quantity, unit, price = a["freight_weight_t"], "т", trip.allocation.rate
         else:
             quantity, unit, price = Decimal(1), "рейс", trip.allocation.rate
+        # переадресація: доплата — окремі рядки, з ПДВ так само, як фрахт
+        redirect = _redirect_snapshot(trip)
+        extra = idle_sum + redirect["redirect_total"]
         existing[Invoice.Kind.FREIGHT] = _create(
             trip, Invoice.Kind.FREIGHT, carrier, order.customer,
             description=(f"Послуги з перевезення вантажу «{order.cargo_name}» автомобільним транспортом "
                          f"за маршрутом {route}, {ttn}"
                          + (f", договір-заявка № {trip.allocation.contract_number}"
                             if trip.allocation.contract_number else ""))[:500],
-            quantity=quantity, unit=unit, price=price, **idle, total=a["freight"] + idle_sum,
-            vat=vat_of(a["freight"] + idle_sum, carrier.is_vat_payer), vat_payer=carrier.is_vat_payer,
+            quantity=quantity, unit=unit, price=price, **idle, **redirect, total=a["freight"] + extra,
+            vat=vat_of(a["freight"] + extra, carrier.is_vat_payer), vat_payer=carrier.is_vat_payer,
         )
     if Invoice.Kind.COMMISSION not in existing:
         vat_payer = platform_is_vat_payer()
@@ -214,6 +222,15 @@ def issue_invoices(trip: Trip) -> list[Invoice]:
             vat=vat_of(a["commission"], vat_payer), vat_payer=vat_payer,
         )
     return list(existing.values())
+
+
+def _redirect_snapshot(trip: Trip) -> dict:
+    """Переадресація: доплата — рядки для збереження в рахунку (JSON: суми рядками)."""
+    lines_ = services.redirect_lines(trip)
+    total = sum((line["total"] for line in lines_), Decimal("0.00"))
+    stored = [{"description": line["description"], "quantity": str(line["quantity"]), "unit": line["unit"],
+               "price": str(line["price"]), "total": str(line["total"])} for line in lines_]
+    return {"redirect_lines": stored, "redirect_total": total}
 
 
 def _platform_line(a: dict, ttn: str, route: str) -> dict:
@@ -242,7 +259,7 @@ def visible_kinds(trip: Trip, company_ids: set[int]) -> list[str]:
 def lines(invoice: Invoice) -> list[dict]:
     """Рядки рахунку: послуга (фрахт чи комісія) і, якщо є, простій понад норму на завантаженні
     й на вивантаженні."""
-    first = invoice.total - invoice.idle_sum
+    first = invoice.total - invoice.idle_sum - (invoice.redirect_total or Decimal(0))  # переадресація: доплата
     result = [{"description": invoice.description, "quantity": invoice.quantity, "unit": invoice.unit,
                "price": invoice.price, "total": first}]
     for _, prefix, _ in IDLE_POINTS:
@@ -250,6 +267,9 @@ def lines(invoice: Invoice) -> list[dict]:
             result.append({"description": getattr(invoice, f"{prefix}description"),
                            "quantity": getattr(invoice, f"{prefix}hours"), "unit": "год",
                            "price": getattr(invoice, f"{prefix}price"), "total": getattr(invoice, f"{prefix}total")})
+    for line in invoice.redirect_lines or []:  # переадресація: доплата
+        result.append({"description": line["description"], "quantity": Decimal(line["quantity"]),
+                       "unit": line["unit"], "price": Decimal(line["price"]), "total": Decimal(line["total"])})
     return result
 
 
@@ -275,6 +295,8 @@ def document(invoice: Invoice) -> dict:
         "price": invoice.price,
         "lines": lines(invoice),
         "total": invoice.total,
+        "idle_total": invoice.idle_sum,  # переадресація: доплата — для приміток під рахунком
+        "redirect_total": invoice.redirect_total,
         "vat": invoice.vat,
         "vat_payer": invoice.vat_payer,
         "total_in_words": amount_in_words(invoice.total),

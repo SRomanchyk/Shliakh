@@ -359,3 +359,96 @@ def surcharge_text(req: TripChangeRequest) -> str:
         return (f"{num(req.surcharge_rate)} грн/т × {num(surcharge_tonnes(req.trip))} т = "
                 f"{num(req.surcharge_amount)} грн з ПДВ")
     return f"{num(req.surcharge_rate)} грн за рейс з ПДВ"
+
+
+# --- Пропозиція складу змінити маршрут (розділ 2.2; рішення 29.12.2026) ----------------------------
+# Одержувач чи відправник пропонує замовнику; запит перевізнику подає вже замовник (з підставленими даними).
+
+def proposal_modes(trip: Trip, side: str) -> list[str]:
+    """Що може запропонувати сторона: одержувач — іншу точку вивантаження чи іншого одержувача; відправник —
+    те саме, а до виїзду машини — й іншу свою точку завантаження."""
+    if trip.status not in ROUTE_STATUSES:
+        return []
+    modes = ["redirect", "relocate_unloading"]
+    if side == "shipper" and trip.status in LOADING_STATUSES and trip.departed_loading_at is None:
+        modes.append("relocate_loading")
+    return modes
+
+
+@transaction.atomic
+def propose_route(trip: Trip, company, side: str, *, kind: str, stage: str, point: Point, reason: str,
+                  consignee: Company | None = None, user=None):
+    """Склад пропонує замовнику змінити маршрут. Рейс не змінюється, перевізник нічого не отримує."""
+    from .proposal_models import TripRouteProposal as TP
+
+    trip = Trip.objects.select_for_update().get(pk=trip.pk)
+    if side not in TP.Side.values:
+        raise ValidationError("Запропонувати зміну маршруту може відправник або одержувач рейсу.")
+    if kind not in R.ROUTE_KINDS:
+        raise ValidationError("Невідомий вид зміни маршруту.")
+    if kind == R.Kind.REDIRECT:
+        stage = R.Stage.UNLOADING
+    mode = "redirect" if kind == R.Kind.REDIRECT else f"relocate_{stage}"
+    modes = proposal_modes(trip, side)
+    if not modes:
+        raise ValidationError(f"Змінити маршрут уже не можна: рейс «{trip.get_status_display()}».")
+    if mode not in modes:
+        raise ValidationError("Іншу точку завантаження може запропонувати лише відправник і лише до виїзду машини.")
+    reason = _clean(reason)
+    if len(reason) < 3:
+        raise ValidationError("Вкажіть причину — замовник побачить її в сповіщенні.")
+    _check_point(point, stage)
+    old_point = trip.cur_loading_point if stage == R.Stage.LOADING else trip.cur_unloading_point
+    if point.pk == old_point.pk:
+        raise ValidationError("Це та сама точка, що й зараз.")
+    if kind == R.Kind.REDIRECT:
+        if consignee is None:
+            raise ValidationError("Оберіть нового вантажоодержувача.")
+        if consignee.pk == trip.cur_consignee_id:
+            raise ValidationError("Одержувач той самий — оберіть «інша точка того самого одержувача».")
+        if not consignee.is_consignee or consignee.blocked_at is not None:
+            raise ValidationError(f"{consignee} не може бути вантажоодержувачем на платформі.")
+    else:
+        consignee = None
+    if TP.objects.filter(trip=trip, company=company, state=TP.State.OPEN).exists():
+        raise ValidationError("Ваша попередня пропозиція за цим рейсом ще чекає рішення замовника.")
+    proposal = TP.objects.create(trip=trip, company=company, side=side, proposed_by=user, kind=kind, stage=stage,
+                                 new_point=point, new_consignee=consignee, reason=reason[:500])
+    log(user, "route_proposed", proposal, f"Пропозиція замовнику: {proposal.get_kind_display().lower()} рейсу "
+        f"{trip.ttn_number} — {point.name}. Причина: {proposal.reason}"[:300], company=company)
+    notify.route_proposed(proposal, actor=user)
+    return proposal
+
+
+def _open_proposal(proposal):
+    from .proposal_models import TripRouteProposal as TP
+
+    proposal = TP.objects.select_for_update().get(pk=proposal.pk)
+    if not proposal.is_open:
+        raise ValidationError("Цю пропозицію вже опрацьовано.")
+    return proposal
+
+
+@transaction.atomic
+def dismiss_proposal(proposal, user=None, note: str = "", now=None):
+    """Замовник відхиляє пропозицію складу (з коментарем або без) — автору сповіщення."""
+    proposal = _open_proposal(proposal)
+    proposal.state = proposal.State.DISMISSED
+    proposal.answered_at, proposal.answered_by = now or timezone.now(), user
+    proposal.answer_note = _clean(note)[:500]
+    proposal.save()
+    log(user, "route_proposal_dismissed", proposal, f"Відхилено пропозицію {proposal.company} змінити маршрут "
+        f"рейсу {proposal.trip.ttn_number}", company=proposal.trip.order.customer)
+    notify.route_proposal_answered(proposal, actor=user)
+    return proposal
+
+
+def use_proposal(proposal, req: TripChangeRequest, user=None, now=None):
+    """Замовник подав запит перевізнику за пропозицією складу (в тій самій транзакції, що й запит)."""
+    proposal = _open_proposal(proposal)
+    proposal.state = proposal.State.USED
+    proposal.request = req
+    proposal.answered_at, proposal.answered_by = now or timezone.now(), user
+    proposal.save()
+    notify.route_proposal_answered(proposal, actor=user)
+    return proposal

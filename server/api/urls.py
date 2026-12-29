@@ -65,6 +65,8 @@ urlpatterns = [
     path("company-documents/<int:pk>/file/", company_views.document_file, name="company-document-file"),
     path("finance/", finance_views.finance, name="finance"),
     path("trips/<int:pk>/reserve/", finance_views.reserve, name="trip-reserve"),
+    # переадресація: доплата — додатковий резерв доплати за зміну маршруту
+    path("trips/<int:pk>/reserve-redirect/", finance_views.reserve_redirect, name="trip-reserve-redirect"),
     # Рахунки, відгуки, страхування (агент 1, хвиля Б)
     path("trips/<int:pk>/invoices/", invoice_views.trip_invoices, name="trip-invoices"),
     path("trips/<int:pk>/invoices/<slug:kind>/", invoice_views.trip_invoice, name="trip-invoice"),
@@ -101,6 +103,9 @@ urlpatterns = [
     path("trips/<int:pk>/changes/", change_views.trip_changes, name="trip-changes"),
     # переадресація: додаткова угода до договору-заявки (до загального шляху дій — щоб не перехопив slug)
     path("trip-changes/<int:pk>/addendum/", change_views.addendum, name="trip-change-addendum"),
+    # переадресація: доплата — пропозиція складу змінити маршрут і рішення замовника щодо неї
+    path("trips/<int:pk>/route-proposals/", change_views.propose_route, name="trip-route-propose"),
+    path("route-proposals/<int:pk>/dismiss/", change_views.dismiss_proposal, name="route-proposal-dismiss"),
     path("trip-changes/<int:pk>/<slug:action>/", change_views.change_action, name="trip-change-action"),
     path("trips/<int:pk>/share/", share_views.trip_share, name="trip-share"),
     path("trip-events/<int:pk>/photo/", media_views.trip_event_photo, name="trip-event-photo"),

@@ -9,6 +9,8 @@
   є договір-заявка;
 - перевізник бачить замовника, відправника й одержувача тих замовлень, де має договір-заявку.
   Інші перевізники того самого замовлення йому не контрагенти (це конкуренти).
+- переадресація: новий одержувач рейсу — контрагент замовника, перевізника й відправника (з ним є рейс),
+  а він бачить їх; старий одержувач лишається контрагентом за замовленням.
 
 Чернетки не рахуються: їх бачить лише замовник. Чужа компанія без спільних угод для
 користувача не існує — і в списку, і за прямим посиланням (404).
@@ -95,17 +97,31 @@ def _links(user) -> tuple[dict[int, Link], dict, dict]:
     trips = {t["id"]: t for t in access.trips(user).exclude(status=Trip.Status.CANCELLED).values(
         "id", "ttn_number", "date", "status", "allocation__carrier_id", "allocation__order_id",
         "allocation__order__customer_id", "allocation__order__shipper_id", "allocation__order__consignee_id",
+        "consignee_override_id",  # переадресація: новий одержувач рейсу
     )}
     for tid, t in trips.items():
-        sides = {t["allocation__order__customer_id"], t["allocation__order__shipper_id"],
-                 t["allocation__order__consignee_id"]}
+        # переадресація: одержувач рейсу — новий, якщо рейс переадресовано (рішення 29.12.2026: новий
+        # одержувач — контрагент замовника й перевізника, бо з ним є рейс)
+        consignee = t["consignee_override_id"] or t["allocation__order__consignee_id"]
+        by_role = {CUSTOMER: t["allocation__order__customer_id"], SHIPPER: t["allocation__order__shipper_id"],
+                   CONSIGNEE: consignee}
+        sides = set(by_role.values())
         partners = set(sides)
         if sides & ids:  # я — сторона вантажу: бачу й перевізника рейсу
             partners.add(t["allocation__carrier_id"])
+            by_role[CARRIER] = t["allocation__carrier_id"]
         for company_id in partners - ids:
             link = links.get(company_id)
-            if link is None:  # без ролі в замовленні сюди не потрапляє, але про всяк випадок
-                continue
+            if link is None:
+                # з'явився лише в рейсі (переадресація): роль — за рейсом, без замовлення
+                roles = [r for r, cid in by_role.items() if cid == company_id]
+                if not roles or not t["consignee_override_id"]:
+                    continue
+                for r in roles:
+                    add(company_id, r)
+                link = links[company_id]
+            elif t["consignee_override_id"] == company_id:
+                link.roles.add(CONSIGNEE)
             link.trips.add(tid)
             if link.last_trip is None or t["date"] > link.last_trip:
                 link.last_trip = t["date"]

@@ -877,3 +877,5 @@ class TripChangeRequest(models.Model):
 
 # Компенсації недовозів і пошкоджень (задача 2.7) — модель в окремому файлі
 from .compensation_models import Compensation  # noqa: E402,F401
+# переадресація: доплата — пропозиції складу змінити маршрут (кнопка «Запропонувати переадресацію»)
+from .proposal_models import TripRouteProposal  # noqa: E402,F401

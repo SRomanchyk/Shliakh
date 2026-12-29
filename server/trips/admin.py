@@ -491,3 +491,21 @@ class CompensationAdmin(admin.ModelAdmin):
 
     def has_change_permission(self, request, obj=None):
         return False
+
+# переадресація: доплата — пропозиції складу змінити маршрут (оператор лише переглядає)
+from .proposal_models import TripRouteProposal  # noqa: E402
+
+
+@admin.register(TripRouteProposal)
+class TripRouteProposalAdmin(admin.ModelAdmin):
+    list_display = ["created_at", "trip", "kind", "company", "side", "state", "answered_at"]
+    list_filter = ["kind", "state", "side"]
+    search_fields = ["trip__ttn_number", "company__name", "reason"]
+    list_select_related = ["trip", "company"]
+    readonly_fields = [f.name for f in TripRouteProposal._meta.fields]
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False

@@ -107,7 +107,8 @@ def trips_report(request) -> Export:
     # ті самі рейси, що на екрані: «Рейси» — робочі, ?scope=shipped — історія відправника «Відвантажено»
     scope = access.shipped_trips if request.query_params.get("scope") == "shipped" else access.working_trips
     qs = filter_trips(scope(user), request.query_params, user).select_related(*TRIP_RELATED)
-    qs = qs.order_by("-date", "ttn_number")
+    # переадресація: доплата — погоджені зміни маршруту для billing.amounts пачкою
+    qs = qs.prefetch_related("change_requests").order_by("-date", "ttn_number")
     money = _sees_money(user)
     cols = [
         Col("ТТН", width=16), Col("Дата", DATE), Col("Замовлення", INT), Col("Вантаж"), Col("Звідки", width=24),
@@ -165,7 +166,8 @@ def finance_report(request) -> Export:
     ids = access.company_ids(user)
     qs = Trip.objects.filter(Q(allocation__order__customer_id__in=ids) | Q(allocation__carrier_id__in=ids))
     qs = filter_trips(qs, request.query_params, request.user).select_related(*TRIP_RELATED)
-    qs = qs.prefetch_related("invoices").order_by("-date", "ttn_number")
+    # переадресація: доплата — погоджені зміни маршруту для billing.amounts пачкою
+    qs = qs.prefetch_related("invoices", "change_requests").order_by("-date", "ttn_number")
     payments = [s for s in (request.query_params.get("payment") or "").split(",") if s]
     if set(payments) - set(billing.STATUS_DISPLAY):
         raise ValidationError({"detail": "Невідомий стан оплати."})
@@ -178,6 +180,8 @@ def finance_report(request) -> Export:
         Col("Зарезервовано, грн", UAH), Col("Дата резерву", DATETIME), Col("Стан оплати", width=20),
         Col("Дата виплати", DATETIME), Col("Рахунки", width=24),
         Col("Заморожено за спором, грн", UAH),
+        # переадресація: доплата — погоджена доплата за зміну маршруту й простій на попередній точці
+        Col("Доплата за зміну маршруту, грн", UAH), Col("Доплату зарезервовано, грн", UAH),
     ]
 
     def rows():
@@ -203,6 +207,7 @@ def finance_report(request) -> Export:
                 payment.reserved_amount if payment and as_customer else "",  # перевізнику — лише стан і дата
                 payment.reserved_at if payment else None, billing.status_display(t, code), paid_at, numbers,
                 billing.frozen(t) if code == billing.DISPUTE else "",
+                a["redirect"], payment.redirect_reserved if payment else "",  # переадресація: доплата
             ]
 
     return Export("finansy", [Sheet("Фінанси", cols, rows())])
@@ -245,6 +250,8 @@ def invoices_report(request) -> Export:
         Col("ЄДРПОУ виставника", width=12), Col("Платник", width=28), Col("ЄДРПОУ платника", width=12),
         Col("ТТН", width=16), Col("Замовлення", INT), Col("Сума, грн", UAH), Col("у т. ч. ПДВ, грн", UAH),
         Col("Без ПДВ, грн", UAH), Col("Платник ПДВ", width=9),
+        # переадресація: доплата — частина суми рахунку на фрахт
+        Col("у т. ч. доплата за зміну маршруту, грн", UAH),
     ]
 
     def rows():
@@ -257,6 +264,7 @@ def invoices_report(request) -> Export:
                 issuer.get("code") or (i.issuer.code if i.issuer_id else ""),
                 payer.get("name") or i.payer, payer.get("code") or i.payer.code, i.trip.ttn_number,
                 i.trip.allocation.order.number, i.total, i.vat, i.total - i.vat, i.vat_payer,
+                i.redirect_total,  # переадресація: доплата
             ]
 
     return Export("rakhunky", [Sheet("Рахунки", cols, rows())])

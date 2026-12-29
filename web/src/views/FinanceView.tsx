@@ -44,6 +44,11 @@ type Row = {
   can_reserve?: boolean;
   /** Компенсації (задача 2.7): утримано / до виплати — лише показ. */
   compensation?: CompensationFinance | null;
+  /** переадресація: доплата — погоджена доплата за зміну маршруту й простій на попередній точці (без плати платформи) */
+  redirect: number;
+  redirect_reserved: number;
+  redirect_to_reserve?: number;
+  can_reserve_redirect?: boolean;
 };
 /** Розділ однієї сторони. totals і counts — по всіх рейсах фільтра (дати, пошук), а не лише по сторінці. */
 type Section = { rows: Row[]; totals: Record<string, number>; counts: Record<string, number>; count: number };
@@ -143,6 +148,11 @@ export default function FinanceView() {
             <Tile label="Виплачено перевізникам" value={fmtUah(t.paid ?? 0)} hint="разом із платою платформи" />
             <Tile label={`Плата платформи ${fee} грн/т`} value={fmtUah(t.commission ?? 0)} hint={feeHint} />
             <Tile label="Простої понад норму" value={fmtUah(t.idle ?? 0)} hint="доплата понад резерв, без плати платформи" />
+            {/* переадресація: доплата */}
+            {Number(t.redirect ?? 0) > 0 && (
+              <Tile label="Доплати за зміну маршруту" value={fmtUah(t.redirect ?? 0)}
+                hint={Number(t.redirect_awaiting ?? 0) > 0 ? `ще зарезервувати ${fmtUah(t.redirect_awaiting)}` : "усе в резерві; без плати платформи"} />
+            )}
           </div>
         ) : (
           <div className="flex flex-wrap gap-3">
@@ -150,6 +160,9 @@ export default function FinanceView() {
             <Tile label="У резерві" value={fmtUah(t.reserved ?? 0)} hint="гроші гарантовано, виплата після приймання" />
             <Tile label="Виплачено" value={fmtUah(t.paid ?? 0)} hint="фрахт повністю, без утримань" />
             <Tile label="Простої понад норму" value={fmtUah(t.idle ?? 0)} hint="замовник доплачує за рахунком на фрахт" />
+            {Number(t.redirect ?? 0) > 0 && (
+              <Tile label="Доплати за зміну маршруту" value={fmtUah(t.redirect ?? 0)} hint={`у резерві ${fmtUah(t.redirect_reserved ?? 0)}`} />
+            )}
           </div>
         )}
 
@@ -160,6 +173,8 @@ export default function FinanceView() {
           Банк поки імітується: резерв — кнопкою, без реального переказу. Сума за тонну перераховується за вагою на вивантаженні.
           {" "}Простій понад норму в резерв не входить (резерв робиться до рейсу): {asCustomer ? "ви доплачуєте" : "замовник доплачує"} його
           окремим рядком у рахунку на фрахт, плата платформи на простій не нараховується.
+          {" "}Доплата за переадресацію чи переїзд і простій на попередній точці — окремими рядками в рахунку на фрахт; вони
+          резервуються окремою сумою (разом із фрахтом або кнопкою «Зарезервувати доплату»), плата платформи на них не нараховується.
         </p>
 
         <div className="sheet overflow-x-auto">
@@ -176,6 +191,7 @@ export default function FinanceView() {
                   <th className="num">Ставка</th>
                   <th className="num">Фрахт</th>
                   <th className="num">Простій</th>
+                  <th className="num" title="переадресація чи переїзд: доплата й простій на попередній точці">Зміна маршруту</th>
                   {asCustomer && <th className="num">Плата платформи</th>}
                   {asCustomer && <th className="num">До сплати</th>}
                   <th>Оплата</th>
@@ -203,12 +219,26 @@ export default function FinanceView() {
                         <div className="text-[11px] text-quiet">{fmtHours(r.idle_hours)}{!r.idle_final && ", ще не остаточно"}</div>
                       )}
                     </td>
+                    {/* переадресація: доплата */}
+                    <td className="num whitespace-nowrap" title="доплата за зміну маршруту; окремий рядок у рахунку на фрахт">
+                      {Number(r.redirect) > 0 ? fmtUah(r.redirect) : <span className="text-quiet">—</span>}
+                      {Number(r.redirect) > 0 && (
+                        <div className="text-[11px] text-quiet">
+                          {Number(r.redirect_reserved) >= Number(r.redirect) ? "у резерві"
+                            : Number(r.redirect_reserved) > 0 ? `у резерві ${fmtUah(r.redirect_reserved)}` : "не зарезервовано"}
+                        </div>
+                      )}
+                    </td>
                     {asCustomer && <td className="num whitespace-nowrap">{fmtUah(r.commission ?? 0)}</td>}
                     {asCustomer && (
                       <td className="num whitespace-nowrap font-semibold">
                         {fmtUah(r.total ?? 0)}
                         {r.reserved_amount != null && r.reserved_amount !== r.total && (
                           <div className="text-[11px] font-normal text-quiet">резерв {fmtUah(r.reserved_amount)}</div>
+                        )}
+                        {/* переадресація: доплата резервується разом із фрахтом, але окремою сумою */}
+                        {r.reserved_amount == null && Number(r.redirect) > 0 && (
+                          <div className="text-[11px] font-normal text-quiet">+ доплата {fmtUah(r.redirect)} у резерв окремо</div>
                         )}
                       </td>
                     )}
@@ -256,6 +286,18 @@ export default function FinanceView() {
                               onClick={() => action.run(`trips/${r.id}/reserve`)}
                             >
                               Зарезервувати
+                            </button>
+                          </CanDo>
+                        )}
+                        {r.can_reserve_redirect && (
+                          <CanDo hide>
+                            <button
+                              className="btn"
+                              disabled={action.busy}
+                              title="Додатковий резерв погодженої доплати за зміну маршруту (імітація банку)"
+                              onClick={() => action.run(`trips/${r.id}/reserve-redirect`)}
+                            >
+                              Зарезервувати доплату {fmtUah(r.redirect_to_reserve ?? 0)}
                             </button>
                           </CanDo>
                         )}
