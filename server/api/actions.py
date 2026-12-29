@@ -18,6 +18,7 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 
 from audit.services import log
+from billing import tariffs
 from companies import roles as perm
 from companies.models import Company
 from fleet.models import BodyType, LicenseCategory, Trailer, catalog_entries
@@ -185,6 +186,7 @@ def create_order(request):
         if data.get("publish"):
             order_services.publish(order)
             _log_published(request.user, order)
+            tariffs.grant_welcome(order, request.user)  # пільговий перший місяць новому замовнику
     return Response(s.OrderDetailSerializer(order, context={"request": request}).data, status=status.HTTP_201_CREATED)
 
 
@@ -211,6 +213,7 @@ def publish_order(request, pk):
     with transaction.atomic():
         order_services.publish(order)
         _log_published(request.user, order)
+        tariffs.grant_welcome(order, request.user)  # пільговий перший місяць новому замовнику
     return Response({"ok": True})
 
 

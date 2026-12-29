@@ -44,7 +44,8 @@ type Row = {
 };
 /** Розділ однієї сторони. totals і counts — по всіх рейсах фільтра (дати, пошук), а не лише по сторінці. */
 type Section = { rows: Row[]; totals: Record<string, number>; counts: Record<string, number>; count: number };
-type Finance = { fee_per_t: number; customer: Section | null; carrier: Section | null };
+/** fee_per_t — ставка для вашої компанії на сьогодні; fee_until/fee_note — якщо діє індивідуальний тариф (пільга). */
+type Finance = { fee_per_t: number; fee_until: string | null; fee_note: string; customer: Section | null; carrier: Section | null };
 
 const pickSection = (d: Finance) => {
   const s = d.customer ?? d.carrier;
@@ -96,6 +97,8 @@ export default function FinanceView() {
     Object.entries(c).reduce((sum, [code, n]) => (!PAY[k] || PAY[k]!.includes(code) ? sum + n : sum), 0);
   const rows = list.rows;
   const fee = fmtNum(data.fee_per_t);
+  const until = data.fee_until ? ` по ${fmtDate(data.fee_until)}` : "";
+  const feeHint = data.fee_note ? `${data.fee_note}${until}` : "у резерві й виплачених";
 
   return (
     <>
@@ -133,7 +136,7 @@ export default function FinanceView() {
             <Tile label="Потрібно зарезервувати" value={fmtUah(t.awaiting ?? 0)} hint="фрахт + плата платформи за планом" />
             <Tile label="У резерві" value={fmtUah(t.reserved ?? 0)} hint="виплатиться після приймання" />
             <Tile label="Виплачено перевізникам" value={fmtUah(t.paid ?? 0)} hint="разом із платою платформи" />
-            <Tile label={`Плата платформи ${fee} грн/т`} value={fmtUah(t.commission ?? 0)} hint="у резерві й виплачених" />
+            <Tile label={`Плата платформи ${fee} грн/т`} value={fmtUah(t.commission ?? 0)} hint={feeHint} />
             <Tile label="Простої понад норму" value={fmtUah(t.idle ?? 0)} hint="доплата понад резерв, без плати платформи" />
           </div>
         ) : (
@@ -147,7 +150,7 @@ export default function FinanceView() {
 
         <p className="text-[12px] text-quiet">
           {asCustomer
-            ? `Оплата кожного рейсу резервується до підтвердження доставки. Перевізник отримує фрахт після підпису акта одержувачем; плата платформи — ${fee} грн за тонну ваги рейсу понад фрахт. `
+            ? `Оплата кожного рейсу резервується до підтвердження доставки. Перевізник отримує фрахт після підпису акта одержувачем; плата платформи — ${fee} грн за тонну ваги рейсу понад фрахт${data.fee_note ? ` (${data.fee_note.toLowerCase()}${until}; ставка фіксується в момент резерву)` : ""}. `
             : "Замовник резервує оплату кожного рейсу заздалегідь; гроші надходять вам, щойно одержувач підпише акт приймання. "}
           Банк поки імітується: резерв — кнопкою, без реального переказу. Сума за тонну перераховується за вагою на вивантаженні.
           {" "}Простій понад норму в резерв не входить (резерв робиться до рейсу): {asCustomer ? "ви доплачуєте" : "замовник доплачує"} його

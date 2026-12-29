@@ -90,6 +90,8 @@ def load_demo(Territory) -> int:
 
 # Категорії в офіційному файлі — кириличні літери; у базі — латинські двійники (стабільні коди)
 CATEGORY_FROM_FILE = {"О": "O", "К": "K", "Р": "P", "Н": "H", "М": "M", "Т": "T", "Х": "X", "С": "C", "В": "B"}
+# Файл від 07.07.2026 уже пише категорії латиницею — приймаємо обидва варіанти
+CATEGORY_FROM_FILE.update({latin: latin for latin in CATEGORY_FROM_FILE.values()})
 LEVEL_HEADERS = ["перший", "другий", "третій", "четвертий", "додатковий"]
 CODE_RE = re.compile(r"^UA\d{17}$")
 

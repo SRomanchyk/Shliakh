@@ -125,6 +125,7 @@ def trips_report(request) -> Export:
                  Col("Простій разом, грн", UAH)]
 
     def rows():
+        fees = {}  # ставки плати платформи на цей звіт (один запит на замовника)
         for t in qs.iterator(chunk_size=CHUNK):
             o = t.allocation.order
             idle = idle_time(t)
@@ -138,7 +139,7 @@ def trips_report(request) -> Export:
             ]
             if money:
                 if access.sees_freight_price(user, o, t.allocation):
-                    a = billing.amounts(t)
+                    a = billing.amounts(t, fees)
                     row += [t.allocation.rate, o.rate_suffix, a["freight"], idle["loading"]["amount"],
                             idle["unloading"]["amount"], idle["amount"]]
                 else:
@@ -180,6 +181,7 @@ def finance_report(request) -> Export:
     ]
 
     def rows():
+        fees = {}  # ставки плати платформи на цей звіт (один запит на замовника)
         # prefetch_related з iterator працює шматками (chunk_size): рахунки підвантажуються пачкою
         for t in qs.iterator(chunk_size=CHUNK):
             code, paid_at = billing.status(t)
@@ -187,7 +189,7 @@ def finance_report(request) -> Export:
                 continue
             o = t.allocation.order
             as_customer = o.customer_id in ids
-            a = billing.amounts(t)
+            a = billing.amounts(t, fees)
             payment = billing.payment_of(t)
             kinds = visible_kinds(t, ids)
             numbers = ", ".join(i.number for i in sorted(t.invoices.all(), key=lambda i: i.kind != Invoice.Kind.FREIGHT)

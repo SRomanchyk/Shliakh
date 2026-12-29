@@ -3,6 +3,8 @@
 from decimal import Decimal
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.core.validators import MinValueValidator
 from django.db import models
 
 from trips.models import Trip
@@ -116,3 +118,40 @@ class Invoice(models.Model):
     def idle_sum(self) -> Decimal:
         """Простій разом (завантаження й вивантаження)."""
         return (self.idle_total or Decimal(0)) + (self.unloading_idle_total or Decimal(0))
+
+
+class CompanyTariff(models.Model):
+    """Індивідуальна плата платформи для замовника на період «з … по …» (рішення 29.12.2026).
+
+    Поза періодами діє загальна ставка PLATFORM_FEE_PER_T. Пільговий перший місяць (0 грн/т)
+    створюється сам, коли нова компанія вперше публікує замовлення (welcome=True); інші тарифи —
+    домовленості з клієнтами — вносить оператор в адмінці. Якщо періоди перетинаються, діє той,
+    що почався пізніше. Ставка фіксується в резерві рейсу, тож зміна тарифу не чіпає зарезервовані рейси.
+    """
+
+    company = models.ForeignKey("companies.Company", on_delete=models.CASCADE, related_name="tariffs",
+                                verbose_name="компанія")
+    fee_per_t = models.DecimalField("плата платформи, грн/т", max_digits=8, decimal_places=2,
+                                    validators=[MinValueValidator(Decimal(0))])
+    valid_from = models.DateField("діє з")
+    valid_to = models.DateField("діє по (включно)", null=True, blank=True, help_text="Порожньо — без кінця")
+    welcome = models.BooleanField("пільговий перший місяць", default=False, editable=False)
+    note = models.CharField("примітка", max_length=200, blank=True)
+    created_at = models.DateTimeField("створено", auto_now_add=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+",
+        verbose_name="хто вніс",
+    )
+
+    class Meta:
+        verbose_name = "тариф компанії"
+        verbose_name_plural = "тарифи компаній"
+        ordering = ["company", "-valid_from", "-id"]
+
+    def __str__(self):
+        until = f" по {self.valid_to:%d.%m.%Y}" if self.valid_to else ""
+        return f"{self.company}: {self.fee_per_t} грн/т з {self.valid_from:%d.%m.%Y}{until}"
+
+    def clean(self):
+        if self.valid_to and self.valid_from and self.valid_to < self.valid_from:
+            raise ValidationError({"valid_to": "Кінець періоду не може бути раніше за початок."})
