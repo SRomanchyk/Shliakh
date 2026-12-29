@@ -140,22 +140,60 @@ def _trip_parties(trip):
     return [o.customer, trip.allocation.carrier, o.shipper, o.consignee]
 
 
+def _date(value) -> str:
+    from django.utils import timezone
+    return timezone.localtime(value).strftime("%d.%m.%Y") if value else ""
+
+
 def dispute_opened(dispute, actor=None):
-    """Відкрито спір → усім учасникам рейсу."""
+    """Відкрито спір → усім учасникам рейсу; другій стороні — строк відповіді. Суми в тексті немає:
+    сповіщення бачать і посади без доступу до сум (диспетчер)."""
     trip = dispute.trip
     notify_companies(_trip_parties(trip), K.DISPUTE_OPENED,
                      f"Відкрито спір за рейсом ТТН {trip.ttn_number}: {dispute.get_reason_display().lower()} "
-                     f"({dispute.opened_company}). Рішення ухвалить оператор платформи.",
+                     f"({dispute.opened_company}). Відповідає {dispute.respondent_company} — до "
+                     f"{_date(dispute.response_due_at)}; без відповіді спір перейде до оператора. Рейс триває.",
                      _trip_link(trip), exclude=actor)
 
 
-def dispute_decided(dispute):
-    """Рішення оператора за спором → усім учасникам рейсу."""
+def dispute_changed(dispute, actor=None):
+    """Відповідь сторони, передача оператору, прийняття чи заперечення рішення, закриття → усім
+    учасникам рейсу."""
     trip = dispute.trip
-    verdict = "відхилено" if dispute.state == dispute.State.REJECTED else "вирішено"
+    S = dispute.State
+    head = f"Спір за рейсом ТТН {trip.ttn_number} ({dispute.get_reason_display().lower()})"
+    if dispute.state == S.SETTLED:
+        text, kind = f"{head} врегульовано: {dispute.responded_company} погодилася з вимогою.", K.DISPUTE_DECIDED
+    elif dispute.state == S.ESCALATED:
+        text, kind = f"{head} передано оператору платформи: {dispute.get_escalation_reason_display().lower()}.", \
+            K.DISPUTE_OPENED
+    elif dispute.state == S.OBJECTED:
+        text, kind = (f"{head}: {dispute.objected_company} не прийняла рішення оператора. Спір на платформі "
+                      "закрито; далі сторони вирішують самостійно."), K.DISPUTE_DECIDED
+    elif dispute.state in (S.RESOLVED, S.REJECTED):
+        verdict = "вимогу відхилено" if dispute.state == S.REJECTED else "вимогу задоволено"
+        text, kind = f"{head} закрито — рішення оператора прийнято ({verdict}).", K.DISPUTE_DECIDED
+    else:
+        return
+    notify_companies(_trip_parties(trip), kind, text, _trip_link(trip), exclude=actor)
+
+
+def dispute_decided(dispute):
+    """Рекомендаційне рішення оператора → усім учасникам рейсу; сторони договору можуть заперечити
+    у строк (ПС-9)."""
+    trip = dispute.trip
+    verdict = "вимогу відхилено" if dispute.decision_rejects else "вимогу вирішено на користь заявника"
     notify_companies(_trip_parties(trip), K.DISPUTE_DECIDED,
-                     f"Спір за рейсом ТТН {trip.ttn_number} {verdict}: {dispute.resolution}",
+                     f"Рішення оператора за спором (ТТН {trip.ttn_number}): {verdict}. Заперечити можна до "
+                     f"{_date(dispute.acceptance_due_at)}, інакше рішення вважається прийнятим. {dispute.resolution}",
                      _trip_link(trip))
+
+
+def incident_cleared(trip, actor=None):
+    """Диспетчер зняв позначку «Інцидент» → замовнику й перевізнику (як і сповіщення про ДТП/поломку)."""
+    notify_companies([trip.allocation.carrier, trip.order.customer], K.INCIDENT,
+                     f"Рейс ТТН {trip.ttn_number} (машина {trip.tractor.plate}) продовжується: інцидент знято.",
+                     _trip_link(trip), exclude=actor)
 
 
 def payment_reserved(trip, payment, freight, actor=None):

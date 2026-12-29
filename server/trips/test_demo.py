@@ -129,7 +129,7 @@ class ResetDemoTests(TestCase):
                                                 legal_address="м. Київ", is_carrier=True)
         rehearsal_user = User.objects.create_user(email="new.carrier@demo-agro.example", password="x")
         Membership.objects.create(user=rehearsal_user, company=self.rehearsal, position="director", is_admin=True)
-        Trip.objects.filter(ttn_number="1042/09").update(status=S.DISPUTE)
+        Trip.objects.filter(ttn_number="1042/09").update(status=S.CANCELLED)
 
     def test_reset_keeps_operator_and_real_company(self):
         quiet("reset_demo", day=SHOW.isoformat(), yes=True)
@@ -153,7 +153,7 @@ class ResetDemoTests(TestCase):
         with mock.patch("builtins.input", return_value="ні"):
             quiet("reset_demo")
         self.assertTrue(Company.objects.filter(code="99000202").exists())
-        self.assertEqual(Trip.objects.get(ttn_number="1042/09").status, S.DISPUTE)
+        self.assertEqual(Trip.objects.get(ttn_number="1042/09").status, S.CANCELLED)
 
     def test_refuses_mixed_order(self):
         """Справжня компанія замовила перевезення з демо-точки — нічого не видаляємо."""

@@ -77,7 +77,11 @@ export function TripIdle({ idle }: { idle: Idle }) {
           <tbody>
             {rows.map(([label, p]) => (
               <tr key={label}>
-                <td>{label}</td>
+                <td>
+                  {label}
+                  {/* ПС-17: простій рахується як звичайно, але видно, що стоянка припала на тривогу */}
+                  {p.air_alert && <div className="text-[11px] font-semibold text-red-700">під час повітряної тривоги</div>}
+                </td>
                 <td className="text-[12px]">{pointTerms(p.free_hours, p.rate)}</td>
                 <td>{fmtDateTime(p.arrived_at)}</td>
                 <td>{fmtDateTime(p.departed_at)}</td>

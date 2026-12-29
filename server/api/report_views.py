@@ -12,14 +12,14 @@ counterparties — контрагенти, points — мої точки. Хто 
 
 Фільтри (параметри адреси): status — статуси через кому; date_from, date_to — РРРР-ММ-ДД (рейси —
 дата рейсу, рахунки — дата рахунку, замовлення — період перетинається); q — пошук, як на екрані;
-role — моя роль (customer, carrier, shipper, consignee). Фінанси: payment — стан оплати
+role — моя роль (customer, carrier, shipper, consignee). Рейси: dispute=1 — лише зі спором
+(позначка рейсу), incident=1 — з позначкою «Інцидент». Фінанси: payment — стан оплати
 (awaiting, reserved, dispute, paid, refund). Рахунки: kind — freight або commission.
 Формат: format=xlsx (типово) або csv; для автопарку в CSV — sheet=tractors|trailers|drivers|
 assignments|couplings (CSV має лише один аркуш).
 """
 
-from django.db.models import Count, OuterRef, Q, Subquery
-from django.db.models.functions import Coalesce
+from django.db.models import Q
 from django.http import Http404
 from django.utils import timezone
 from django.utils.dateparse import parse_date
@@ -33,7 +33,7 @@ from billing.models import Invoice
 from companies import roles as perm
 from fleet.models import DriverAssignment, TrailerCoupling, active_on
 from orders.models import Order
-from trips.models import Dispute, Trip
+from trips.models import Trip
 from trips.services import idle_time
 
 from . import access, bulk, export, filters
@@ -92,13 +92,6 @@ def _sees_money(user) -> bool:
         access.companies(user).filter(Q(is_customer=True) | Q(is_carrier=True)).exists()
 
 
-def _open_disputes():
-    """Кількість відкритих спорів рейсу (відкрито або розглядається) — підзапитом, без N+1."""
-    sub = (Dispute.objects.filter(trip=OuterRef("pk"), state__in=Dispute.ACTIVE).order_by()
-           .values("trip").annotate(n=Count("id")).values("n"))
-    return Coalesce(Subquery(sub), 0)
-
-
 def _id_blocks(qs, size=CHUNK):
     """id набору шматками по size, у порядку qs: до кожного шматка пов'язане підвантажується пачкою,
     а весь реєстр у пам'яті не тримається."""
@@ -112,7 +105,7 @@ def _id_blocks(qs, size=CHUNK):
 def trips_report(request) -> Export:
     user = request.user
     qs = filter_trips(access.trips(user), request.query_params, user).select_related(*TRIP_RELATED)
-    qs = qs.annotate(open_disputes=_open_disputes()).order_by("-date", "ttn_number")
+    qs = qs.order_by("-date", "ttn_number")
     money = _sees_money(user)
     cols = [
         Col("ТТН", width=16), Col("Дата", DATE), Col("Замовлення", INT), Col("Вантаж"), Col("Звідки", width=24),
@@ -122,7 +115,7 @@ def trips_report(request) -> Export:
         Col("План, т", TONNES), Col("Завантажено, т", TONNES), Col("Вивантажено, т", TONNES),
         Col("Недостача, т", TONNES),
         Col("Простій понад норму на завантаженні, год", HOURS), Col("Простій понад норму на вивантаженні, год", HOURS),
-        Col("Статус", width=14), Col("Відкриті спори", INT),
+        Col("Статус", width=14), Col("Відкриті спори", INT), Col("Інцидент з", DATETIME),
     ]
     if money:
         cols += [Col("Ставка, грн", UAH), Col("Одиниця ставки", width=10), Col("Фрахт, грн", UAH),
@@ -139,7 +132,7 @@ def trips_report(request) -> Export:
                 t.allocation.carrier, o.customer, o.shipper, o.consignee,
                 t.planned_t, t.loaded_t, t.unloaded_t, t.shortage_t,
                 idle["loading"]["over_hours"], idle["unloading"]["over_hours"], t.get_status_display(),
-                t.open_disputes,
+                t.open_disputes, t.incident_since,
             ]
             if money:
                 if access.sees_freight_price(user, o, t.allocation):
@@ -174,6 +167,7 @@ def finance_report(request) -> Export:
         Col("До сплати (фрахт і комісія), грн", UAH), Col("Простій понад норму, грн", UAH),
         Col("Зарезервовано, грн", UAH), Col("Дата резерву", DATETIME), Col("Стан оплати", width=20),
         Col("Дата виплати", DATETIME), Col("Рахунки", width=24),
+        Col("Заморожено за спором, грн", UAH),
     ]
 
     def rows():
@@ -196,7 +190,8 @@ def finance_report(request) -> Export:
                 a["percent"] if as_customer else "", a["commission"] if as_customer else "",
                 a["total"] if as_customer else "", a["idle"],
                 payment.reserved_amount if payment and as_customer else "",  # перевізнику — лише стан і дата
-                payment.reserved_at if payment else None, billing.STATUS_DISPLAY[code], paid_at, numbers,
+                payment.reserved_at if payment else None, billing.status_display(t, code), paid_at, numbers,
+                billing.frozen(t) if code == billing.DISPUTE else "",
             ]
 
     return Export("finansy", [Sheet("Фінанси", cols, rows())])

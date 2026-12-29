@@ -9,7 +9,7 @@ import type { TripDetail, TripShare } from "@/lib/types";
 const SHARERS = ["customer", "shipper", "consignee"] as const;
 const VISIBLE = ["loading", "in_transit", "unloading"];
 // Після доставки чи скасування посилання ще діє 3 дні — показуємо його й кнопку «Відкликати»
-const CLOSED = ["delivered", "cancelled", "dispute"];
+const CLOSED = ["delivered", "cancelled"];
 
 function isSharer(t: TripDetail): boolean {
   return t.my_roles.some((r) => (SHARERS as readonly string[]).includes(r));

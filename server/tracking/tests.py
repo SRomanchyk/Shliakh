@@ -68,7 +68,7 @@ class TrackingTests(TestCase):
         data = self.client.get(f"/api/tracking/{link.token}/").json()
         self.assertEqual(set(data), {
             "ttn", "status", "status_label", "visible", "cargo", "carrier", "tractor", "trailer",
-            "from", "to", "track", "eta", "remaining_km", "events",
+            "from", "to", "track", "eta", "remaining_km", "events", "incident_since",
         })
         text = str(data)
         self.assertNotIn("+380", text)  # телефонів немає

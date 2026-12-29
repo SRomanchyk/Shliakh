@@ -11,6 +11,8 @@
     order=12                      — рейси одного замовлення
     role=customer|carrier|shipper|consignee — лише ті, де моя компанія в цій ролі
     sort=eta                      — рейси: спершу ті, що прибувають раніше (інакше — найновіші вгорі)
+    dispute=1                     — рейси з відкритим спором (позначка, а не статус: рейс іде далі)
+    incident=1                    — рейси з позначкою «Інцидент» (ДТП, поломка)
 
 Неправильні значення (неіснуюча дата, невідома роль) мовчки ігноруються — список не ламається.
 Перевірки доступу тут немає: на вхід завжди подається набір з `access.py`.
@@ -83,6 +85,10 @@ def filter_trips(qs: QuerySet, params, user=None, *, with_status: bool = True) -
         qs = qs.filter(status__in=statuses(params))
     if (params.get("order") or "").isdigit():
         qs = qs.filter(allocation__order_id=int(params["order"]))
+    if params.get("dispute") in ("1", "true"):
+        qs = qs.filter(open_disputes__gt=0)
+    if params.get("incident") in ("1", "true"):
+        qs = qs.filter(incident_since__isnull=False)
     if d := _date(params, "date_from"):
         qs = qs.filter(date__gte=d)
     if d := _date(params, "date_to"):
@@ -143,6 +149,14 @@ def filter_orders(qs: QuerySet, params, user=None, *, with_status: bool = True) 
             q |= Q(number=int(w))
         qs = qs.filter(q)
     return qs
+
+
+def flag_counts(qs: QuerySet) -> dict[str, int]:
+    """Скільки рейсів із позначками «спір» і «інцидент» — для вкладки «Зі спором» (один запит)."""
+    return qs.order_by().aggregate(
+        dispute=Count("id", filter=Q(open_disputes__gt=0), distinct=True),
+        incident=Count("id", filter=Q(incident_since__isnull=False), distinct=True),
+    )
 
 
 def status_counts(qs: QuerySet) -> dict[str, int]:

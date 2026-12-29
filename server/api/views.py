@@ -168,4 +168,8 @@ class TripViewSet(ScopedViewSet):
             ctx = {**self.get_serializer_context(), "bulk": bulk.trips_context(rows)}
             return s.TripListSerializer(rows, many=True, context=ctx).data
 
-        return paginated(request, qs, serialize, status_counts=lambda: filters.status_counts(base))
+        # Лічильники вкладок — по рейсах без фільтра статусу й позначок (вкладки їх і задають)
+        plain = {k: v for k, v in params.items() if k not in ("dispute", "incident")}
+        base = filters.filter_trips(self.get_queryset().defer("ttn_data"), plain, request.user, with_status=False)
+        return paginated(request, qs, serialize, status_counts=lambda: filters.status_counts(base),
+                         flag_counts=lambda: filters.flag_counts(base))

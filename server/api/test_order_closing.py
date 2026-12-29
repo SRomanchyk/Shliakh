@@ -9,6 +9,7 @@ from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from audit.models import AuditEntry
 from companies.models import Company
@@ -120,7 +121,10 @@ class OrderClosingTests(TestCase):
         state = trip_services.completion_state(order)
         self.assertFalse(state["can_complete"])
         self.assertTrue(any("спор" in b for b in state["blockers"]))
-        trip_services.resolve_dispute(dispute, "Недостача в межах норми")
+        trip_services.resolve_dispute(dispute, "Недостача в межах норми", reject=True)
+        # рішення оператора рекомендаційне: поки сторони можуть заперечити, спір відкритий
+        self.assertEqual(self.status(order), Order.Status.IN_PROGRESS)
+        trip_services.accept_overdue_decisions(timezone.now() + datetime.timedelta(days=6))
         self.assertEqual(self.status(order), Order.Status.COMPLETED)
 
     # --- ручне завершення ---

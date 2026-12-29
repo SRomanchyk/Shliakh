@@ -5,11 +5,31 @@ import { Badge, Empty } from "./ui";
 import { fmtDate, fmtDateTime, fmtNum } from "@/lib/format";
 import type { Trip } from "@/lib/types";
 
-/** Час прибуття: фактичний, якщо доставлено, інакше очікуваний. */
+/** Час прибуття: фактичний, якщо доставлено, інакше очікуваний; під час інциденту — призупинено. */
 function Arrival({ t }: { t: Trip }) {
   if (t.delivered_at) return <span className="text-quiet">{fmtDateTime(t.delivered_at)}</span>;
+  if (t.incident) return <span className="text-red-700" title={t.incident.note}>інцидент з {fmtDateTime(t.incident.since)}</span>;
   if (t.eta) return <span title="Очікуваний час прибуття">≈ {fmtDateTime(t.eta)}</span>;
   return <>—</>;
+}
+
+/** Статус і позначки, що не зупиняють рейс: відкриті спори й інцидент (рішення 29.12.2026). */
+function StatusFlags({ t }: { t: Trip }) {
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1">
+      <Badge code={t.status}>{t.status_display}</Badge>
+      {t.disputes_open > 0 && (
+        <span className="rounded bg-red-100 px-1.5 py-0.5 text-[11px] font-semibold text-red-800" title="Відкриті спори: рейс іде далі">
+          спір{t.disputes_open > 1 ? ` ×${t.disputes_open}` : ""}
+        </span>
+      )}
+      {t.incident && (
+        <span className="rounded bg-red-600 px-1.5 py-0.5 text-[11px] font-semibold text-white" title={t.incident.note}>
+          інцидент
+        </span>
+      )}
+    </span>
+  );
 }
 
 /** Телефон і планшет: рейс — картка; головне (ТТН, статус, машина, прибуття) видно без прокрутки. */
@@ -23,7 +43,7 @@ function TripCards({ trips, showOrder }: { trips: Trip[]; showOrder: boolean }) 
               {t.ttn_number}
             </Link>
             <span className="text-[12px] text-quiet">{fmtDate(t.date, false)}</span>
-            <span className="ml-auto"><Badge code={t.status}>{t.status_display}</Badge></span>
+            <span className="ml-auto"><StatusFlags t={t} /></span>
           </div>
           <div className="flex flex-wrap items-baseline gap-x-2">
             <span className="font-semibold whitespace-nowrap">{t.tractor.plate}</span>
@@ -106,7 +126,7 @@ export default function TripsTable({ trips, showOrder = true }: { trips: Trip[];
               <td className="num">{fmtNum(t.planned_t, 3)}</td>
               <td className="num">{fmtNum(t.loaded_t, 3)}</td>
               <td className="num">{fmtNum(t.unloaded_t, 3)}</td>
-              <td><Badge code={t.status}>{t.status_display}</Badge></td>
+              <td><StatusFlags t={t} /></td>
               <td className="whitespace-nowrap">
                 <Arrival t={t} />
               </td>

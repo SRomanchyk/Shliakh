@@ -19,7 +19,7 @@ from integrations.signature import SignatureRequest, get_signer
 from notifications import events as notify
 from orders.models import Offer, Order, num
 
-from .models import Dispute, Trip, TripEvent, order_progress
+from .models import Dispute, Trip, TripEvent, dispute_acceptance_days, dispute_response_days, order_progress
 
 # Норма природної втрати (недостачі) зерна при перевезенні — 0,5 % від обсягу
 SHORTAGE_NORM = Decimal("0.005")
@@ -89,7 +89,11 @@ def deliver(trip: Trip, unloaded_t: Decimal, ticket: str = "", user=None, at=Non
     _move(trip, S.UNLOADING, S.DELIVERED, user, note, at)
     trip.unloaded_t, trip.unloading_ticket, trip.delivered_at = unloaded_t, ticket, at
     trip.damage_note = damage_note
-    trip.save(update_fields=["status", "unloaded_t", "unloading_ticket", "delivered_at", "damage_note"])
+    fields = ["status", "unloaded_t", "unloading_ticket", "delivered_at", "damage_note"]
+    if trip.incident_since is not None:  # вантаж прийнято — інцидент позаду
+        trip.incident_since, trip.incident_note = None, ""
+        fields += ["incident_since", "incident_note"]
+    trip.save(update_fields=fields)
     complete_order_if_done(trip.order, at=at, notify_parties=notify_parties)
     return trip
 
@@ -103,7 +107,7 @@ def completion_tolerance() -> Decimal:
     return Decimal(str(getattr(settings, "ORDER_COMPLETION_TOLERANCE_PERCENT", 2))) / 100
 
 
-OPEN_TRIP = [S.PLANNED, *Trip.ACTIVE, S.DISPUTE]  # рейси, що ще можуть змінити підсумок
+OPEN_TRIP = [S.PLANNED, *Trip.ACTIVE]  # рейси, що ще можуть змінити підсумок
 
 
 def completion_state(order: Order) -> dict:
@@ -228,7 +232,7 @@ IDLE_STEP_MIN = 15  # понаднормовий час рахуємо повн�
 _CENT = Decimal("0.01")
 
 
-def _idle_point(arrived, departed, free_hours: Decimal, rate: Decimal, now=None) -> dict:
+def _idle_point(arrived, departed, free_hours: Decimal, rate: Decimal, now=None, alerts=()) -> dict:
     """Простій на одній точці. Час на точці = виїзд − прибуття; понад норму — округлено вниз до 15 хв.
 
     free_hours і rate — норма цієї точки (у замовленні окремо для завантаження й вивантаження).
@@ -236,9 +240,11 @@ def _idle_point(arrived, departed, free_hours: Decimal, rate: Decimal, now=None)
     а elapsed_min показує, скільки вона стоїть зараз.
     """
     result = {"arrived_at": arrived, "departed_at": departed, "free_hours": free_hours, "rate": rate,
-              "stay_min": None, "elapsed_min": None, "over_hours": None, "amount": None}
+              "stay_min": None, "elapsed_min": None, "over_hours": None, "amount": None, "air_alert": False}
     if arrived is None:
         return result
+    # ПС-17: під час стоянки була повітряна тривога — простій рахується, але з позначкою
+    result["air_alert"] = any(arrived <= at and (departed is None or at <= departed) for at in alerts)
     if departed is None:
         result["elapsed_min"] = max(int(((now or timezone.now()) - arrived).total_seconds() // 60), 0)
         return result
@@ -250,7 +256,7 @@ def _idle_point(arrived, departed, free_hours: Decimal, rate: Decimal, now=None)
     return result
 
 
-def idle_time(trip: Trip, now=None) -> dict:
+def idle_time(trip: Trip, now=None, with_alerts: bool = False) -> dict:
     """Простої рейсу на завантаженні й вивантаженні за умовами замовлення (норма й ставка — окремо
     для кожної точки, у словнику точки: free_hours, rate).
 
@@ -259,10 +265,14 @@ def idle_time(trip: Trip, now=None) -> dict:
     (рейс доставлено) — тоді сума йде окремим рядком у рахунок на фрахт.
     """
     order = trip.order
+    # Позначки тривоги — окремим запитом, лише коли їх просять (картка рейсу): «Фінанси» й звіти
+    # рахують простій для тисяч рейсів і зайвого запиту на кожен не роблять.
+    alerts = list(trip.events.filter(air_alert=True).values_list("at", flat=True)) \
+        if with_alerts and trip.arrived_loading_at and trip.pk else []
     loading = _idle_point(trip.arrived_loading_at, trip.departed_loading_at,
-                          order.loading_free_hours, order.loading_idle_rate, now)
+                          order.loading_free_hours, order.loading_idle_rate, now, alerts)
     unloading = _idle_point(trip.arrived_unloading_at, trip.delivered_at,
-                            order.unloading_free_hours, order.unloading_idle_rate, now)
+                            order.unloading_free_hours, order.unloading_idle_rate, now, alerts)
     parts = [p for p in (loading, unloading) if p["over_hours"] is not None]
     return {
         "loading": loading,
@@ -270,17 +280,22 @@ def idle_time(trip: Trip, now=None) -> dict:
         "over_hours": sum((p["over_hours"] for p in parts), Decimal(0)),
         "amount": sum((p["amount"] for p in parts), Decimal("0.00")),
         "final": loading["over_hours"] is not None and unloading["over_hours"] is not None,
+        "air_alert": loading["air_alert"] or unloading["air_alert"],
     }
 
 
-def report_delay(trip: Trip, minutes: int, reason: str, user=None, at=None, client_id: str = "") -> TripEvent:
+def report_delay(trip: Trip, minutes: int, reason: str, user=None, at=None, client_id: str = "",
+                 air_alert: bool = False) -> TripEvent:
+    """Затримка зсуває ETA. air_alert — причина «повітряна тривога» (ПС-17): простій рахується як
+    звичайно, але позначається в журналі й у простої."""
     if trip.status not in Trip.ACTIVE + [S.PLANNED]:
         raise ValidationError("Затримку можна повідомити лише для рейсу, що ще не завершено.")
     if trip.eta_unloading_at:
         trip.eta_unloading_at += datetime.timedelta(minutes=minutes)
         trip.save(update_fields=["eta_unloading_at"])
     return TripEvent.objects.create(trip=trip, kind=TripEvent.Kind.DELAY, at=at or timezone.now(),
-                                    delay_min=minutes, note=reason, created_by=user, client_id=client_id)
+                                    delay_min=minutes, note=reason, created_by=user, client_id=client_id,
+                                    air_alert=bool(air_alert))
 
 
 INCIDENT_DEFAULT_NOTE = {
@@ -292,11 +307,12 @@ INCIDENT_DEFAULT_NOTE = {
 
 
 def report_incident(trip: Trip, kind: str, note: str = "", photo=None, user=None, at=None,
-                    client_id: str = "") -> TripEvent:
+                    client_id: str = "", air_alert: bool = False) -> TripEvent:
     """Д-4. Інцидент у рейсі: ДТП, поломка, проблема на завантаженні/вивантаженні (черга, відмова) чи інше.
 
     Пишеться в журнал рейсу — його бачать перевізник, замовник, відправник і одержувач.
     Статус рейсу не змінюється: що робити далі, вирішують диспетчер і сторони (за потреби — спір).
+    ДТП і поломка ставлять позначку «Інцидент» (час прибуття не рахується, доки диспетчер не зніме її).
     """
     if kind not in TripEvent.INCIDENT_KINDS:
         raise ValidationError("Невідомий вид проблеми.")
@@ -307,9 +323,10 @@ def report_incident(trip: Trip, kind: str, note: str = "", photo=None, user=None
         raise ValidationError("Опишіть, що сталося.")
     event = TripEvent.objects.create(
         trip=trip, kind=kind, at=at or timezone.now(), note=(note or INCIDENT_DEFAULT_NOTE.get(kind, ""))[:300],
-        photo=photo or "", created_by=user, client_id=client_id,
+        photo=photo or "", created_by=user, client_id=client_id, air_alert=bool(air_alert),
     )
     if kind in TripEvent.URGENT_KINDS:
+        _set_incident(trip, event)
         log(user, "trip_incident", trip, f"{event.get_kind_display()}: {event.note}"[:300],
             company=trip.allocation.carrier)
     return event
@@ -352,90 +369,357 @@ def sign_ttn(trip: Trip, side: str, user=None) -> Trip:
     return trip
 
 
-# --- Спори (ОП-3) ----------------------------------------------------------------------------
+# --- Спори (ОП-3, docs/exception-processes.md розділ 3) ------------------------------------------
+# Спір — позначка рейсу, а не статус (рішення 29.12.2026): кроки рейсу ним не блокуються.
+# Таймаути (відповідь другої сторони, прийняття рішення оператора) — функції нижче; їх викликає
+# фонова задача (trips/tasks.py) або команда `manage.py dispute_deadlines`.
+
+D = Dispute.State
+CLAIM_MAX = Decimal("10000000")
+
 
 def _short(text: str, limit: int = 300) -> str:
     text = " ".join(text.split())
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
+def _user(user):
+    return user if getattr(user, "is_authenticated", False) else None
+
+
+def _money(value: Decimal) -> Decimal:
+    return value.quantize(_CENT)
+
+
+def refresh_dispute_flag(trip_id: int) -> None:
+    """Перерахувати позначку рейсу: кількість відкритих спорів і суму вимог (вона й заморожується)."""
+    from django.db.models import Count, Sum
+    agg = Dispute.objects.filter(trip_id=trip_id, state__in=Dispute.ACTIVE).aggregate(
+        n=Count("id"), amount=Sum("claim_amount"))
+    Trip.objects.filter(pk=trip_id).update(open_disputes=agg["n"] or 0,
+                                           disputed_amount=agg["amount"] or Decimal("0"))
+
+
+def computed_claim(trip: Trip, reason: str):
+    """Сума вимоги з даних рейсу, якщо ініціатор її не вказав (None — порахувати не можна):
+    простій — оплата понад норму за умовами замовлення; недостача — вага понад норму убутку ×
+    ціна вантажу з замовлення (формула 4.2)."""
+    if reason == Dispute.Reason.IDLE:
+        amount = idle_time(trip)["amount"]
+        return amount if amount else None
+    if reason == Dispute.Reason.SHORTAGE:
+        price = trip.order.cargo_price_per_t
+        if not (price and trip.loaded_t and trip.unloaded_t is not None):
+            return None
+        over = trip.loaded_t - trip.unloaded_t - trip.loaded_t * SHORTAGE_NORM
+        return _money(over * price) if over > 0 else None
+    return None
+
+
+def parse_claim(value):
+    """Сума вимоги з форми: «1 900,50» → Decimal; порожньо → None."""
+    if value in (None, ""):
+        return None
+    try:
+        amount = Decimal(str(value).replace(" ", "").replace("\u00a0", "").replace(",", "."))
+    except (ArithmeticError, ValueError):
+        raise ValidationError("Суму вимоги вкажіть числом, напр. 1900,50.")
+    if not amount.is_finite() or amount < 0 or amount > CLAIM_MAX:
+        raise ValidationError("Сума вимоги — від 0 до 10 000 000 грн.")
+    return _money(amount)
+
+
+def _attach(dispute: Dispute, files, company, user) -> None:
+    from .models import DisputeAttachment
+    for f in files or []:
+        DisputeAttachment.objects.create(dispute=dispute, file=f, company=company, uploaded_by=_user(user))
+
+
+def _event(dispute: Dispute, text: str, user=None, at=None) -> TripEvent:
+    return TripEvent.objects.create(trip_id=dispute.trip_id, kind=TripEvent.Kind.DISPUTE, at=at or timezone.now(),
+                                    note=_short(text), created_by=_user(user))
+
+
+def _after_close(dispute: Dispute) -> None:
+    """Спір закрито: позначка рейсу перераховується; доставлений рейс може завершити замовлення."""
+    refresh_dispute_flag(dispute.trip_id)
+    trip = Trip.objects.get(pk=dispute.trip_id)
+    if trip.status == S.DELIVERED:
+        complete_order_if_done(trip.order)
+
+
 @transaction.atomic
-def open_dispute(trip: Trip, company, role: str, reason: str, description: str, user=None) -> Dispute:
-    """Учасник рейсу відкриває спір. Рейс переходить у «Спір»; попередній статус запам'ятовується,
-    щоб повернути його після рішення оператора. Хто має право (роль у рейсі) — перевіряє виклик."""
+def open_dispute(trip: Trip, company, role: str, reason: str, description: str, user=None,
+                 claim_amount=None, files=()) -> Dispute:
+    """Учасник рейсу відкриває спір. Рейс не зупиняється — з'являється позначка «спір».
+    Друга сторона договору має відповісти за DISPUTE_RESPONSE_DAYS днів. Хто має право (роль у
+    рейсі, посада) — перевіряє виклик."""
     trip = Trip.objects.select_for_update().get(pk=trip.pk)
     if trip.status not in Dispute.ALLOWED_TRIP_STATUSES:
         raise ValidationError(
             "Спір можна відкрити, коли машина вже на завантаженні: на завантаженні, у дорозі, "
             "на розвантаженні або після доставки."
-            if trip.status != S.DISPUTE else "За цим рейсом уже відкрито спір."
         )
-    if trip.disputes.filter(state__in=Dispute.ACTIVE).exists():
-        raise ValidationError("За цим рейсом уже відкрито спір.")
     if reason not in Dispute.Reason.values:
         raise ValidationError("Оберіть причину спору.")
+    if trip.disputes.filter(state__in=Dispute.ACTIVE, reason=reason).exists():
+        raise ValidationError(f"За цим рейсом уже відкрито спір з причини «{Dispute.Reason(reason).label}».")
     if role not in Dispute.Role.values:
         raise ValidationError("Невідома роль у рейсі.")
     description = (description or "").strip()
     if len(description) < 5:
         raise ValidationError("Опишіть, що сталося.")
+    amount = claim_amount if claim_amount is None or isinstance(claim_amount, Decimal) else parse_claim(claim_amount)
+    computed = False
+    if amount is None and reason in Dispute.COMPUTED_REASONS:
+        amount = computed_claim(trip, reason)
+        computed = amount is not None
 
+    now = timezone.now()
     dispute = Dispute.objects.create(
-        trip=trip, opened_by=user if getattr(user, "is_authenticated", False) else None,
-        opened_company=company, opened_role=role, reason=reason, description=description[:5000],
-        previous_status=trip.status,
+        trip=trip, opened_by=_user(user), opened_company=company, opened_role=role, reason=reason,
+        description=description[:5000], claim_amount=amount, claim_computed=computed,
+        response_due_at=now + datetime.timedelta(days=dispute_response_days()),
     )
-    trip.status = S.DISPUTE
-    trip.save(update_fields=["status"])
+    _attach(dispute, files, company, user)
+    refresh_dispute_flag(trip.pk)
     label = Dispute.Reason(reason).label
-    TripEvent.objects.create(
-        trip=trip, kind=TripEvent.Kind.STATUS, status=S.DISPUTE, at=timezone.now(),
-        note=_short(f"Відкрито спір ({Dispute.Role(role).label.lower()}, {company}): {label}. {description}"),
-        created_by=dispute.opened_by,
-    )
+    _event(dispute, f"Відкрито спір ({Dispute.Role(role).label.lower()}, {company}): {label}. {description}",
+           user, now)
     log(user, "dispute_opened", dispute, f"{label}: {_short(description, 200)}", company=company)
     return dispute
 
 
 @transaction.atomic
+def respond_dispute(dispute: Dispute, company, agree: bool, text: str = "", user=None, files=()) -> Dispute:
+    """Друга сторона договору відповідає: згодна — спір врегульовано сторонами (сума вимоги — сума
+    врегулювання); не згодна (з поясненням) — спір іде оператору."""
+    dispute = Dispute.objects.select_for_update().select_related("trip").get(pk=dispute.pk)
+    if dispute.state != D.OPEN:
+        raise ValidationError("Відповісти можна лише на спір, що чекає відповіді.")
+    if company.pk != dispute.respondent_company.pk:
+        raise ValidationError("Відповідає друга сторона договору: "
+                              f"{Dispute.Role(dispute.respondent_role).label.lower()} рейсу.")
+    text = (text or "").strip()
+    if not agree and len(text) < 5:
+        raise ValidationError("Поясніть, чому ви не згодні з вимогою.")
+    now = timezone.now()
+    dispute.response = Dispute.Response.AGREE if agree else Dispute.Response.DISAGREE
+    dispute.response_text, dispute.responded_company = text[:5000], company
+    dispute.responded_by, dispute.responded_at = _user(user), now
+    fields = ["response", "response_text", "responded_company", "responded_by", "responded_at", "state"]
+    if agree:
+        dispute.state, dispute.resolved_at, dispute.decision_amount = D.SETTLED, now, dispute.claim_amount
+        fields += ["resolved_at", "decision_amount"]
+    else:
+        dispute.state, dispute.escalated_at, dispute.escalation_reason = D.ESCALATED, now, Dispute.Escalation.DISAGREE
+        fields += ["escalated_at", "escalation_reason"]
+    dispute.save(update_fields=fields)
+    _attach(dispute, files, company, user)
+    verdict = "згодна — спір врегульовано сторонами" if agree else "не згодна, спір передано оператору платформи"
+    _event(dispute, f"Відповідь у спорі ({company}): {verdict}. {text}", user, now)
+    log(user, "dispute_settled" if agree else "dispute_escalated", dispute, _short(text, 200) or verdict,
+        company=company)
+    notify.dispute_changed(dispute, actor=user)
+    if agree:
+        _after_close(dispute)
+    return dispute
+
+
+def _escalate(dispute: Dispute, reason: str, user=None, company=None, now=None) -> Dispute:
+    now = now or timezone.now()
+    dispute.state, dispute.escalated_at, dispute.escalation_reason = D.ESCALATED, now, reason
+    dispute.save(update_fields=["state", "escalated_at", "escalation_reason"])
+    _event(dispute, f"Спір передано оператору платформи: {Dispute.Escalation(reason).label.lower()}", user, now)
+    log(user, "dispute_escalated", dispute, Dispute.Escalation(reason).label,
+        company=company or dispute.opened_company)
+    notify.dispute_changed(dispute, actor=user)
+    return dispute
+
+
+@transaction.atomic
+def escalate_dispute(dispute: Dispute, company, user=None) -> Dispute:
+    """Сторона договору (або ініціатор) сама передає спір оператору, не чекаючи строку."""
+    dispute = Dispute.objects.select_for_update().select_related("trip").get(pk=dispute.pk)
+    if dispute.state != D.OPEN:
+        raise ValidationError("Оператору можна передати лише спір, що чекає відповіді.")
+    return _escalate(dispute, Dispute.Escalation.MANUAL, user, company)
+
+
+@transaction.atomic
 def take_dispute(dispute: Dispute, user=None) -> Dispute:
-    """Оператор узяв спір у розгляд."""
+    """Оператор узяв спір у розгляд (і той, що ще чекає відповіді сторони)."""
     dispute = Dispute.objects.select_for_update().get(pk=dispute.pk)
-    if dispute.state != Dispute.State.OPEN:
-        raise ValidationError("У розгляд можна взяти лише відкритий спір.")
-    dispute.state = Dispute.State.REVIEW
-    dispute.save(update_fields=["state"])
-    TripEvent.objects.create(trip=dispute.trip, kind=TripEvent.Kind.NOTE, at=timezone.now(),
-                             note="Оператор платформи взяв спір у розгляд", created_by=user)
+    if dispute.state not in (D.OPEN, D.ESCALATED):
+        raise ValidationError("У розгляд можна взяти спір, що чекає відповіді або переданий оператору.")
+    dispute.state = D.REVIEW
+    dispute.escalated_at = dispute.escalated_at or timezone.now()
+    dispute.save(update_fields=["state", "escalated_at"])
+    _event(dispute, "Оператор платформи взяв спір у розгляд", user)
     log(user, "dispute_review", dispute, company=dispute.opened_company)
     return dispute
 
 
 @transaction.atomic
-def resolve_dispute(dispute: Dispute, resolution: str, user=None, reject: bool = False) -> Dispute:
-    """Рішення оператора (обов'язковий текст). Рейс повертається в статус до спору.
-    Гроші за рішенням поки не розподіляються — лише фіксуємо рішення."""
+def resolve_dispute(dispute: Dispute, resolution: str, user=None, reject: bool = False, amount=None) -> Dispute:
+    """Рішення оператора (обов'язковий текст, необов'язкова сума). Рішення рекомендаційне (ПС-9):
+    сторони мають DISPUTE_ACCEPTANCE_DAYS днів, щоб заперечити; мовчання — прийнято."""
     dispute = Dispute.objects.select_for_update().select_related("trip").get(pk=dispute.pk)
-    if not dispute.is_active:
+    if dispute.state not in (D.OPEN, D.ESCALATED, D.REVIEW):
         raise ValidationError("Рішення за цим спором уже ухвалено.")
     resolution = (resolution or "").strip()
     if not resolution:
         raise ValidationError("Напишіть текст рішення.")
+    amount = amount if amount is None or isinstance(amount, Decimal) else parse_claim(amount)
     now = timezone.now()
-    dispute.state = Dispute.State.REJECTED if reject else Dispute.State.RESOLVED
-    dispute.resolution, dispute.resolved_by, dispute.resolved_at = resolution, user, now
-    dispute.save(update_fields=["state", "resolution", "resolved_by", "resolved_at"])
-
-    trip = Trip.objects.select_for_update().get(pk=dispute.trip_id)
-    verdict = "Спір відхилено" if reject else "Спір вирішено"
-    if trip.status == S.DISPUTE:
-        trip.status = dispute.previous_status
-        trip.save(update_fields=["status"])
-    TripEvent.objects.create(trip=trip, kind=TripEvent.Kind.STATUS, status=trip.status, at=now,
-                             note=_short(f"{verdict}: {resolution}"), created_by=user)
+    dispute.state, dispute.resolution, dispute.resolved_by = D.DECIDED, resolution, _user(user)
+    dispute.decision_rejects = reject
+    dispute.decision_amount = Decimal("0.00") if reject else amount
+    dispute.decided_at = now
+    dispute.acceptance_due_at = now + datetime.timedelta(days=dispute_acceptance_days())
+    dispute.escalated_at = dispute.escalated_at or now
+    dispute.save(update_fields=["state", "resolution", "resolved_by", "decision_rejects", "decision_amount",
+                                "decided_at", "acceptance_due_at", "escalated_at"])
+    verdict = "вимогу відхилено" if reject else "вимогу задоволено"
+    _event(dispute, f"Рішення оператора ({verdict}; рекомендаційне, заперечити — до "
+                    f"{timezone.localtime(dispute.acceptance_due_at):%d.%m.%Y}): {resolution}", user, now)
     log(user, "dispute_rejected" if reject else "dispute_resolved", dispute, _short(resolution, 200),
         company=dispute.opened_company)
-    if trip.status == S.DELIVERED:
-        # поки рейс був у спорі, замовлення не могло завершитися за ним
-        complete_order_if_done(trip.order)
+    notify.dispute_decided(dispute)
     return dispute
+
+
+def _finalize(dispute: Dispute, note: str, user=None, now=None) -> Dispute:
+    now = now or timezone.now()
+    dispute.state = D.REJECTED if dispute.decision_rejects else D.RESOLVED
+    dispute.resolved_at = now
+    dispute.save(update_fields=["state", "resolved_at"])
+    _event(dispute, note, user, now)
+    log(user, "dispute_closed", dispute, note, company=dispute.opened_company)
+    notify.dispute_changed(dispute, actor=user)
+    _after_close(dispute)
+    return dispute
+
+
+def _contract_side(dispute: Dispute, company) -> str:
+    trip = dispute.trip
+    if company.pk == trip.order.customer_id:
+        return Dispute.Role.CUSTOMER
+    if company.pk == trip.allocation.carrier_id:
+        return Dispute.Role.CARRIER
+    raise ValidationError("Рішення оператора приймають або заперечують сторони договору: замовник і перевізник.")
+
+
+@transaction.atomic
+def accept_decision(dispute: Dispute, company, user=None) -> Dispute:
+    """Сторона договору приймає рішення оператора. Прийняли обидві — спір закрито одразу."""
+    dispute = Dispute.objects.select_for_update().select_related("trip").get(pk=dispute.pk)
+    if dispute.state != D.DECIDED:
+        raise ValidationError("Немає рішення оператора, яке чекає прийняття.")
+    side = _contract_side(dispute, company)
+    field = "customer_accepted_at" if side == Dispute.Role.CUSTOMER else "carrier_accepted_at"
+    if getattr(dispute, field):
+        raise ValidationError("Ви вже прийняли це рішення.")
+    now = timezone.now()
+    setattr(dispute, field, now)
+    dispute.save(update_fields=[field])
+    _event(dispute, f"Рішення оператора прийняв {Dispute.Role(side).label.lower()} ({company})", user, now)
+    if dispute.customer_accepted_at and dispute.carrier_accepted_at:
+        _finalize(dispute, "Рішення оператора прийнято обома сторонами. Спір закрито.", user, now)
+    return dispute
+
+
+@transaction.atomic
+def object_decision(dispute: Dispute, company, text: str, user=None) -> Dispute:
+    """Сторона договору заперечує рішення оператора (з поясненням). Рішення рекомендаційне: спір на
+    платформі закривається з позначкою «не прийнято», далі сторони — самостійно або в суді."""
+    dispute = Dispute.objects.select_for_update().select_related("trip").get(pk=dispute.pk)
+    if dispute.state != D.DECIDED:
+        raise ValidationError("Немає рішення оператора, яке чекає прийняття.")
+    side = _contract_side(dispute, company)
+    text = (text or "").strip()
+    if len(text) < 5:
+        raise ValidationError("Поясніть, чому ви не приймаєте рішення.")
+    now = timezone.now()
+    dispute.state, dispute.objection_text, dispute.objected_company = D.OBJECTED, text[:5000], company
+    dispute.objected_at = dispute.resolved_at = now
+    dispute.save(update_fields=["state", "objection_text", "objected_company", "objected_at", "resolved_at"])
+    _event(dispute, f"Рішення оператора не прийняв {Dispute.Role(side).label.lower()} ({company}): {text}", user, now)
+    log(user, "dispute_objected", dispute, _short(text, 200), company=company)
+    notify.dispute_changed(dispute, actor=user)
+    _after_close(dispute)
+    return dispute
+
+
+# --- Строки спорів (для фонової задачі й команди dispute_deadlines) ---
+
+def escalate_overdue_disputes(now=None) -> int:
+    """Друга сторона не відповіла за DISPUTE_RESPONSE_DAYS днів — спір іде оператору."""
+    now = now or timezone.now()
+    done = 0
+    for pk in Dispute.objects.filter(state=D.OPEN, response_due_at__lte=now).values_list("pk", flat=True):
+        with transaction.atomic():
+            dispute = Dispute.objects.select_for_update().select_related("trip").get(pk=pk)
+            if dispute.state != D.OPEN:  # поки чекали, сторона встигла відповісти
+                continue
+            _escalate(dispute, Dispute.Escalation.NO_RESPONSE, now=now)
+            done += 1
+    return done
+
+
+def accept_overdue_decisions(now=None) -> int:
+    """Сторона не заперечила рішення оператора за DISPUTE_ACCEPTANCE_DAYS днів — рішення прийнято."""
+    now = now or timezone.now()
+    done = 0
+    for pk in Dispute.objects.filter(state=D.DECIDED, acceptance_due_at__lte=now).values_list("pk", flat=True):
+        with transaction.atomic():
+            dispute = Dispute.objects.select_for_update().select_related("trip").get(pk=pk)
+            if dispute.state != D.DECIDED:
+                continue
+            _finalize(dispute, f"За {dispute_acceptance_days()} дн. сторони не заперечили рішення оператора — "
+                               "рішення вважається прийнятим. Спір закрито.", now=now)
+            done += 1
+    return done
+
+
+def run_dispute_deadlines(now=None) -> dict:
+    """Усі перевірки строків спорів разом (повторний запуск безпечний)."""
+    return {"escalated": escalate_overdue_disputes(now), "accepted": accept_overdue_decisions(now)}
+
+
+# --- Інцидент: ДТП чи поломка (docs/exception-processes.md 6.1) ---------------------------------
+
+def _set_incident(trip: Trip, event: TripEvent) -> None:
+    """Позначка «Інцидент»: час прибуття не рахується, доки диспетчер не зніме її. Повторне ДТП чи
+    поломка під час уже позначеного інциденту час початку не зсуває."""
+    if trip.incident_since is not None:
+        return
+    trip.incident_since = event.at
+    trip.incident_note = _short(f"{event.get_kind_display().lstrip('⚠ ')}: {event.note}")
+    trip.save(update_fields=["incident_since", "incident_note"])
+
+
+@transaction.atomic
+def clear_incident(trip: Trip, user=None, note: str = "", eta=None) -> Trip:
+    """Диспетчер перевізника знімає позначку «Інцидент»: рейс продовжується. Новий час прибуття —
+    вказаний диспетчером, інакше попередній, зсунутий на тривалість інциденту."""
+    trip = Trip.objects.select_for_update().get(pk=trip.pk)
+    if trip.incident_since is None:
+        raise ValidationError("У рейсі немає позначки «Інцидент».")
+    now = timezone.now()
+    if eta is not None:
+        if eta < now:
+            raise ValidationError("Новий час прибуття не може бути в минулому.")
+        trip.eta_unloading_at = eta
+    elif trip.eta_unloading_at:
+        trip.eta_unloading_at += max(now - trip.incident_since, datetime.timedelta(0))
+    minutes = int((now - trip.incident_since).total_seconds() // 60)
+    trip.incident_since, trip.incident_note = None, ""
+    trip.save(update_fields=["incident_since", "incident_note", "eta_unloading_at"])
+    note = (note or "").strip()
+    text = f"Інцидент знято, рейс продовжується (тривав {minutes // 60} год {minutes % 60} хв)"
+    if note:
+        text += f": {note}"
+    TripEvent.objects.create(trip=trip, kind=TripEvent.Kind.NOTE, at=now, note=_short(text), created_by=_user(user))
+    log(user, "trip_incident_cleared", trip, _short(text), company=trip.allocation.carrier)
+    return trip
