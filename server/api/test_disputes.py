@@ -21,7 +21,7 @@ MLYN = "lab@stolychnyi-mlyn.example"     # не причетний
 S = Trip.Status
 
 
-@override_settings(PLATFORM_COMMISSION_PERCENT="3")
+@override_settings(PLATFORM_FEE_PER_T="10")
 class DisputeTests(TestCase):
     @classmethod
     def setUpTestData(cls):

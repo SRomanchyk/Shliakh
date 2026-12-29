@@ -165,6 +165,13 @@ def trips_report(request):
     return _response("reisy", header, rows())
 
 
+def fee_rate(a: dict) -> str:
+    """Ставка плати платформи текстом: «10 грн/т»; у старих резервах — «3 %»."""
+    if a["fee_per_t"] is None:
+        return f"{a['percent'].normalize():f} %"
+    return f"{a['fee_per_t'].normalize():f} грн/т"
+
+
 def finance_report(request):
     """Як екран «Фінанси»: рейси, де компанія — замовник (з комісією) або перевізник (без неї)."""
     user = request.user
@@ -178,7 +185,8 @@ def finance_report(request):
         raise ValidationError({"detail": "Невідомий стан оплати."})
     header = [
         "ТТН", "Дата", "Замовлення", "Роль", "Контрагент", "Статус рейсу", "Вага, т", "За фактичною вагою",
-        "Ставка, грн", "Одиниця ставки", "Фрахт, грн", "Комісія, %", "Комісія, грн", "До сплати (фрахт і комісія), грн",
+        "Ставка, грн", "Одиниця ставки", "Фрахт, грн", "Плата платформи, ставка", "Плата платформи, грн",
+        "До сплати (фрахт і плата платформи), грн",
         "Простій понад норму, грн", "Зарезервовано, грн", "Дата резерву", "Стан оплати", "Дата виплати", "Рахунки",
     ]
 
@@ -198,7 +206,7 @@ def finance_report(request):
                 t.ttn_number, t.date, o.number, "замовник" if as_customer else "перевізник",
                 t.allocation.carrier if as_customer else o.customer, t.get_status_display(),
                 a["weight_t"], a["final"], t.allocation.rate, o.rate_suffix, a["freight"],
-                a["percent"] if as_customer else "", a["commission"] if as_customer else "",
+                fee_rate(a) if as_customer else "", a["commission"] if as_customer else "",
                 a["total"] if as_customer else "", a["idle"],
                 payment.reserved_amount if payment and as_customer else "",  # перевізнику — лише стан і дата
                 payment.reserved_at if payment else None, billing.STATUS_DISPLAY[code], paid_at, numbers,

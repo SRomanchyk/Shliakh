@@ -72,7 +72,7 @@ class IdlePointTests(SimpleTestCase):
         self.assertEqual((p["over_hours"], p["elapsed_min"]), (None, None))
 
 
-@override_settings(PLATFORM_COMMISSION_PERCENT="3")
+@override_settings(PLATFORM_FEE_PER_T="10")
 class IdleTripTests(TestCase):
     @classmethod
     def setUpTestData(cls):
@@ -195,7 +195,7 @@ class IdleTripTests(TestCase):
     def test_no_commission_on_idle_and_reserve_unchanged(self):
         a = services.amounts(self.unloading)
         com = self.unloading.invoices.get(kind=Invoice.Kind.COMMISSION)
-        self.assertEqual(com.total, services.money(a["freight"] * Decimal("0.03")))
+        self.assertEqual(com.total, services.money(10 * a["weight_t"]))
         self.assertEqual(a["total"], a["freight"] + a["commission"])  # без простою
         self.assertEqual(services.reserve(self.unloading).reserved_amount, a["total"])
         self.assertEqual(a["idle"], Decimal("525.00"))

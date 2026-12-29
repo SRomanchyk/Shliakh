@@ -5,9 +5,9 @@ from .models import Invoice, TripPayment
 
 @admin.register(TripPayment)
 class TripPaymentAdmin(admin.ModelAdmin):
-    list_display = ("trip", "reserved_amount", "commission_percent", "reserved_at", "reserved_by")
+    list_display = ("trip", "reserved_amount", "fee_per_t", "commission_percent", "reserved_at", "reserved_by")
     search_fields = ("trip__ttn_number",)
-    readonly_fields = ("trip", "commission_percent", "reserved_amount", "reserved_at", "reserved_by")
+    readonly_fields = ("trip", "fee_per_t", "commission_percent", "reserved_amount", "reserved_at", "reserved_by")
 
     def has_add_permission(self, request):
         return False  # резерв робить замовник у кабінеті (згодом — банк)

@@ -32,7 +32,7 @@ PLATFORM = {
 NEW_IBAN = "UA903052992990004149123456789"
 
 
-@override_settings(PLATFORM_COMMISSION_PERCENT="3", **PLATFORM)
+@override_settings(PLATFORM_FEE_PER_T="10", **PLATFORM)
 class InvoiceRequisitesSnapshotTests(TestCase):
     @classmethod
     def setUpTestData(cls):
@@ -107,7 +107,7 @@ class InvoiceRequisitesSnapshotTests(TestCase):
         self.assertNotIn("Перейменовані", row)
 
 
-@override_settings(PLATFORM_COMMISSION_PERCENT="3", **PLATFORM)
+@override_settings(PLATFORM_FEE_PER_T="10", **PLATFORM)
 class DataMigrationTests(TestCase):
     """Міграції даних для наявних записів (функції міграцій на поточних моделях)."""
 
