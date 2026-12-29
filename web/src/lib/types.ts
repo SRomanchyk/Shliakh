@@ -447,6 +447,9 @@ export type InvoiceDoc = {
   /** Рядки рахунку: послуга і, якщо є, простій понад норму. */
   lines: InvoiceLine[];
   total: number;
+  /** переадресація: доплата — простій і доплата за зміну маршруту (для приміток під рахунком) */
+  idle_total?: number | string;
+  redirect_total?: number | string;
   vat: number;
   vat_payer: boolean;
   total_in_words: string;
@@ -802,6 +805,39 @@ export type TripChanges = {
   /** переадресація */
   can_request_route?: boolean;
   route?: RouteState | null;
+  /** переадресація: доплата — пропозиції складу змінити маршрут */
+  route_proposals?: RouteProposal[];
+  can_propose_route?: boolean;
+  propose?: ProposeState | null;
+};
+
+// --- переадресація: доплата — пропозиція складу змінити маршрут (api/change_views.py) ---
+export type RouteMode = "redirect" | "relocate_unloading" | "relocate_loading";
+export type RouteProposal = {
+  id: number;
+  kind: "redirect" | "relocate";
+  kind_display: string;
+  stage: "loading" | "unloading";
+  mode: RouteMode;
+  company: string;
+  side_display: string;
+  proposed_by: string;
+  point: RoutePoint;
+  consignee: { id: number; title: string } | null;
+  reason: string;
+  created_at: string;
+  state: "open" | "used" | "dismissed";
+  state_display: string;
+  answered_at: string | null;
+  answer_note: string;
+  can_use: boolean;
+};
+export type ProposeState = {
+  modes: RouteMode[];
+  side: "shipper" | "consignee";
+  loading_point: RoutePoint;
+  unloading_point: RoutePoint;
+  consignee: { id: number; title: string };
 };
 
 // --- Документи ТЗ: результат перевірки, позначки, скарги (server/api/fleet_doc_views.py) ---------------

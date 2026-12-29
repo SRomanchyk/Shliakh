@@ -1,12 +1,12 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Badge } from "./ui";
-import { RouteDetails, RouteForm } from "./TripRouteChange"; // переадресація
+import { initialFromProposal, ProposalItem, ProposeForm, RouteDetails, RouteForm, type RouteInitial } from "./TripRouteChange"; // переадресація
 import { useApi } from "@/lib/api";
 import { fmtDateTime, fmtNum, fmtUah } from "@/lib/format";
 import { useAccess } from "@/lib/session";
-import type { TripChange, TripChanges as TripChangesData } from "@/lib/types";
+import type { RouteProposal, TripChange, TripChanges as TripChangesData } from "@/lib/types";
 import { useAction } from "@/lib/useAction";
 
 const n = (v: number | string | null | undefined) => (v == null ? null : Number(v));
@@ -129,18 +129,41 @@ function ChangeItem({ c, tripId, busy, onAct }: {
 export default function TripChanges({ tripId, onChanged }: { tripId: number; onChanged: () => void }) {
   const { data, reload } = useApi<TripChangesData>(`trips/${tripId}/changes`);
   const { canWrite } = useAccess();
-  const [form, setForm] = useState<"crew" | "cancel" | "route" | null>(null);
-  const done = () => { reload(); onChanged(); setForm(null); };
+  const [form, setForm] = useState<"crew" | "cancel" | "route" | "propose" | null>(null);
+  // переадресація: доплата — форма замовника, заповнена з пропозиції складу
+  const [initial, setInitial] = useState<RouteInitial | null>(null);
+  const done = () => { reload(); onChanged(); setForm(null); setInitial(null); };
   const { run, busy, error } = useAction(done);
   const [tractor, setTractor] = useState<string>("");
   const [reason, setReason] = useState("");
 
   const option = useMemo(() => data?.crew_options.find((o) => String(o.id) === tractor) ?? null, [data, tractor]);
 
+  // переадресація: доплата — посилання зі сповіщення «…?route_proposal=ID» одразу відкриває форму з даними пропозиції
+  const [fromUrl, setFromUrl] = useState<number | null>(null);
+  useEffect(() => {
+    const id = Number(new URLSearchParams(window.location.search).get("route_proposal"));
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- адресу сторінки читаємо лише в браузері
+    if (id > 0) setFromUrl(id);
+  }, []);
+  useEffect(() => {
+    if (!fromUrl || !data) return;
+    const p = data.route_proposals?.find((x) => x.id === fromUrl);
+    if (p?.can_use && data.can_request_route && data.route) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- відкриваємо форму, щойно прийшли дані рейсу
+      setInitial(initialFromProposal(p));
+      setForm("route");
+    }
+    setFromUrl(null);
+  }, [fromUrl, data]);
+
   if (!data) return null;
   const { items, can_request_crew: canCrew, can_request_cancel: canCancel } = data;
   const canRoute = !!data.can_request_route && !!data.route; // переадресація
-  if (items.length === 0 && !(canWrite && (canCrew || canCancel || canRoute))) return null;
+  const proposals = data.route_proposals ?? []; // переадресація: доплата
+  const canPropose = !!data.can_propose_route && !!data.propose;
+  if (items.length === 0 && proposals.length === 0 && !(canWrite && (canCrew || canCancel || canRoute || canPropose))) return null;
+  const openProposal = (p: RouteProposal) => { setInitial(initialFromProposal(p)); setForm("route"); };
   const pending = items.some((c) => c.state === "pending");
   const preview = data.cancel_preview;
   const act = (c: TripChange, action: string, note = "", body: Record<string, unknown> = {}) =>
@@ -157,9 +180,20 @@ export default function TripChanges({ tripId, onChanged }: { tripId: number; onC
         </ul>
       )}
 
-      {canWrite && form === null && (canCrew || canCancel || canRoute) && (
+      {/* переадресація: доплата — пропозиції складу змінити маршрут */}
+      {proposals.length > 0 && (
+        <ul className="mb-2 flex flex-col divide-y divide-line border-b border-line">
+          {proposals.map((p) => (
+            <ProposalItem key={p.id} p={p} busy={busy} onUse={openProposal}
+              onDismiss={(x, note) => run(`route-proposals/${x.id}/dismiss`, { note })} />
+          ))}
+        </ul>
+      )}
+
+      {canWrite && form === null && (canCrew || canCancel || canRoute || canPropose) && (
         <div className="flex flex-wrap gap-2">
-          {canRoute && <button className="btn-secondary" onClick={() => setForm("route")}>Змінити маршрут (переадресація, переїзд)</button>}
+          {canPropose && <button className="btn-secondary" onClick={() => setForm("propose")}>Запропонувати переадресацію</button>}
+          {canRoute && <button className="btn-secondary" onClick={() => { setInitial(null); setForm("route"); }}>Змінити маршрут (переадресація, переїзд)</button>}
           {canCrew && <button className="btn-secondary" onClick={() => { setForm("crew"); setReason(""); setTractor(""); }}>Замінити машину чи водія</button>}
           {canCancel && <button className="btn-secondary" onClick={() => { setForm("cancel"); setReason(""); }}>Скасувати рейс</button>}
         </div>
@@ -212,7 +246,12 @@ export default function TripChanges({ tripId, onChanged }: { tripId: number; onC
       )}
 
       {form === "route" && data.route && (
-        <RouteForm route={data.route} busy={busy} onCancel={() => setForm(null)} onSubmit={(body) => run(`trips/${tripId}/changes`, body)} />
+        <RouteForm key={initial?.proposal ?? "new"} route={data.route} busy={busy} initial={initial}
+          onCancel={() => { setForm(null); setInitial(null); }} onSubmit={(body) => run(`trips/${tripId}/changes`, body)} />
+      )}
+      {form === "propose" && data.propose && (
+        <ProposeForm propose={data.propose} busy={busy} onCancel={() => setForm(null)}
+          onSubmit={(body) => run(`trips/${tripId}/route-proposals`, body)} />
       )}
 
       {form === "cancel" && (

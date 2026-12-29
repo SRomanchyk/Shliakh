@@ -409,6 +409,7 @@ def route_applied(req, actor=None):
     trip = req.trip
     o, carrier = trip.order, trip.allocation.carrier
     link = _trip_link(trip)
+    _redirect_reserve_hint(trip)  # переадресація: доплата
     mark = " (відмітка до ТТН)" if req.after_loading else ""
     head = f"{req.get_kind_display()} рейсу ТТН {trip.ttn_number} погоджено{mark}."
     doc = f" Додаткова угода {req.addendum_number} — підпишіть у картці рейсу." if req.addendum_number else ""
@@ -435,6 +436,59 @@ def route_applied(req, actor=None):
     if not loaded and o.shipper_id not in sides:
         notify(o.shipper, K.CHANGE_DECIDED, f"Рейс ТТН {trip.ttn_number} після завантаження поїде до іншої точки "
                f"розвантаження: {point.name}.", link, exclude=actor)
+
+
+# --- переадресація: доплата --------------------------------------------------------------------
+
+def _redirect_reserve_hint(trip):
+    """Оплату рейсу вже зарезервовано, а погоджена доплата — ні: замовнику (хто резервує) — нагадування."""
+    from billing import services as billing  # сповіщення не залежать від розрахунків при завантаженні
+
+    if billing.payment_of(trip) is None:
+        return  # доплата зарезервується разом із фрахтом
+    amount = billing.redirect_to_reserve(trip)
+    if amount <= 0:
+        return
+    customer = trip.order.customer
+    notify(customer, K.PAYMENT_RESERVED,
+           f"Зарезервуйте доплату за зміну маршруту рейсу ТТН {trip.ttn_number}: {num(amount)} грн "
+           "(доплата перевізнику й простій на попередній точці) — кнопка в «Фінансах».",
+           "/cabinet/finance", users=roles.users_with(customer, roles.RESERVE))
+
+
+def redirect_reserved(trip, amount, actor=None):
+    """Замовник зарезервував доплату за зміну маршруту → перевізнику (хто бачить суми)."""
+    carrier = trip.allocation.carrier
+    notify(carrier, K.PAYMENT_RESERVED,
+           f"Замовник {trip.order.customer} зарезервував доплату за зміну маршруту рейсу ТТН {trip.ttn_number}: "
+           f"{num(amount)} грн. Виплата — разом із фрахтом.",
+           "/cabinet/finance", users=roles.users_with(carrier, roles.MONEY), exclude=actor)
+
+
+def route_proposed(proposal, actor=None):
+    """Склад (одержувач чи відправник) пропонує замовнику змінити маршрут → замовнику; посилання відкриває
+    форму «Змінити маршрут» із підставленими даними."""
+    trip = proposal.trip
+    customer = trip.order.customer
+    what = proposal.get_kind_display().lower()
+    who = f"{proposal.get_side_display().lower()} {proposal.company}"
+    target = f"{proposal.new_point.name}" + (f", одержувач {proposal.new_consignee}" if proposal.new_consignee_id else "")
+    notify(customer, K.CHANGE_REQUESTED,
+           f"Рейс ТТН {trip.ttn_number}: {who} пропонує {what} — {target}. Причина: {proposal.reason}. "
+           "Відкрийте, щоб надіслати запит перевізнику.",
+           f"{_trip_link(trip)}?route_proposal={proposal.pk}", exclude=actor)
+
+
+def route_proposal_answered(proposal, actor=None):
+    """Замовник надіслав запит перевізнику за пропозицією складу або відхилив її → компанії-автору."""
+    trip = proposal.trip
+    if proposal.state == proposal.State.USED:
+        text = (f"Замовник {trip.order.customer} надіслав перевізнику запит на зміну маршруту рейсу ТТН "
+                f"{trip.ttn_number} за вашою пропозицією. Новий маршрут діятиме після погодження перевізником.")
+    else:
+        note = f": {proposal.answer_note}" if proposal.answer_note else ""
+        text = f"Замовник {trip.order.customer} відхилив вашу пропозицію змінити маршрут рейсу ТТН {trip.ttn_number}{note}."
+    notify(proposal.company, K.CHANGE_DECIDED, text, _trip_link(trip), exclude=actor)
 
 
 def addendum_signed(req, side: str, actor=None):

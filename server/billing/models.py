@@ -24,6 +24,11 @@ class TripPayment(models.Model):
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+",
         verbose_name="хто зарезервував",
     )
+    # переадресація: доплата — погоджена доплата за зміну маршруту й простій на попередній точці
+    # резервуються окремою сумою поверх резерву фрахту (billing.services.reserve_redirect)
+    redirect_reserved = models.DecimalField("доплату за зміну маршруту зарезервовано, грн", max_digits=12,
+                                            decimal_places=2, default=Decimal("0"))
+    redirect_reserved_at = models.DateTimeField("доплату за зміну маршруту зарезервовано", null=True, blank=True)
 
     class Meta:
         verbose_name = "резерв оплати"
@@ -89,6 +94,11 @@ class Invoice(models.Model):
                                                decimal_places=2, default=Decimal("0"), editable=False)
     unloading_idle_total = models.DecimalField("сума простою на вивантаженні, грн", max_digits=12,
                                                decimal_places=2, default=Decimal("0"), editable=False)
+    # переадресація: доплата — рядки рахунку на фрахт за погодженими змінами маршруту: доплата перевізнику
+    # й простій понад норму на попередній точці; [{description, quantity, unit, price, total}, …]
+    redirect_lines = models.JSONField("доплата за зміну маршруту: рядки", default=list, blank=True, editable=False)
+    redirect_total = models.DecimalField("доплата за зміну маршруту разом, грн", max_digits=12, decimal_places=2,
+                                         default=Decimal("0"), editable=False)
     # Знімок реквізитів сторін на момент виставлення: name, code (ЄДРПОУ/РНОКПП), vat_number (ІПН),
     # address, iban, bank, vat_payer. Для рахунку на комісію виставник — платформа (з налаштувань).
     issuer_details = models.JSONField("реквізити виставника (знімок)", default=dict, blank=True, editable=False)

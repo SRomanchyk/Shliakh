@@ -30,7 +30,7 @@ from fleet.models import Tractor
 from points.models import Point
 from trips import change_services as changes
 from trips import redirect_services as redirect
-from trips.models import Trip, TripChangeRequest
+from trips.models import Trip, TripChangeRequest, TripRouteProposal
 
 from . import access
 from .actions import trip_roles, validation_errors
@@ -180,6 +180,7 @@ def _state(request, trip: Trip) -> dict:
         "order_body_display": trip.order.get_body_display(),
         "cancel_preview": None,
         **_route_state(user, trip, roles, pending, writable),  # переадресація
+        **_proposal_state(user, trip, roles, writable),  # переадресація: пропозиції складу
     }
     if can_cancel:
         comp = changes.cancel_compensation(trip)
@@ -204,6 +205,102 @@ def _route_state(user, trip: Trip, roles: set[str], pending: set[str], writable:
             "tonnes": redirect.surcharge_tonnes(trip),
         } if can else None,
     }
+
+
+# --- переадресація: пропозиції складу (розділ 2.2) ------------------------------------------------
+# Одержувач чи відправник (не замовник рейсу) пропонує замовнику змінити маршрут — правом «рейси»
+# (керівник, логіст, диспетчер складу). Замовник бачить відкриті пропозиції й одним натиском відкриває
+# форму «Змінити маршрут» з підставленими даними; автор бачить свої пропозиції та їхній стан.
+
+def _proposal_side(trip: Trip, roles: set[str]) -> str | None:
+    if access.CUSTOMER in roles:
+        return None  # замовник подає запит перевізнику сам
+    if access.CONSIGNEE in roles:
+        return TripRouteProposal.Side.CONSIGNEE
+    if access.SHIPPER in roles:
+        return TripRouteProposal.Side.SHIPPER
+    return None
+
+
+def _proposal_brief(p: TripRouteProposal, user, roles: set[str]) -> dict:
+    mode = "redirect" if p.kind == R.Kind.REDIRECT else f"relocate_{p.stage}"
+    return {
+        "id": p.id, "kind": p.kind, "kind_display": p.get_kind_display(), "stage": p.stage, "mode": mode,
+        "company": str(p.company), "side_display": p.get_side_display(), "proposed_by": _person(p.proposed_by),
+        "point": _point_brief(p.new_point),
+        "consignee": {"id": p.new_consignee_id, "title": str(p.new_consignee)} if p.new_consignee_id else None,
+        "reason": p.reason, "created_at": p.created_at, "state": p.state, "state_display": p.get_state_display(),
+        "answered_at": p.answered_at, "answer_note": p.answer_note,
+        "can_use": (p.is_open and access.CUSTOMER in roles and access.can(user, perm.DECIDE)
+                    and access.blocked_company(user) is None),
+    }
+
+
+def _proposal_state(user, trip: Trip, roles: set[str], writable: bool) -> dict:
+    ids = access.company_ids(user)
+    qs = trip.route_proposals.select_related("company", "proposed_by", "new_point", "new_consignee")
+    if access.CUSTOMER not in roles:
+        qs = qs.filter(company_id__in=ids)  # склад бачить лише свої пропозиції
+    side = _proposal_side(trip, roles)
+    modes = redirect.proposal_modes(trip, side) if side else []
+    can = bool(writable and side and modes and access.can(user, perm.TRIPS))
+    return {
+        "route_proposals": [_proposal_brief(p, user, roles) for p in qs],
+        "can_propose_route": can,
+        "propose": {
+            "modes": modes, "side": side,
+            "loading_point": _point_brief(trip.cur_loading_point),
+            "unloading_point": _point_brief(trip.cur_unloading_point),
+            "consignee": {"id": trip.cur_consignee_id, "title": str(trip.cur_consignee)},
+        } if can else None,
+    }
+
+
+@api_view(["POST"])
+@validation_errors
+def propose_route(request, pk):
+    """Склад пропонує замовнику змінити маршрут рейсу (сам запит перевізнику не створює)."""
+    trip = _trip(request, pk)
+    access.require_writable(request.user)
+    roles = trip_roles(request.user, trip)
+    side = _proposal_side(trip, roles)
+    if side is None:
+        raise PermissionDenied("Запропонувати зміну маршруту може відправник або одержувач рейсу; "
+                               "замовник змінює маршрут сам.")
+    access.require(request.user, perm.TRIPS)
+    data = request.data
+    point = Point.objects.filter(pk=_int(data.get("point"))).first()
+    if point is None:
+        raise DjangoValidationError("Оберіть точку з довідника.")
+    consignee = None
+    kind = str(data.get("kind") or "")
+    if kind == R.Kind.REDIRECT:
+        consignee = Company.objects.filter(pk=_int(data.get("consignee"))).first()
+        if consignee is None:
+            raise DjangoValidationError("Оберіть нового вантажоодержувача.")
+    company_id = trip.cur_consignee_id if side == TripRouteProposal.Side.CONSIGNEE else trip.order.shipper_id
+    redirect.propose_route(trip, Company.objects.get(pk=company_id), side, kind=kind,
+                           stage=str(data.get("stage") or ""), point=point, reason=str(data.get("reason") or ""),
+                           consignee=consignee, user=request.user)
+    trip.refresh_from_db()
+    return Response(_state(request, trip), status=status.HTTP_201_CREATED)
+
+
+@api_view(["POST"])
+@validation_errors
+def dismiss_proposal(request, pk):
+    """Замовник відхиляє пропозицію складу."""
+    proposal = get_object_or_404(
+        TripRouteProposal.objects.filter(trip__in=access.trips(request.user)).select_related("trip"), pk=pk,
+    )
+    trip = proposal.trip
+    access.require_writable(request.user)
+    if access.CUSTOMER not in trip_roles(request.user, trip):
+        raise PermissionDenied("Рішення щодо пропозиції ухвалює замовник рейсу.")
+    access.require(request.user, perm.DECIDE)
+    redirect.dismiss_proposal(proposal, request.user, str(request.data.get("note") or ""))
+    trip.refresh_from_db()
+    return Response(_state(request, trip))
 
 
 def _trip(request, pk) -> Trip:
@@ -310,13 +407,19 @@ def _create_route(request, trip: Trip, kind: str, reason: str) -> None:
         consignee = Company.objects.filter(pk=_int(data.get("consignee"))).first()
         if consignee is None:
             raise DjangoValidationError("Оберіть нового вантажоодержувача.")
+    # переадресація: запит за пропозицією складу — пропозиція позначається «надіслано перевізнику»
+    proposal = None
+    if data.get("proposal"):
+        proposal = get_object_or_404(TripRouteProposal.objects.filter(trip=trip), pk=_int(data.get("proposal")))
     with transaction.atomic():
-        redirect.request_route_change(
+        req = redirect.request_route_change(
             trip, trip.order.customer, kind=kind, stage=str(data.get("stage") or ""), point=point, reason=reason,
             consignee=consignee, surcharge_unit=str(data.get("surcharge_unit") or ""),
             surcharge_rate=data.get("surcharge_rate"), extra_km=data.get("extra_km"),
             point_note=str(data.get("point_note") or ""), user=request.user,
         )
+        if proposal is not None:
+            redirect.use_proposal(proposal, req, request.user)
 
 
 @api_view(["GET"])

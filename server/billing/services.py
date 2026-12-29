@@ -11,6 +11,9 @@ commission (історична назва): рейси, зарезервован
 Простій понад норму (trips.services.idle_time) у резерв не входить: резерв робиться до рейсу, коли
 простій невідомий. Замовник доплачує його понад резерв за рахунком на фрахт (окремий рядок);
 плата платформи на простій не нараховується.
+Переадресація: доплата — погоджена доплата за зміну маршруту й простій на попередній точці відомі
+одразу після погодження, тож резервуються окремою сумою (TripPayment.redirect_reserved): разом із
+фрахтом, якщо резерву ще не було, або додатковим резервом (reserve_redirect). Плата платформи — ні.
 Поки за рейсом відкрито спір, заморожено лише суму вимог (Trip.disputed_amount, не більше резерву),
 а не весь резерв (ПС-8). Поки виплат немає, це лише показ у «Фінансах» і рахунках.
 Точка підключення банку (ескроу) — функція reserve().
@@ -20,6 +23,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.utils import timezone
 
 from integrations.bank import get_gateway
 from integrations.base import IntegrationError
@@ -79,7 +83,109 @@ def amounts(trip: Trip, fees: dict | None = None) -> dict:
     return {"weight_t": weight, "final": final, "freight": freight, "fee_per_t": fee_per_t, "percent": percent,
             "freight_weight_t": freight_weight_t,  # компенсації (ПС-14)
             "commission": commission, "total": freight + commission,
-            "idle_hours": idle["over_hours"], "idle": idle["amount"], "idle_final": idle["final"]}
+            "idle_hours": idle["over_hours"], "idle": idle["amount"], "idle_final": idle["final"],
+            # переадресація: доплата — окремо від total (резервується окремою сумою), без плати платформи
+            "redirect": redirect_total(trip)}
+
+
+# --- переадресація: доплата -------------------------------------------------------------------
+# Погоджена доплата за переадресацію чи переїзд і простій понад норму на попередній точці (розділ 2.5)
+# платяться перевізнику як частина фрахту: окремими рядками в рахунку на фрахт, з ПДВ так само, як фрахт.
+# Плата платформи від них не нараховується: вона рахується з тонн, а не з фрахту (рішення 29.12.2026).
+# Доплата за тонну — за тією самою вагою, що й фрахт (після приймання), до того — за тоннами з запиту.
+
+def applied_route_changes(trip: Trip) -> list:
+    """Виконані переадресації й переїзди рейсу, за якими є доплата чи простій (бере prefetch, якщо є)."""
+    from trips.models import TripChangeRequest as R
+
+    return sorted((r for r in trip.change_requests.all()
+                   if r.kind in R.ROUTE_KINDS and r.state == R.State.APPROVED and r.applied_at is not None
+                   and (r.has_surcharge or r.idle_amount)), key=lambda r: (r.applied_at, r.pk))
+
+
+def _num(v: Decimal) -> str:
+    from orders.models import num
+
+    return num(v).replace(".", ",")
+
+
+def redirect_lines(trip: Trip) -> list[dict]:
+    """Рядки «доплата за зміну маршруту» й «простій на попередній точці»: description, quantity, unit,
+    price, total (Decimal)."""
+    from trips.redirect_services import surcharge_tonnes
+
+    result = []
+    reqs = applied_route_changes(trip)
+    if not reqs:
+        return result
+    tonnes = freight_weight(trip) if trip.unloaded_t is not None else surcharge_tonnes(trip)
+    order = trip.allocation.order
+    for r in reqs:
+        kind = r.get_kind_display().lower()
+        new = r.changes[0]["new"] if r.changes else ""
+        old = r.changes[0]["old"] if r.changes else ""
+        doc = f" за додатковою угодою № {r.addendum_number}" if r.addendum_number else ""
+        if r.has_surcharge:
+            if r.surcharge_unit == r.SurchargeUnit.PER_T:
+                quantity, unit = tonnes or Decimal(0), "т"
+            else:
+                quantity, unit = Decimal(1), "рейс"
+            result.append({
+                "description": f"Доплата за зміну маршруту ({kind}){doc}, нова точка: {new}, ТТН № {trip.ttn_number}"[:300],
+                "quantity": quantity, "unit": unit, "price": r.surcharge_rate,
+                "total": money(r.surcharge_rate * quantity), "kind": "surcharge", "request": r.pk,
+            })
+        if r.idle_amount:
+            rate = order.loading_idle_rate if r.stage == r.Stage.LOADING else order.unloading_idle_rate
+            result.append({
+                "description": (f"Простій понад норму на попередній точці ({old}) до зміни маршруту ({kind}): "
+                                f"{_num(r.idle_hours or Decimal(0))} год, ТТН № {trip.ttn_number}")[:300],
+                "quantity": r.idle_hours or Decimal(0), "unit": "год", "price": rate,
+                "total": money(r.idle_amount), "kind": "idle", "request": r.pk,
+            })
+    return result
+
+
+def redirect_total(trip: Trip) -> Decimal:
+    return sum((line["total"] for line in redirect_lines(trip)), Decimal("0.00"))
+
+
+def redirect_to_reserve(trip: Trip, total: Decimal | None = None) -> Decimal:
+    """Скільки доплати ще не зарезервовано (0 — усе в резерві або доплати немає)."""
+    payment = payment_of(trip)
+    total = redirect_total(trip) if total is None else total
+    reserved = payment.redirect_reserved if payment else Decimal(0)
+    return max(total - reserved, Decimal("0.00"))
+
+
+def can_reserve_redirect(trip: Trip) -> bool:
+    """Додатковий резерв доплати: основний резерв уже є, рейс не скасовано, частина доплати не в резерві."""
+    return (trip.status != Trip.Status.CANCELLED and payment_of(trip) is not None
+            and redirect_to_reserve(trip) > 0)
+
+
+@transaction.atomic
+def reserve_redirect(trip: Trip, user=None) -> tuple[TripPayment, Decimal]:
+    """Замовник резервує погоджену доплату за зміну маршруту (окремою сумою поверх резерву фрахту).
+    Повертає резерв і щойно зарезервовану суму."""
+
+    trip = Trip.objects.select_for_update().select_related("allocation__order").get(pk=trip.pk)
+    payment = payment_of(trip)
+    if payment is None:
+        raise ValidationError("Спершу зарезервуйте оплату рейсу — доплата зарезервується разом із нею.")
+    if trip.status == Trip.Status.CANCELLED:
+        raise ValidationError("Рейс скасовано — резерв не потрібен.")
+    delta = redirect_to_reserve(trip)
+    if delta <= 0:
+        raise ValidationError("Доплату за зміну маршруту вже зарезервовано.")
+    try:
+        get_gateway().reserve(f"{trip.ttn_number}/доплата", delta, payer=user)
+    except IntegrationError as exc:
+        raise ValidationError(f"Банк не зарезервував доплату: {exc}") from exc
+    payment.redirect_reserved += delta
+    payment.redirect_reserved_at = timezone.now()
+    payment.save(update_fields=["redirect_reserved", "redirect_reserved_at"])
+    return payment, delta
 
 
 AWAITING, RESERVED, PAID, REFUND, NOT_NEEDED = "awaiting", "reserved", "paid", "refund", "not_needed"
@@ -150,10 +256,14 @@ def reserve(trip: Trip, user=None) -> TripPayment:
     if trip.allocation.contract_status != Allocation.ContractStatus.SIGNED:
         raise ValidationError("Спершу обидві сторони мають підписати договір-заявку.")
     a = amounts(trip)
+    # переадресація: доплата — якщо до резерву вже погоджено зміну маршруту з доплатою, вона резервується
+    # разом із фрахтом, але окремою сумою (redirect_reserved), щоб «Фінанси» показували її окремо
+    redirect = a["redirect"]
     try:
-        get_gateway().reserve(str(trip.ttn_number), a["total"], payer=user)
+        get_gateway().reserve(str(trip.ttn_number), a["total"] + redirect, payer=user)
     except IntegrationError as exc:
         raise ValidationError(f"Банк не зарезервував оплату: {exc}") from exc
     return TripPayment.objects.create(
         trip=trip, fee_per_t=a["fee_per_t"], reserved_amount=a["total"], reserved_by=user,
+        redirect_reserved=redirect, redirect_reserved_at=timezone.now() if redirect else None,
     )
