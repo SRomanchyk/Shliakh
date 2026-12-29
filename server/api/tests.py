@@ -171,7 +171,10 @@ class AccessTests(TestCase):
                       .values_list("ttn_number", flat=True))
         self.assertTrue(all_1042 <= self.trip_ttns(AGRO))
         self.assertEqual(self.trip_ttns(ZL), zl_1042)
-        self.assertEqual(self.trip_ttns(NYVA), all_1042)
+        # відправник (не замовник) — лише машини, що ще не виїхали від нього (хвиля Д-1)
+        not_left = set(Trip.objects.filter(allocation__order=self.order, departed_loading_at__isnull=True)
+                       .values_list("ttn_number", flat=True))
+        self.assertEqual(self.trip_ttns(NYVA), not_left)
         self.assertEqual(self.trip_ttns(MLYN), set())
 
     def test_trip_filter_by_order_stays_scoped(self):
@@ -188,14 +191,18 @@ class AccessTests(TestCase):
         self.login(MLYN)
         self.assertEqual(self.get("trip-detail", trip.id).status_code, 404)
 
-    def test_driver_phone_only_for_carrier(self):
+    def test_driver_phone_for_carrier_and_customer(self):
+        """Телефон — перевізнику й замовнику (зв'язок у дорозі), посвідчення — лише перевізнику (хвиля Д-1)."""
         trip = Trip.objects.filter(allocation__order=self.order, allocation__carrier=self.zl).first()
         self.login(ZL)
-        self.assertIn("phone", self.get("trip-detail", trip.id).json()["driver"])
+        driver = self.get("trip-detail", trip.id).json()["driver"]
+        self.assertIn("phone", driver)
+        self.assertIn("license", driver)
         self.login(AGRO)
         driver = self.get("trip-detail", trip.id).json()["driver"]
         self.assertIn("name", driver)
-        self.assertNotIn("phone", driver)
+        self.assertIn("phone", driver)
+        self.assertNotIn("license", driver)
 
     def test_position_only_during_trip(self):
         self.login(AGRO)

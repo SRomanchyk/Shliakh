@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { SiteReportButtons, siteKinds } from "@/components/SiteReports";
 import { fmtNum } from "@/lib/format";
 import { ROLE_HINTS, useAccess } from "@/lib/session";
 import { useAction } from "@/lib/useAction";
@@ -95,6 +96,11 @@ export default function TripActions({ t, onDone }: { t: TripDetail; onDone: () =
   }
   if (roles.has("consignee") && t.status === "delivered" && !t.signed_consignee_at) {
     items.push(<button key="sc" className="btn-secondary w-full justify-center" disabled={busy} onClick={() => step("sign")}>Підписати е-ТТН і акт приймання</button>);
+  }
+
+  // Склад на своїй точці: невідповідна машина, затримка відвантаження, відмова в прийманні (хвиля Д-1)
+  if (siteKinds(t).length) {
+    items.push(<SiteReportButtons key="site" t={t} onDone={onDone} />);
   }
 
   if (t.can_open_dispute) {

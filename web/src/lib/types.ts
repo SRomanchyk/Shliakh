@@ -171,7 +171,8 @@ export type Trip = {
   carrier: CompanyBrief;
   tractor: { plate: string; make_model: string };
   trailer: { plate: string; make_model: string; body: string } | null;
-  driver: { name: string; phone?: string } | null;
+  /** ПІБ — усім; телефон — перевізнику й замовнику; посвідчення — лише перевізнику. */
+  driver: { name: string; phone?: string; license?: string } | null;
   planned_t: number;
   loaded_t: number | null;
   unloaded_t: number | null;
@@ -229,6 +230,8 @@ export type IdlePoint = {
   elapsed_min: number | null;
   over_hours: number | null;
   amount: number | null;
+  /** Лише завантаження: від коли простій — з вини відправника («Затримка відвантаження»). */
+  shipper_fault_since?: string | null;
 };
 
 /** Простої рейсу. Ставки й суми — null для тих, хто не бачить ціни фрахту. final — обидва простої відомі. */
@@ -275,7 +278,29 @@ export type TripDetail = Trip & {
   can_open_dispute: boolean;
   insurance: Insurance;
   idle: Idle;
+  site_reports: SiteReport[];
 };
+
+export type SiteReportKind = "mismatch" | "loading_delay" | "refusal";
+
+/** Повідомлення складу (хвиля Д-1). author — null, якщо автора не видно (перевізнику в скарзі на машину). */
+export type SiteReport = {
+  id: number;
+  kind: SiteReportKind;
+  kind_display: string;
+  reason: string;
+  reason_display: string;
+  note: string;
+  ready_at: string | null;
+  where: string;
+  author: { company: CompanyBrief; role_display: string } | null;
+  has_photo: boolean;
+  created_at: string;
+  reviewed_at: string | null;
+};
+
+/** Прогноз для складу одержувача: скільки машин заплановано до нього на день, без номерів. */
+export type TripForecast = { date: string; point: { id: number; name: string }; trips: number; planned_t: number | null };
 
 /** Реквізити сторони рахунку. configured=false — не заповнено IBAN чи банк (для платформи — щось із реквізитів). */
 export type InvoiceParty = {

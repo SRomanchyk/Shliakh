@@ -100,6 +100,12 @@ export function TripIdle({ idle }: { idle: Idle }) {
           )}
         </table>
       </div>
+      {idle.loading.shipper_fault_since && (
+        <p className="mt-2 text-[12px] text-amber-800">
+          Відправник зафіксував затримку відвантаження {fmtDateTime(idle.loading.shipper_fault_since)}: простій на
+          завантаженні з цього часу — з вини відправника.
+        </p>
+      )}
       <p className="mt-2 text-[11px] text-quiet">
         Час — з кроків рейсу: від прибуття до виїзду (на вивантаженні — до приймання). Понад норму рахуємо повними
         15 хвилинами.

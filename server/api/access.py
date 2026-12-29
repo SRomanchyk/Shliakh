@@ -16,7 +16,7 @@ from companies.models import Company, Membership
 from fleet.models import Driver, DriverAssignment, Tractor, Trailer, TrailerCoupling
 from orders.models import Allocation, Offer, Order
 from points.models import Point
-from trips.models import Trip
+from trips.models import SiteReport, Trip
 
 CUSTOMER, CARRIER, SHIPPER, CONSIGNEE = "customer", "carrier", "shipper", "consignee"
 
@@ -167,16 +167,81 @@ def orders(user) -> QuerySet[Order]:
     ).distinct()
 
 
-def trips(user) -> QuerySet[Trip]:
-    """Замовник — усі рейси своїх замовлень; перевізник — лише свої;
-    відправник — що вантажаться в нього; одержувач — що їдуть до нього."""
-    ids = company_ids(user)
-    return Trip.objects.filter(
+# Машина виїхала із завантаження («Завантажено»): з цього моменту рейс цікавить одержувача, а не відправника.
+LOADED = Q(departed_loading_at__isnull=False)
+
+
+def _trip_parties_q(ids, *, shipper: Q, consignee: Q) -> Q:
+    return (
         Q(allocation__order__customer_id__in=ids)
         | Q(allocation__carrier_id__in=ids)
-        | Q(allocation__order__shipper_id__in=ids)
-        | Q(allocation__order__consignee_id__in=ids)
-    ).distinct()
+        | (Q(allocation__order__shipper_id__in=ids) & shipper)
+        | (Q(allocation__order__consignee_id__in=ids) & consignee)
+    )
+
+
+def trips(user) -> QuerySet[Trip]:
+    """Рейси, які користувач може відкрити (картка, ТТН, звіт, фото, спір).
+
+    Замовник — усі рейси своїх замовлень; перевізник — лише свої; відправник — що вантажаться в нього
+    (і після виїзду — як історія «Відвантажено» для звірки ваги й ТТН, без карти); одержувач — лише
+    завантажені машини, що їдуть до нього (вимога Сергія 28.12: склад не бачить заплановані рейси поштучно).
+    Компанія в кількох ролях бачить рейс за «найширшою» роллю."""
+    ids = company_ids(user)
+    return Trip.objects.filter(_trip_parties_q(ids, shipper=Q(), consignee=LOADED)).distinct()
+
+
+def working_trips(user) -> QuerySet[Trip]:
+    """Рейси для «Рейсів» і карти: як `trips`, але відправник бачить лише машини, що ще не виїхали від нього
+    (заплановані, прибули, завантаження). Після «Завантажено» рейс для нього — лише в історії `shipped_trips`."""
+    ids = company_ids(user)
+    return Trip.objects.filter(_trip_parties_q(ids, shipper=~LOADED, consignee=LOADED)).distinct()
+
+
+def shipped_trips(user) -> QuerySet[Trip]:
+    """Історія відправника «Відвантажено»: рейси з його точок, що вже виїхали."""
+    return Trip.objects.filter(LOADED, allocation__order__shipper_id__in=company_ids(user))
+
+
+def trip_roles(user, trip: Trip) -> set[str]:
+    """Ким користувач є в цьому рейсі (через свої компанії)."""
+    ids = company_ids(user)
+    o = trip.allocation.order
+    roles = set()
+    if trip.allocation.carrier_id in ids:
+        roles.add(CARRIER)
+    if o.shipper_id in ids:
+        roles.add(SHIPPER)
+    if o.consignee_id in ids:
+        roles.add(CONSIGNEE)
+    if o.customer_id in ids:
+        roles.add(CUSTOMER)
+    return roles
+
+
+def is_loaded(trip: Trip) -> bool:
+    return trip.departed_loading_at is not None
+
+
+def shipper_only_after_departure(user, trip: Trip) -> bool:
+    """Відправник (не замовник, не перевізник, не одержувач цього рейсу), а машина вже виїхала від нього:
+    йому лишаються вага й ТТН для звірки, але не карта, позиція, ETA й події в дорозі."""
+    return is_loaded(trip) and trip_roles(user, trip) == {SHIPPER}
+
+
+def sees_trip_position(user, trip: Trip) -> bool:
+    """Карта, позиція, трек, ETA й залишок кілометрів."""
+    return not shipper_only_after_departure(user, trip)
+
+
+def visible_events(user, trip: Trip, events):
+    """Журнал рейсу. Відправник після виїзду машини бачить події до виїзду й дії своєї компанії
+    (напр. свій підпис е-ТТН), а не те, що відбувається в дорозі й на вивантаженні."""
+    if not shipper_only_after_departure(user, trip):
+        return list(events)
+    ids = company_ids(user)
+    mine = set(Membership.objects.filter(company_id__in=ids).values_list("user_id", flat=True))
+    return [e for e in events if e.at <= trip.departed_loading_at or e.created_by_id in mine]
 
 
 def roles_in_order(user, order: Order) -> set[str]:
@@ -228,5 +293,35 @@ def sees_freight_price(user, order: Order, allocation: Allocation | None = None)
 
 
 def sees_driver_contacts(user, trip: Trip) -> bool:
-    """Телефон водія — персональні дані: його бачить лише перевізник-роботодавець."""
+    """Телефон водія — персональні дані. Бачать перевізник-роботодавець і замовник (для зв'язку в дорозі,
+    рішення Сергія 28.12.2026). Відправник і одержувач бачать лише ПІБ."""
+    ids = company_ids(user)
+    return trip.allocation.carrier_id in ids or trip.allocation.order.customer_id in ids
+
+
+def sees_driver_license(user, trip: Trip) -> bool:
+    """Номер посвідчення водія в кабінеті бачить лише перевізник. У зафіксованій ТТН (документ після
+    завантаження, який підписують і отримують усі сторони) номер є — так вимагає форма ТТН."""
     return trip.allocation.carrier_id in company_ids(user)
+
+
+# --- Повідомлення складів (хвиля Д-1) --------------------------------------------------------
+
+def visible_site_reports(user, trip: Trip):
+    """Повідомлення складів у картці рейсу: перевізнику й замовнику — усі; автору — свої.
+    Інший склад (напр. одержувач щодо скарги відправника) їх не бачить."""
+    ids = company_ids(user)
+    qs = trip.site_reports.select_related("company").order_by("-created_at")
+    if trip.allocation.carrier_id in ids or trip.allocation.order.customer_id in ids:
+        return qs
+    return qs.filter(company_id__in=ids)
+
+
+def sees_site_report_author(user, report: SiteReport) -> bool:
+    """Хто повідомив, бачать замовник, сам автор і оператор (в адмінці). Перевізник у скарзі «машина не
+    відповідає ТТН» бачить лише суть (рішення Сергія 28.12.2026); у затримці й відмові автор очевидний
+    з самої дії (відправник чи одержувач рейсу), тож його показуємо."""
+    ids = company_ids(user)
+    if report.company_id in ids or report.trip.allocation.order.customer_id in ids:
+        return True
+    return report.kind != SiteReport.Kind.MISMATCH

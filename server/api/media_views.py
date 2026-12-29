@@ -68,8 +68,12 @@ def serve_file(file) -> HttpResponse:
 
 @api_view(["GET"])
 def trip_event_photo(request, pk):
-    """Фото з журналу рейсу — лише учасникам рейсу (замовник, перевізник, відправник, одержувач)."""
-    event = get_object_or_404(TripEvent.objects.filter(trip__in=access.trips(request.user)), pk=pk)
+    """Фото з журналу рейсу — лише учасникам рейсу (замовник, перевізник, відправник, одержувач), і лише
+    з подій, які цей учасник бачить у журналі (відправник після виїзду машини — без подій у дорозі)."""
+    event = get_object_or_404(TripEvent.objects.filter(trip__in=access.trips(request.user))
+                              .select_related("trip__allocation__order"), pk=pk)
+    if not access.visible_events(request.user, event.trip, [event]):
+        raise Http404
     return serve_file(event.photo)
 
 

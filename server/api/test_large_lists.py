@@ -121,7 +121,11 @@ class LargeListTests(TestCase):
     def test_role_filter(self):
         self.login(NYVA)
         own = self.get("api:trip-list", limit=200, role="shipper")
-        self.assertEqual(own["count"], Trip.objects.filter(allocation__order__shipper__memberships__user=self.user).count())
+        # «Рейси» відправника — машини, що ще не виїхали від нього; решта — в історії «Відвантажено»
+        mine = Trip.objects.filter(allocation__order__shipper__memberships__user=self.user)
+        self.assertEqual(own["count"], mine.filter(departed_loading_at__isnull=True).count())
+        shipped = self.get("api:trip-list", limit=200, scope="shipped")
+        self.assertEqual(shipped["count"], mine.filter(departed_loading_at__isnull=False).count())
         self.assertEqual(self.get("api:trip-list", limit=5, role="carrier")["count"], 0)
         self.assertEqual(self.get("api:order-list", limit=5, role="carrier")["count"], 0)
 

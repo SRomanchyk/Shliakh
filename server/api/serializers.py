@@ -10,8 +10,8 @@ from fleet.models import Driver, DriverAssignment, Tractor, Trailer, TrailerCoup
 from orders.models import Allocation, Offer, Order
 from points.models import Point
 from tracking.services import VISIBLE, estimate_eta, last_position, remaining_km
-from trips.models import Dispute, Trip, TripEvent, carrier_rating, order_progress
-from trips.services import completion_state, idle_time
+from trips.models import Dispute, SiteReport, Trip, TripEvent, carrier_rating, order_progress
+from trips.services import completion_state, idle_time, loading_delay_since
 
 from . import access
 from .bulk import order_progress_from
@@ -383,6 +383,32 @@ class DisputeSerializer(serializers.ModelSerializer):
         ]
 
 
+class SiteReportSerializer(serializers.ModelSerializer):
+    """Повідомлення складу. Автора (компанію) скарги «машина не відповідає ТТН» перевізник не бачить."""
+
+    kind_display = serializers.CharField(source="get_kind_display")
+    reason_display = serializers.CharField(source="get_reason_display")
+    where = serializers.SerializerMethodField()
+    author = serializers.SerializerMethodField()
+    has_photo = serializers.SerializerMethodField()
+
+    def get_where(self, obj) -> str:
+        return "на завантаженні" if obj.role == SiteReport.Role.SHIPPER else "на вивантаженні"
+
+    def get_author(self, obj):
+        if not access.sees_site_report_author(_user(self.context), obj):
+            return None
+        return {"company": CompanyBriefSerializer(obj.company).data, "role_display": obj.get_role_display()}
+
+    def get_has_photo(self, obj) -> bool:
+        return bool(obj.photo)
+
+    class Meta:
+        model = SiteReport
+        fields = ["id", "kind", "kind_display", "reason", "reason_display", "note", "ready_at", "where",
+                  "author", "has_photo", "created_at", "reviewed_at"]
+
+
 class TripListSerializer(serializers.ModelSerializer):
     status_display = serializers.CharField(source="get_status_display")
     order = serializers.SerializerMethodField()
@@ -412,23 +438,33 @@ class TripListSerializer(serializers.ModelSerializer):
         d = obj.driver
         if not d:
             return None
+        # ПІБ — усім учасникам; телефон — перевізнику й замовнику; посвідчення — лише перевізнику
+        user = _user(self.context)
         data = {"name": d.full_name}
-        if access.sees_driver_contacts(_user(self.context), obj):
+        if access.sees_driver_contacts(user, obj):
             data["phone"] = d.phone
+        if access.sees_driver_license(user, obj):
+            data["license"] = d.license_number
         return data
 
     def _last_position(self, obj):
         bulk = _bulk(self.context, "positions")
         return bulk.get(obj.id) if bulk is not None else last_position(obj)
 
+    def _sees_map(self, obj) -> bool:
+        """Геолокацію видно лише під час рейсу (від завантаження до вивантаження) і не відправнику,
+        від якого машина вже виїхала (хвиля Д-1)."""
+        return obj.status in VISIBLE and access.sees_trip_position(_user(self.context), obj)
+
     def get_position(self, obj):
-        # Геолокацію видно лише під час рейсу: від завантаження до вивантаження.
-        if obj.status not in VISIBLE:
+        if not self._sees_map(obj):
             return None
         p = self._last_position(obj)
         return {"lat": p.lat, "lng": p.lng, "at": p.at} if p else None
 
     def get_eta(self, obj):
+        if not access.sees_trip_position(_user(self.context), obj):
+            return None
         if obj.status == Trip.Status.IN_TRANSIT:
             p = self._last_position(obj)
             return estimate_eta(obj, p) if p else obj.eta_unloading_at
@@ -447,7 +483,8 @@ class TripListSerializer(serializers.ModelSerializer):
 class TripDetailSerializer(TripListSerializer):
     ttn = serializers.SerializerMethodField()
     ttn_fixed = serializers.SerializerMethodField()
-    events = TripEventSerializer(many=True)
+    events = serializers.SerializerMethodField()
+    site_reports = serializers.SerializerMethodField()
     track = serializers.SerializerMethodField()
     remaining_km = serializers.SerializerMethodField()
     shortage_t = serializers.DecimalField(max_digits=10, decimal_places=3, read_only=True)
@@ -462,6 +499,8 @@ class TripDetailSerializer(TripListSerializer):
         """Простої на завантаженні й вивантаженні. Години бачать усі учасники рейсу; ставку й суму —
         лише ті, хто бачить ціну фрахту (замовник і перевізник рейсу)."""
         data = idle_time(obj)
+        # Від коли простій на завантаженні — з вини відправника (він зафіксував «Затримка відвантаження»)
+        data["loading"] = {**data["loading"], "shipper_fault_since": loading_delay_since(obj)}
         if not access.sees_freight_price(_user(self.context), obj.order, obj.allocation):
             data["amount"] = None
             for key in ("loading", "unloading"):
@@ -494,26 +533,39 @@ class TripDetailSerializer(TripListSerializer):
             "distance_km": o.distance_km,
         }
 
+    def get_events(self, obj):
+        events = access.visible_events(_user(self.context), obj, obj.events.all())
+        return TripEventSerializer(events, many=True, context=self.context).data
+
+    def get_site_reports(self, obj):
+        return SiteReportSerializer(access.visible_site_reports(_user(self.context), obj), many=True,
+                                    context=self.context).data
+
     def get_ttn(self, obj):
-        return obj.ttn
+        """ТТН. Номер посвідчення водія — перевізнику завжди; іншим — лише в зафіксованій ТТН (після
+        завантаження), бо цей документ із номером посвідчення за формою підписують і отримують усі сторони."""
+        ttn = obj.ttn
+        if obj.ttn_data is None and not access.sees_driver_license(_user(self.context), obj):
+            ttn = {**ttn, "driver": {**ttn["driver"], "license": ""}}
+        return ttn
 
     def get_ttn_fixed(self, obj):
         return obj.ttn_data is not None
 
     def get_track(self, obj):
-        if obj.status not in VISIBLE:
+        if not self._sees_map(obj):
             return []
         return [[p.lat, p.lng] for p in obj.positions.order_by("at")]
 
     def get_remaining_km(self, obj):
-        return remaining_km(obj) if obj.status in VISIBLE else None
+        return remaining_km(obj) if self._sees_map(obj) else None
 
     class Meta(TripListSerializer.Meta):
         fields = TripListSerializer.Meta.fields + [
             "loading_ticket", "unloading_ticket", "shortage_t", "ttn", "ttn_fixed", "events",
             "track", "remaining_km", "route", "my_roles", "damage_note",
             "signed_shipper_at", "signed_driver_at", "signed_consignee_at", "disputes", "can_open_dispute",
-            "insurance", "idle",
+            "insurance", "idle", "site_reports",
         ]
 
 

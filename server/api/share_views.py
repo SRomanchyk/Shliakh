@@ -24,10 +24,12 @@ from .actions import validation_errors
 
 
 def _sharer_company(user, trip):
-    """Своя компанія, що є в рейсі замовником, відправником чи одержувачем (у такому порядку)."""
+    """Своя компанія, що є в рейсі замовником, відправником чи одержувачем (у такому порядку).
+    Відправник — лише доки машина не виїхала від нього (після виїзду він її на карті не бачить)."""
     ids = access.company_ids(user)
     o = trip.order
-    for company_id, company in ((o.customer_id, o.customer), (o.shipper_id, o.shipper),
+    shipper_id = o.shipper_id if trip.departed_loading_at is None else None
+    for company_id, company in ((o.customer_id, o.customer), (shipper_id, o.shipper),
                                 (o.consignee_id, o.consignee)):
         if company_id in ids:
             return company

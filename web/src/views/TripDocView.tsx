@@ -40,7 +40,8 @@ export default function TripDocView({ doc }: { doc: "ttn" | "act" }) {
           ["Причіп / напівпричіп", ttn.vehicle.trailer],
           ["Вид перевезень", ttn.vehicle.transport_kind],
           ["Автомобільний перевізник", co(ttn.carrier)],
-          ["Водій", `${ttn.driver.name}, посвідчення ${ttn.driver.license}`],
+          // Номер посвідчення — як вимагає форма ТТН; у чернетці (до завантаження) його бачить лише перевізник
+          ["Водій", ttn.driver.license ? `${ttn.driver.name}, посвідчення ${ttn.driver.license}` : ttn.driver.name],
           ["Замовник", co(ttn.customer)],
           ["Вантажовідправник", co(ttn.shipper)],
           ["Вантажоодержувач", co(ttn.consignee)],

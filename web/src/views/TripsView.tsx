@@ -13,6 +13,8 @@ const FILTERS = {
   delivered: { label: "Доставлені", statuses: ["delivered"] },
   problems: { label: "Скасовані й спори", statuses: ["cancelled", "dispute"] },
   all: { label: "Усі", statuses: null },
+  // Історія відправника: машини, що вже виїхали з його точок (вага й ТТН для звірки, без карти)
+  shipped: { label: "Відвантажено", statuses: null },
 } as const;
 type FilterKey = keyof typeof FILTERS;
 
@@ -26,7 +28,7 @@ type Counts = { status_counts: Record<string, number> };
 
 /** Скільки рейсів у вкладці — з лічильників сервера (по всіх рейсах пошуку, а не лише завантажених). */
 function tabCount(counts: Record<string, number> | undefined, k: FilterKey): number | null {
-  if (!counts) return null;
+  if (!counts || k === "shipped") return null; // інший набір рейсів: лічильник — лише коли вкладка відкрита
   const s = FILTERS[k].statuses as readonly string[] | null;
   return Object.entries(counts).reduce((sum, [code, n]) => (!s || s.includes(code) ? sum + n : sum), 0);
 }
@@ -40,6 +42,9 @@ export default function TripsView() {
   const [range, setRange] = useState({ from: "", to: "" });
   const q = useDebounced(query.trim());
   const statuses = FILTERS[filter].statuses as readonly string[] | null;
+  // «Рейси» відправника — машини, що ще не виїхали від нього; після «Завантажено» — у вкладці «Відвантажено»
+  const tabs = (Object.keys(FILTERS) as FilterKey[]).filter((k) => k !== "shipped" || (company.is_shipper && !company.is_customer));
+  const scope = filter === "shipped" ? "shipped" : null;
   // Активні — спершу ті, що прибувають раніше; решта — найновіші вгорі.
   const path = withParams("trips", {
     status: statuses?.join(","),
@@ -47,6 +52,7 @@ export default function TripsView() {
     date_from: range.from,
     date_to: range.to,
     sort: filter === "active" ? "eta" : null,
+    scope,
   });
   const list = usePagedList<Trip, Page<Trip, Counts>>(path);
   const counts = list.data?.status_counts;
@@ -73,14 +79,14 @@ export default function TripsView() {
         </a>
       </ControlPanel>
       <div className="flex gap-1 overflow-x-auto border-b border-line bg-white px-2 sm:px-4" role="group" aria-label="Фільтр рейсів">
-        {(Object.keys(FILTERS) as FilterKey[]).map((k) => (
+        {tabs.map((k) => (
           <button
             key={k}
             aria-pressed={filter === k}
             onClick={() => setFilter(k)}
             className={`-mb-px shrink-0 border-b-2 px-3 py-1.5 text-[13px] whitespace-nowrap pointer-coarse:py-2.5 ${filter === k ? "border-teal font-semibold text-teal" : "border-transparent text-neutral-600 hover:text-neutral-900"}`}
           >
-            {FILTERS[k].label} <span className="text-quiet">{tabCount(counts, k) ?? ""}</span>
+            {FILTERS[k].label} <span className="text-quiet">{k === "shipped" ? (filter === k ? list.data?.count ?? "" : "") : tabCount(counts, k) ?? ""}</span>
           </button>
         ))}
       </div>

@@ -113,14 +113,14 @@ class DealEventsTests(NotificationTestBase):
         self.login(ZL)
         self.assertIn("обома сторонами", Notification.objects.get(user__email=AGRO).text)
 
-        # рейс призначено → замовнику, відправнику, одержувачу; чужим — ні
+        # рейс призначено → замовнику й відправнику; одержувачу — ні (машину ще не завантажено); чужим — ні
         Notification.objects.all().delete()
         tractor = Tractor.objects.filter(carrier=self.zl_company).first()
         r = self.post("trip-create", {"allocation": allocation, "tractor": tractor.id, "date": "2026-12-29"})
         self.assertEqual(r.status_code, 201, r.content)
-        for email in (AGRO, NYVA, TERMINAL):
+        for email in (AGRO, NYVA):
             self.assertEqual(self.kinds(email), [K.TRIP_ASSIGNED], email)
-        for email in (ZL, DK, MLYN):
+        for email in (ZL, DK, MLYN, TERMINAL):
             self.assertEqual(self.kinds(email), [], email)
         n = Notification.objects.get(user__email=AGRO)
         self.assertEqual(n.link, f"/cabinet/trips/{r.json()['id']}")
@@ -133,10 +133,17 @@ class TripEventsTests(NotificationTestBase):
         r = self.post("trip-step", None, trip.id, "arrive_loading")
         self.assertEqual(r.status_code, 200, r.content)
         self.assertEqual(self.kinds(AGRO), [K.TRIP_PROGRESS])
-        self.assertEqual(self.kinds(TERMINAL), [K.TRIP_PROGRESS])
+        self.assertEqual(self.kinds(TERMINAL), [])   # прибуття на завантаження одержувачу — шум (хвиля Д-1)
         self.assertEqual(self.kinds(NYVA), [])   # сам зробив (його колеги в перевізника — отримають)
         self.assertEqual(self.kinds(MLYN), [])
         self.assertIn("прибула на завантаження", Notification.objects.get(user__email=AGRO).text)
+        # завантажено → одержувачу (машина їде до нього), відправнику — ні
+        Notification.objects.all().delete()
+        r = self.post("trip-step", {"weight": "25", "ticket": "Т-1"}, trip.id, "load")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(self.kinds(TERMINAL), [K.TRIP_PROGRESS])
+        self.assertFalse(Notification.objects.filter(company=trip.order.shipper).exclude(
+            company__in=[trip.order.customer, trip.order.consignee, trip.allocation.carrier]).exists())
 
     def test_driver_accident_is_urgent_for_carrier_and_customer(self):
         trip = Trip.objects.filter(allocation__carrier=self.zl_company, status=Trip.Status.PLANNED).first()
@@ -166,7 +173,8 @@ class TripEventsTests(NotificationTestBase):
         self.assertEqual(r.status_code, 200, r.content)
         o = trip.order
         got = set(Notification.objects.filter(kind=K.TRIP_PROGRESS).values_list("company_id", flat=True))
-        self.assertEqual(got, {o.customer_id, o.consignee_id, self.zl_company.id})
+        # машина ще не завантажена: затримку отримує склад, до якого вона їде зараз — відправник
+        self.assertEqual(got, {o.customer_id, o.shipper_id, self.zl_company.id})
         self.assertIn("+40 хв", Notification.objects.filter(company=o.customer).first().text)
         self.assertEqual(self.kinds(ZL), [K.TRIP_PROGRESS])  # водій — не перевізник: диспетчер отримує
 
