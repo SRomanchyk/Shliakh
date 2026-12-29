@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import ExcelLink from "@/components/ExcelLink";
 import TripsTable from "@/components/TripsTable";
 import { ControlPanel, DateRange, Empty, LoadMore, Loading } from "@/components/ui";
 import { type Page, useDebounced, usePagedList, withParams } from "@/lib/api";
@@ -63,14 +64,8 @@ export default function TripsView() {
           onChange={(e) => setQuery(e.target.value)}
         />
         <DateRange label="Завантаження" from={range.from} to={range.to} onChange={(from, to) => setRange({ from, to })} />
-        {/* Звіт CSV з тими самими фільтрами, що на екрані: UTF-8 з BOM, «;», десяткова кома — відкривається в Excel */}
-        <a
-          className="btn-secondary whitespace-nowrap"
-          download
-          href={withParams("/api/reports/trips/", { status: statuses?.join(","), q, date_from: range.from, date_to: range.to })}
-        >
-          Вивантажити в Excel (CSV)
-        </a>
+        {/* Реєстр рейсів в Excel з тими самими фільтрами, що на екрані */}
+        <ExcelLink report="trips" params={{ status: statuses?.join(","), q, date_from: range.from, date_to: range.to }} />
       </ControlPanel>
       <div className="flex gap-1 overflow-x-auto border-b border-line bg-white px-2 sm:px-4" role="group" aria-label="Фільтр рейсів">
         {(Object.keys(FILTERS) as FilterKey[]).map((k) => (

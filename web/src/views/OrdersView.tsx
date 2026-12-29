@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import ExcelLink from "@/components/ExcelLink";
 import { Badge, ControlPanel, DateRange, Empty, LoadMore, Loading, ProgressBar } from "@/components/ui";
 import { type Page, useDebounced, usePagedList, withParams } from "@/lib/api";
 import { fmtNum, fmtPeriod } from "@/lib/format";
@@ -63,6 +64,10 @@ export default function OrdersView() {
           onChange={(e) => setQuery(e.target.value)}
         />
         <DateRange label="Період" from={range.from} to={range.to} onChange={(from, to) => setRange({ from, to })} />
+        <ExcelLink
+          report="orders"
+          params={{ status: (FILTERS[filter].statuses as readonly string[] | null)?.join(","), q, date_from: range.from, date_to: range.to }}
+        />
         {company.is_customer && (
           <CanDo action="orders">
             <Link href="/cabinet/orders/new" className="btn hover:text-white">Нове замовлення</Link>

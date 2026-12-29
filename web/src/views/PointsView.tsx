@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import ExcelLink from "@/components/ExcelLink";
 import MapView, { type MapMarker } from "@/components/MapView";
 import PointForm from "@/components/PointForm";
 import { ControlPanel, Empty, Loading } from "@/components/ui";
@@ -29,6 +30,7 @@ export default function PointsView() {
   return (
     <>
       <ControlPanel title="Мої точки">
+        {data && data.length > 0 && <ExcelLink report="points" />}
         {canEdit && (
           <CanDo action="points">
             <button className="btn" onClick={() => setEditing(null)}>Додати точку</button>

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import ExcelLink from "@/components/ExcelLink";
 import { fmtHours } from "@/components/IdleTime";
 import { Badge, ControlPanel, DateRange, Empty, LoadMore, Loading } from "@/components/ui";
 import { useDebounced, usePagedList, withParams } from "@/lib/api";
@@ -116,21 +117,9 @@ export default function FinanceView() {
           onChange={(e) => setQuery(e.target.value)}
         />
         <DateRange label="Рейс" from={range.from} to={range.to} onChange={(from, to) => setRange({ from, to })} />
-        {/* Звіти CSV для бухгалтерії — з тими самими фільтрами, що на екрані: стан оплати, пошук, період */}
-        <a
-          className="btn-secondary whitespace-nowrap"
-          download
-          href={withParams("/api/reports/finance/", { payment: PAY[filter]?.join(","), q, date_from: range.from, date_to: range.to })}
-        >
-          Вивантажити в Excel (CSV)
-        </a>
-        <a
-          className="btn-secondary whitespace-nowrap"
-          download
-          href={withParams("/api/reports/invoices/", { q, date_from: range.from, date_to: range.to })}
-        >
-          Рахунки (CSV)
-        </a>
+        {/* Реєстри для бухгалтерії в Excel — з тими самими фільтрами, що на екрані: стан оплати, пошук, період */}
+        <ExcelLink report="finance" params={{ payment: PAY[filter]?.join(","), q, date_from: range.from, date_to: range.to }} />
+        <ExcelLink report="invoices" label="Рахунки в Excel" params={{ q, date_from: range.from, date_to: range.to }} />
       </ControlPanel>
       {action.error && <p role="alert" className="border-b border-red-200 bg-red-50 px-4 py-2 text-red-800">{action.error}</p>}
 
