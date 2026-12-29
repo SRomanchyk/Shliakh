@@ -350,7 +350,7 @@ class AccreditationRuleTests(TestCase):
         data = {
             "shipper": self.nyva_point.company_id, "consignee": self.terminal_point.company_id,
             "loading_point": self.nyva_point.id, "unloading_point": self.terminal_point.id,
-            "cargo_type": self.corn.id, "cargo_name": "Кукурудза 3 клас", "total_t": "100", "trip_t": "25",
+            "cargo_type": self.corn.id, "cargo_name": "Кукурудза 3 клас", "cargo_price_per_t": "8500", "total_t": "100", "trip_t": "25",
             "body": "grain", "date_from": "2026-12-28", "date_to": "2027-01-05", "rate_unit": "per_t",
             "budget_rate": "1800", "distance_km": "480",
         }

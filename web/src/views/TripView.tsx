@@ -12,6 +12,7 @@ import TripActions from "@/components/TripActions";
 import TripDisputes, { IncidentBanner } from "@/components/TripDisputes";
 import TripChanges, { TtnMarks } from "@/components/TripChanges";
 import TripInvoices from "@/components/TripInvoices";
+import TripCompensations from "@/components/TripCompensations";
 import { Badge, ControlPanel, Field, Loading } from "@/components/ui";
 import { useApi } from "@/lib/api";
 import { fmtDate, fmtDateTime, fmtNum, fmtT, fmtUah } from "@/lib/format";
@@ -224,6 +225,8 @@ export default function TripView() {
             <TripChanges key={`chg-${t.status}-${t.tractor.plate}-${t.driver?.name ?? ""}`} tripId={t.id} onChanged={reload} />
           </div>
           {seesMoney && <TripInvoices key={`inv-${t.status}`} tripId={t.id} />}
+          {/* компенсації (задача 2.7): претензія й акт врегулювання за спором */}
+          {seesMoney && <TripCompensations key={`comp-${t.disputes.map((d) => d.state).join()}`} tripId={t.id} />}
           <TripReview key={`rev-${t.status}`} tripId={t.id} carrierTitle={t.carrier.title} />
           <ShareTracking key={`share-${t.status}`} t={t} />
           <section className="sheet">

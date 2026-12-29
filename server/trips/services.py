@@ -82,7 +82,8 @@ def deliver(trip: Trip, unloaded_t: Decimal, ticket: str = "", user=None, at=Non
         raise ValidationError("Вкажіть вагу нетто на вивантаженні.")
     unloaded_t = Decimal(unloaded_t)
     note = f"Вивантажено {unloaded_t} т, талон {ticket}".strip()
-    if trip.loaded_t and unloaded_t < trip.loaded_t * (1 - SHORTAGE_NORM):
+    if trip.loaded_t and unloaded_t < trip.loaded_t * (1 - trip.order.loss_norm_percent / 100):
+        # норма убутку — із замовлення або довідника вантажів (ПС-11)
         note += f"; недостача {trip.loaded_t - unloaded_t} т понад норму"
     if damage_note:
         note += "; є зауваження в акті"
@@ -408,11 +409,10 @@ def computed_claim(trip: Trip, reason: str):
         amount = idle_time(trip)["amount"]
         return amount if amount else None
     if reason == Dispute.Reason.SHORTAGE:
-        price = trip.order.cargo_price_per_t
-        if not (price and trip.loaded_t and trip.unloaded_t is not None):
-            return None
-        over = trip.loaded_t - trip.unloaded_t - trip.loaded_t * SHORTAGE_NORM
-        return _money(over * price) if over > 0 else None
+        # норма убутку й похибка ваг — із замовлення (компенсації, trips/compensation.py)
+        from .compensation import shortage_calc
+        calc = shortage_calc(trip)
+        return calc["amount"] if calc and calc["amount"] else None
     return None
 
 
@@ -441,8 +441,11 @@ def _event(dispute: Dispute, text: str, user=None, at=None) -> TripEvent:
 
 
 def _after_close(dispute: Dispute) -> None:
-    """Спір закрито: позначка рейсу перераховується; доставлений рейс може завершити замовлення."""
+    """Спір закрито: позначка рейсу перераховується; доставлений рейс може завершити замовлення.
+    Спір із сумою про недостачу, пошкодження чи простій — акт врегулювання (trips/compensation.py)."""
     refresh_dispute_flag(dispute.trip_id)
+    from .compensation import on_dispute_closed
+    on_dispute_closed(dispute)
     trip = Trip.objects.get(pk=dispute.trip_id)
     if trip.status == S.DELIVERED:
         complete_order_if_done(trip.order)
@@ -487,6 +490,9 @@ def open_dispute(trip: Trip, company, role: str, reason: str, description: str, 
     _event(dispute, f"Відкрито спір ({Dispute.Role(role).label.lower()}, {company}): {label}. {description}",
            user, now)
     log(user, "dispute_opened", dispute, f"{label}: {_short(description, 200)}", company=company)
+    # компенсації: спір про недостачу чи пошкодження відкрив замовник — одразу претензія перевізнику
+    from .compensation import ensure_claim
+    ensure_claim(dispute, user)
     return dispute
 
 

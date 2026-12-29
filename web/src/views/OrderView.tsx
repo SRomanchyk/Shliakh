@@ -129,6 +129,12 @@ export default function OrderView() {
               <Field label="Вантажоодержувач">{o.consignee.title}</Field>
               <Field label="Вид вантажу">{o.cargo_type}</Field>
               <Field label="Ціна вантажу">{o.cargo_price_per_t ? `${fmtUah(o.cargo_price_per_t)} за т` : ""}</Field>
+              {/* компенсації (задача 2.7) */}
+              <Field label="Норма убутку">
+                {`${String(o.loss_norm_percent).replace(".", ",")} %${o.natural_loss_percent == null ? " (з довідника)" : ""}`}
+                {Number(o.scale_tolerance_percent) > 0 && `, похибка ваг ${String(o.scale_tolerance_percent).replace(".", ",")} %`}
+              </Field>
+              {o.rate_unit === "per_t" && <Field label="Фрахт за тонну">{o.freight_weight_display}</Field>}
               <Field label="Пакування">{o.packaging}</Field>
               <Field label="Супровідні документи">{o.accompanying_docs}</Field>
             </dl>

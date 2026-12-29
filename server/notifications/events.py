@@ -381,3 +381,46 @@ def document_rejected(doc):
     notify(doc.company, K.DOCUMENT_REJECTED,
            f"Оператор відхилив документ «{doc.get_kind_display()}»: {doc.review_note}. Завантажте виправлений.",
            "/cabinet/company")
+
+
+# --- Компенсації недовозів і пошкоджень (задача 2.7) -------------------------------------------
+# Адресати — сторони договору (замовник і перевізник); сума — лише посадам, що бачать суми
+# (керівник, логіст, бухгалтер), решті — той самий текст без суми. Вид — «Рішення за спором».
+
+def _compensation_link(comp, doc: str) -> str:
+    return f"/cabinet/trips/{comp.trip_id}/compensation/{comp.pk}/{doc}"
+
+
+def _uah(value) -> str:
+    return f"{num(value)} грн"
+
+
+def compensation_claim(comp, actor=None):
+    """Замовник сформував претензію → перевізнику: відповісти в спорі."""
+    trip, dispute = comp.trip, comp.dispute
+    head = f"Претензія № {comp.number} за рейсом ТТН {trip.ttn_number} ({comp.get_kind_display().lower()})"
+    tail = (f" від {trip.order.customer}. Відповідайте в спорі до {_date(dispute.response_due_at)}: "
+            "згодні — сформується акт врегулювання.")
+    _money_split(trip.carrier, K.DISPUTE_OPENED, f"{head}: {_uah(comp.claimed_amount)}{tail}", f"{head}{tail}",
+                 _compensation_link(comp, "claim"), actor)
+
+
+def compensation_settlement(comp, actor=None):
+    """Сформовано акт врегулювання (чи коригування простою) → обом сторонам договору: підписати."""
+    trip = comp.trip
+    label = "Коригування простою" if comp.kind == "idle" else "Акт врегулювання"
+    head = f"{label} № {comp.number} за рейсом ТТН {trip.ttn_number}"
+    tail = f". Підпишіть до {_date(comp.settlement_due_at)}."
+    for company in (trip.order.customer, trip.carrier):
+        _money_split(company, K.DISPUTE_DECIDED, f"{head}: {_uah(comp.amount)}{tail}", f"{head}{tail}",
+                     _compensation_link(comp, "act"), actor)
+
+
+def compensation_signed(comp, actor=None):
+    """Акт підписано обома сторонами (або прийнято мовчанням) → бухгалтерам обох сторін."""
+    trip = comp.trip
+    head = f"Акт № {comp.number} за рейсом ТТН {trip.ttn_number} підписано"
+    how = "коригування до рахунку на фрахт" if comp.kind == "idle" else comp.get_method_display().lower()
+    money_text = f"{head}: {_uah(comp.amount)}, {how}."
+    for company in (trip.order.customer, trip.carrier):
+        _money_split(company, K.DISPUTE_DECIDED, money_text, f"{head}.", _compensation_link(comp, "act"), actor)

@@ -747,3 +747,7 @@ class TripChangeRequest(models.Model):
     def summary(self) -> str:
         """Одним рядком: «Тягач: АА1111 → ВВ2222; Водій: Іваненко → Петренко»."""
         return "; ".join(f"{c['label']}: {c['old'] or '—'} → {c['new'] or '—'}" for c in self.changes)
+
+
+# Компенсації недовозів і пошкоджень (задача 2.7) — модель в окремому файлі
+from .compensation_models import Compensation  # noqa: E402,F401

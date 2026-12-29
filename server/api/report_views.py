@@ -450,6 +450,10 @@ REPORTS = {
     "trips": trips_report, "finance": finance_report, "invoices": invoices_report, "orders": orders_report,
     "fleet": fleet_report, "counterparties": counterparties_report, "points": points_report,
 }
+# компенсації (задача 2.7): реєстр претензій і актів — у api/compensation_views.py
+from .compensation_views import compensations_report  # noqa: E402
+
+REPORTS["compensations"] = compensations_report
 
 
 class ReportView(APIView):

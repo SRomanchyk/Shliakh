@@ -46,7 +46,7 @@ class OrderClosingTests(TestCase):
         b = self.base
         return order_services.publish(Order.objects.create(
             customer=b.customer, shipper=b.shipper, consignee=b.consignee, loading_point=b.loading_point,
-            unloading_point=b.unloading_point, cargo_type=b.cargo_type, cargo_name="Кукурудза",
+            unloading_point=b.unloading_point, cargo_type=b.cargo_type, cargo_name="Кукурудза", cargo_price_per_t=Decimal(8000),
             total_t=Decimal(total), trip_t=Decimal(trip_t), body="grain",
             date_from=D(2026, 12, 16), date_to=D(2026, 12, 23),
         ))
@@ -211,7 +211,7 @@ class OrderClosingTests(TestCase):
         b = self.base
         order = Order.objects.create(
             customer=b.customer, shipper=b.shipper, consignee=b.consignee, loading_point=b.loading_point,
-            unloading_point=b.unloading_point, cargo_type=b.cargo_type, cargo_name="Кукурудза",
+            unloading_point=b.unloading_point, cargo_type=b.cargo_type, cargo_name="Кукурудза", cargo_price_per_t=Decimal(8000),
             total_t=Decimal(50), body="grain", date_from=D(2026, 12, 16), date_to=D(2026, 12, 23),
         )
         self.login(AGRO)

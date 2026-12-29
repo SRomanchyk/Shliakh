@@ -15,6 +15,7 @@ from . import report_views  # звіти CSV (агент 1, хвиля В) — �
 from . import site_views  # склади: скарги, затримка, відмова, прогноз (агент 2, хвиля Д-1)
 from . import change_views  # запити на зміну рейсу (агент 5, хвиля Д-1) — окремим рядком
 from . import point_views  # спільний довідник точок і КАТОТТГ (агент 6, Д-1) — окремим рядком
+from . import compensation_views  # компенсації недовозів і пошкоджень (задача 2.7) — окремим рядком
 
 app_name = "api"
 
@@ -150,5 +151,11 @@ urlpatterns = [
     path("points/corrections/<int:pk>/resolve/", point_views.correction_resolve, name="point-correction-resolve"),
     path("territories/", point_views.territories, name="territories"),
     path("companies/<int:pk>/edit/", write_views.company_update, name="company-update"),
+    # Компенсації: претензія, акт врегулювання, коригування простою (задача 2.7)
+    path("trips/<int:pk>/compensations/", compensation_views.trip_compensations, name="trip-compensations"),
+    path("disputes/<int:pk>/claim/", compensation_views.form_claim, name="dispute-claim"),
+    path("compensations/<int:pk>/", compensation_views.compensation_document, name="compensation"),
+    path("compensations/<int:pk>/sign/", compensation_views.sign_settlement, name="compensation-sign"),
+    path("compensations/<int:pk>/method/", compensation_views.set_method, name="compensation-method"),
     path("", include(router.urls)),
 ]

@@ -113,7 +113,55 @@ export type Order = {
   progress: Progress;
   my_roles: Role[];
   carriers: string[];
-} & IdleTerms & Insurance;
+} & IdleTerms & Insurance & CompensationTerms;
+
+/** Компенсації недовозу (задача 2.7): норма убутку (null — з довідника), чинна норма, похибка ваг, %;
+ *  за якою вагою фрахт за тонну. */
+export type CompensationTerms = {
+  natural_loss_percent: number | null;
+  loss_norm_percent: number;
+  scale_tolerance_percent: number;
+  freight_weight: "min" | "unloaded" | "loaded";
+  freight_weight_display: string;
+};
+
+/** Компенсація за спором (претензія → акт врегулювання). Суми бачать лише сторони договору з правом «суми». */
+export type Compensation = {
+  id: number;
+  number: string;
+  kind: "shortage" | "damage" | "idle";
+  kind_display: string;
+  state: "claim" | "settlement" | "signed" | "cancelled";
+  state_display: string;
+  dispute_id: number;
+  payer: "carrier" | "customer";
+  payer_display: string;
+  claimed_amount: number | null;
+  amount: number | null;
+  limit_amount: number | null;
+  method: "withhold" | "insurance" | "separate";
+  method_display: string;
+  withheld_amount: number;
+  separate_amount: number;
+  freight_amount: number | null;
+  invoiced_idle: number | null;
+  settlement_due_at: string | null;
+  customer_signed_at: string | null;
+  carrier_signed_at: string | null;
+  accepted_by_silence: boolean;
+  docs: ("claim" | "act")[];
+  actions: { sign_customer: boolean; sign_carrier: boolean; method: boolean };
+};
+export type TripCompensations = {
+  items: Compensation[];
+  can_claim: { id: number; reason_display: string; claim_amount: number | null }[];
+  insured: boolean;
+};
+/** Компенсації рейсу у «Фінансах» — лише показ (реального утримання з резерву немає до банку). */
+export type CompensationFinance = {
+  withheld: number; pending: number; payout: number; refund: number; separate: number;
+  idle_correction: number; final: boolean; count: number;
+};
 
 /** Умови простою замовлення — окремо для завантаження й вивантаження. Безкоштовний час, год;
  * ставка понад норму, грн/год (0 — не оплачується; null — не видно: відправник, одержувач). */

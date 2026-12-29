@@ -361,6 +361,9 @@ class OrderListSerializer(serializers.ModelSerializer):
     carriers = serializers.SerializerMethodField()
     loading_idle_rate = serializers.SerializerMethodField()
     unloading_idle_rate = serializers.SerializerMethodField()
+    # компенсації (задача 2.7)
+    loss_norm_percent = serializers.DecimalField(max_digits=5, decimal_places=3, read_only=True)
+    freight_weight_display = serializers.CharField(source="get_freight_weight_display", read_only=True)
 
     def _sees_idle_rate(self, obj) -> bool:
         # Ставки простою — умова угоди між замовником і перевізником; відправник і одержувач бачать
@@ -410,6 +413,9 @@ class OrderListSerializer(serializers.ModelSerializer):
             "insured", "insured_sum", "insurer", "policy_number",
             "loading_free_hours", "loading_idle_rate", "unloading_free_hours", "unloading_idle_rate",
             "idle_run_percent", "loading_point_note", "unloading_point_note",
+            # компенсації (задача 2.7): норма убутку, похибка ваг, вага для фрахту
+            "natural_loss_percent", "loss_norm_percent", "scale_tolerance_percent", "freight_weight",
+            "freight_weight_display",
         ]
 
 

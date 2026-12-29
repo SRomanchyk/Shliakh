@@ -166,6 +166,7 @@ class Command(BaseCommand):
             day = c.day.isoformat()
             call_command("load_demo_tracking", day=day, stdout=self.stdout)
             call_command("load_demo_payments", stdout=self.stdout)
+            call_command("load_demo_compensations", stdout=self.stdout)  # недовіз 1042/03 (задача 2.7)
             call_command("load_demo_documents", day=day, stdout=self.stdout)
             call_command("load_demo_reviews", stdout=self.stdout)
             # Колеги на посадах — щоб у демо було видно права (рішення 28.12.2026, хвиля Г-1)

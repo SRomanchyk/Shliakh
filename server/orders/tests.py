@@ -30,6 +30,7 @@ class OrderFlowTests(TestCase):
             customer=self.customer, shipper=self.lp.company, consignee=self.up.company,
             loading_point=self.lp, unloading_point=self.up,
             cargo_type=CargoType.objects.get(name="Кукурудза"), cargo_name="Кукурудза 3 клас",
+            cargo_price_per_t=Decimal(8000),  # для зерна ціна обов'язкова (ПС-13)
             total_t=Decimal(300), trip_t=Decimal(25), body="grain",
             date_from="2026-12-16", date_to="2026-12-23",
         )
