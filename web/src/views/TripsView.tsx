@@ -82,6 +82,8 @@ export default function TripsView() {
         <DateRange label="Завантаження" from={range.from} to={range.to} onChange={(from, to) => setRange({ from, to })} />
         {/* Реєстр рейсів в Excel з тими самими фільтрами, що на екрані */}
         <ExcelLink report="trips" params={{ status: statuses?.join(","), q, date_from: range.from, date_to: range.to, ...flags, scope }} />
+        {/* переадресація: реєстр запитів на зміну рейсу (заміни, скасування, переадресації, переїзди) */}
+        <ExcelLink report="changes" label="Запити на зміну" params={{ date_from: range.from, date_to: range.to }} />
       </ControlPanel>
       <div className="flex gap-1 overflow-x-auto border-b border-line bg-white px-2 sm:px-4" role="group" aria-label="Фільтр рейсів">
         {tabs.map((k) => (

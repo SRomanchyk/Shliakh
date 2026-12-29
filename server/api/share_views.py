@@ -30,7 +30,7 @@ def _sharer_company(user, trip):
     o = trip.order
     shipper_id = o.shipper_id if trip.departed_loading_at is None else None
     for company_id, company in ((o.customer_id, o.customer), (shipper_id, o.shipper),
-                                (o.consignee_id, o.consignee)):
+                                (trip.cur_consignee_id, trip.cur_consignee)):
         if company_id in ids:
             return company
     return None

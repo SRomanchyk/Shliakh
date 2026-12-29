@@ -97,7 +97,7 @@ def _shipper_until_loaded(trip):
 
 
 def _consignee_once_loaded(trip):
-    return [trip.order.consignee] if _loaded(trip) else []
+    return [trip.cur_consignee] if _loaded(trip) else []  # з урахуванням переадресації
 
 
 def trip_assigned(trip, actor=None):
@@ -128,8 +128,8 @@ def trip_progress(trip, step: str, actor=None):
         return
     o = trip.order
     text = STEP_TEXT[step].format(
-        plate=trip.tractor.plate, ttn=trip.ttn_number, loading=o.loading_point.name,
-        unloading=o.unloading_point.name, loaded=num(trip.loaded_t or 0), unloaded=num(trip.unloaded_t or 0),
+        plate=trip.tractor.plate, ttn=trip.ttn_number, loading=trip.cur_loading_point.name,
+        unloading=trip.cur_unloading_point.name, loaded=num(trip.loaded_t or 0), unloaded=num(trip.unloaded_t or 0),
     )
     from queues.services import progress_note  # черга (хвиля 2): № у черзі, «далеко від точки», слот і ETA
     text += progress_note(trip, step)
@@ -139,7 +139,7 @@ def trip_progress(trip, step: str, actor=None):
     elif step == "arrive_loading":
         to = [o.customer, o.shipper, carrier]
     else:
-        to = [o.customer, o.consignee, carrier]
+        to = [o.customer, trip.cur_consignee, carrier]
     notify_companies(to, K.TRIP_PROGRESS, text, _trip_link(trip), exclude=actor)
 
 
@@ -254,7 +254,7 @@ def site_report(report, actor=None):
     elif report.kind == "loading_delay":
         ready = timezone.localtime(report.ready_at).strftime("%d.%m %H:%M")
         notify_companies([carrier, o.customer], K.INCIDENT,
-                         f"Затримка відвантаження на «{o.loading_point.name}»: {reason}, готовність — {ready} ({head}). "
+                         f"Затримка відвантаження на «{trip.cur_loading_point.name}»: {reason}, готовність — {ready} ({head}). "
                          f"Простій з цього часу — з вини відправника.{note}", _trip_link(trip), exclude=actor)
     else:
         notify_companies([carrier, o.customer], K.INCIDENT,
@@ -305,6 +305,8 @@ def change_requested(req, actor=None):
     o, carrier = trip.order, trip.allocation.carrier
     link = _trip_link(trip)
     deadline = f" Відповісти до {req.deadline:%d.%m %H:%M}." if req.deadline else ""
+    if req.kind in req.ROUTE_KINDS:  # переадресація
+        return route_requested(req, actor)
     if req.kind == req.Kind.CANCEL:
         head = (f"Запит замовника {o.customer} скасувати рейс ТТН {trip.ttn_number} ({trip.date:%d.%m.%Y}, "
                 f"тягач {trip.tractor.plate}). Причина: {req.reason}.")
@@ -324,6 +326,8 @@ def change_applied(req, actor=None):
     trip = req.trip
     o, carrier = trip.order, trip.allocation.carrier
     link = _trip_link(trip)
+    if req.kind in req.ROUTE_KINDS:  # переадресація
+        return route_applied(req, actor)
     if req.kind == req.Kind.CANCEL:
         text = f"Рейс ТТН {trip.ttn_number} ({trip.date:%d.%m.%Y}) скасовано замовником {o.customer}: {req.reason}."
         _money_split(carrier, K.CHANGE_DECIDED, text + _compensation(req), text, link, actor)
@@ -337,7 +341,7 @@ def change_applied(req, actor=None):
     driver_push.crew_changed(req)  # push водію: заміна водія чи машини
     mark = " (після завантаження — відмітка до ТТН)" if req.after_loading else ""
     text = f"Заміна в рейсі ТТН {trip.ttn_number}{mark}. Причина: {req.reason}. {req.summary()}"
-    to = [o.customer, carrier, o.consignee] + ([] if req.after_loading else [o.shipper])
+    to = [o.customer, carrier, trip.cur_consignee] + ([] if req.after_loading else [o.shipper])
     notify_companies(to, K.CHANGE_DECIDED, text, link, exclude=actor)
     driver = req.new_driver
     if driver is not None and req.old_driver_id != driver.pk and not _has_driver_link(driver):
@@ -355,6 +359,94 @@ def change_decided(req, actor=None):
     note = f": {req.decision_note}" if req.state == req.State.REJECTED and req.decision_note else ""
     text = f"Запит «{req.get_kind_display().lower()}» за рейсом ТТН {trip.ttn_number} {verdict}{note}."
     notify_companies([o.customer, carrier], K.CHANGE_DECIDED, text, _trip_link(trip), exclude=actor)
+
+
+# --- Переадресація й переїзд (задача 2.6) ------------------------------------------------------
+# Суми доплати — лише посадам, що бачать суми (_money_split); диспетчер бачить запит без сум.
+
+def _deadline(req) -> str:
+    from django.utils import timezone as tz
+    return f" Відповісти до {tz.localtime(req.deadline):%d.%m %H:%M}." if req.deadline else ""
+
+
+def _surcharge(req) -> str:
+    from trips.redirect_services import surcharge_text
+    return f" Доплата: {surcharge_text(req)}."
+
+
+def route_requested(req, actor=None):
+    """Замовник просить змінити маршрут → перевізнику (усім: диспетчер бачить без суми), колегам замовника."""
+    trip = req.trip
+    o, carrier = trip.order, trip.allocation.carrier
+    # Головне — на початку: текст сповіщення обрізається до 300 знаків
+    head = (f"{req.get_kind_display()} рейсу ТТН {trip.ttn_number} (тягач {trip.tractor.plate}) — запит замовника "
+            f"{o.customer}.{_deadline(req)}")
+    rest = (f" {req.summary()}. Причина: {req.reason}. Без відповіді запит протерміновується, машина їде за "
+            "первинним маршрутом.")
+    plain = " Є доплата — погоджує керівник або логіст." if req.has_surcharge else ""
+    _money_split(carrier, K.CHANGE_REQUESTED, head + _surcharge(req) + rest, head + plain + rest,
+                 _trip_link(trip), actor)
+    if o.customer_id != carrier.pk:
+        _money_split(o.customer, K.CHANGE_REQUESTED, head + _surcharge(req) + rest, head + rest,
+                     _trip_link(trip), actor)
+
+
+def change_countered(req, actor=None):
+    """Перевізник запропонував свою доплату → замовнику (погоджує або відхиляє)."""
+    trip = req.trip
+    o, carrier = trip.order, trip.allocation.carrier
+    head = f"{carrier} пропонує іншу доплату за «{req.get_kind_display().lower()}» рейсу ТТН {trip.ttn_number}."
+    _money_split(o.customer, K.CHANGE_REQUESTED, head + _surcharge(req) + _deadline(req), head + _deadline(req),
+                 _trip_link(trip), actor)
+    _money_split(carrier, K.CHANGE_REQUESTED, head + _surcharge(req), head, _trip_link(trip), actor)
+
+
+def route_applied(req, actor=None):
+    """Маршрут змінено → замовнику й перевізнику; новому одержувачу «до вас їде машина», старому — «машина до
+    вас не приїде» (без посилання: доступу до рейсу в нього більше немає); відправнику — якщо машина ще в нього."""
+    trip = req.trip
+    o, carrier = trip.order, trip.allocation.carrier
+    link = _trip_link(trip)
+    mark = " (відмітка до ТТН)" if req.after_loading else ""
+    head = f"{req.get_kind_display()} рейсу ТТН {trip.ttn_number} погоджено{mark}."
+    doc = f" Додаткова угода {req.addendum_number} — підпишіть у картці рейсу." if req.addendum_number else ""
+    rest = f" {req.summary()}."
+    for company in ([carrier] if o.customer_id == carrier.pk else [carrier, o.customer]):
+        _money_split(company, K.CHANGE_DECIDED, head + _surcharge(req) + doc + rest, head + doc + rest, link, actor)
+    point = req.new_point
+    loaded = trip.departed_loading_at is not None
+    sides = {o.customer_id, carrier.pk}
+    if req.stage == "loading":
+        if o.shipper_id not in sides:
+            notify(o.shipper, K.CHANGE_DECIDED, f"Машина {trip.tractor.plate} (ТТН {trip.ttn_number}) їде на "
+                   f"завантаження до іншої вашої точки: {point.name}, {point.address}.", link, exclude=actor)
+        return
+    new = req.new_consignee if req.new_consignee_id else trip.cur_consignee
+    if loaded and new.pk not in sides:
+        notify(new, K.CHANGE_DECIDED, f"До вас їде машина {trip.tractor.plate} (ТТН {trip.ttn_number}, "
+               f"{o.cargo_name}, {num(trip.loaded_t or trip.planned_t)} т) — {point.name}, {point.address}.",
+               link, exclude=actor)
+    old = req.old_consignee
+    if loaded and old is not None and old.pk not in sides | {new.pk}:
+        notify(old, K.CHANGE_DECIDED, f"Машина {trip.tractor.plate} (ТТН {trip.ttn_number}) до вас не приїде: "
+               f"замовник {o.customer} переадресував вантаж.", "", exclude=actor)
+    if not loaded and o.shipper_id not in sides:
+        notify(o.shipper, K.CHANGE_DECIDED, f"Рейс ТТН {trip.ttn_number} після завантаження поїде до іншої точки "
+               f"розвантаження: {point.name}.", link, exclude=actor)
+
+
+def addendum_signed(req, side: str, actor=None):
+    """Підпис додаткової угоди → другій стороні (її черга) або обом (підписано)."""
+    trip = req.trip
+    o, carrier = trip.order, trip.allocation.carrier
+    if req.addendum_signed:
+        text = f"Додаткову угоду {req.addendum_number} до рейсу ТТН {trip.ttn_number} підписано обома сторонами."
+        notify_companies([o.customer, carrier], K.CONTRACT_SIGNED, text, _trip_link(trip), exclude=actor)
+        return
+    other = carrier if side == "customer" else o.customer
+    who = "Замовник" if side == "customer" else "Перевізник"
+    notify(other, K.CONTRACT_SIGNED, f"{who} підписав додаткову угоду {req.addendum_number} до рейсу ТТН "
+           f"{trip.ttn_number}. Ваша черга підписати.", _trip_link(trip), exclude=actor)
 
 
 # --- Компанія ------------------------------------------------------------------------------

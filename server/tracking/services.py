@@ -40,7 +40,7 @@ def estimate_eta(trip: Trip, position=None):
     position = position or last_position(trip)
     if position is None:
         return trip.eta_unloading_at
-    up = trip.order.unloading_point
+    up = trip.cur_unloading_point  # з урахуванням переадресації
     km = distance_km(position.lat, position.lng, up.lat, up.lng) * ROAD_FACTOR
     return position.at + datetime.timedelta(hours=km / TRUCK_SPEED_KMH)
 
@@ -49,7 +49,7 @@ def remaining_km(trip: Trip):
     position = last_position(trip)
     if position is None:
         return None
-    up = trip.order.unloading_point
+    up = trip.cur_unloading_point
     return round(distance_km(position.lat, position.lng, up.lat, up.lng) * ROAD_FACTOR)
 
 
@@ -75,6 +75,7 @@ def share_link(trip: Trip) -> ShareLink:
 def public_snapshot(trip: Trip) -> dict:
     """Що бачить сторонній склад за посиланням: без телефонів і персональних даних водія."""
     o = trip.order
+    lp, up = trip.cur_loading_point, trip.cur_unloading_point  # з урахуванням переїзду й переадресації
     visible = trip.status in VISIBLE
     positions = list(trip.positions.order_by("at").values_list("lat", "lng")) if visible else []
     eta = estimate_eta(trip) if trip.status == Trip.Status.IN_TRANSIT else trip.eta_unloading_at
@@ -89,9 +90,8 @@ def public_snapshot(trip: Trip) -> dict:
         "carrier": str(trip.carrier),
         "tractor": trip.tractor.plate,
         "trailer": trip.trailer.plate,
-        "from": {"name": o.loading_point.name, "lat": float(o.loading_point.lat), "lng": float(o.loading_point.lng)},
-        "to": {"name": o.unloading_point.name, "lat": float(o.unloading_point.lat), "lng": float(o.unloading_point.lng),
-               "address": o.unloading_point.address},
+        "from": {"name": lp.name, "lat": float(lp.lat), "lng": float(lp.lng)},
+        "to": {"name": up.name, "lat": float(up.lat), "lng": float(up.lng), "address": up.address},
         "track": [[float(a), float(b)] for a, b in positions],
         "eta": timezone.localtime(eta).strftime("%d.%m.%Y %H:%M") if eta else None,
         # Позначка без подробиць (у тексті бувають імена й подробиці ДТП): лише час початку

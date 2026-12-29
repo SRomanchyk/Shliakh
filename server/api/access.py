@@ -176,7 +176,9 @@ def _trip_parties_q(ids, *, shipper: Q, consignee: Q) -> Q:
         Q(allocation__order__customer_id__in=ids)
         | Q(allocation__carrier_id__in=ids)
         | (Q(allocation__order__shipper_id__in=ids) & shipper)
-        | (Q(allocation__order__consignee_id__in=ids) & consignee)
+        # переадресація: одержувач — поточний (рейсу, якщо його змінено, інакше замовлення); старий одержувач
+        # після переадресації рейс більше не бачить
+        | (Trip.consignee_q(ids) & consignee)
     )
 
 
@@ -212,7 +214,7 @@ def trip_roles(user, trip: Trip) -> set[str]:
         roles.add(CARRIER)
     if o.shipper_id in ids:
         roles.add(SHIPPER)
-    if o.consignee_id in ids:
+    if trip.cur_consignee_id in ids:  # переадресація: поточний одержувач рейсу
         roles.add(CONSIGNEE)
     if o.customer_id in ids:
         roles.add(CUSTOMER)

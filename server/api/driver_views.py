@@ -36,6 +36,7 @@ from tracking.services import estimate_eta, record_position
 from trips import services as trip_services
 from trips.models import Trip, TripEvent
 from queues import services as queue_services  # черга (хвиля 2)
+from trips.redirect_services import mark_driver_seen  # переадресація
 
 from . import access
 from .actions import parse_weight, validation_errors
@@ -142,9 +143,9 @@ def _trip(t: Trip) -> dict:
         "id": t.id, "ttn_number": t.ttn_number, "date": t.date, "status": t.status,
         "status_display": t.get_status_display(), "cargo": o.cargo_name, "planned_t": t.planned_t,
         "loaded_t": t.loaded_t, "unloaded_t": t.unloaded_t, "tractor": t.tractor.plate,
-        "trailer": t.trailer.plate if t.trailer else None, "from": _point(o.loading_point, o.loading_point_note),
-        "to": _point(o.unloading_point, o.unloading_point_note), "eta": eta, "distance_km": o.distance_km,
-        "customer": str(o.customer), "consignee": str(o.consignee),
+        "trailer": t.trailer.plate if t.trailer else None, "from": _point(t.cur_loading_point, t.cur_loading_note),
+        "to": _point(t.cur_unloading_point, t.cur_unloading_note), "eta": eta, "distance_km": o.distance_km,
+        "customer": str(o.customer), "consignee": str(t.cur_consignee),
         "signed_driver_at": t.signed_driver_at, "ttn_fixed": t.ttn_data is not None,
         "incident_since": t.incident_since,
         # черга (хвиля 2): слот, № у черзі, очікування, виклик «заїжджайте» — видно й без push
@@ -155,6 +156,13 @@ def _trip(t: Trip) -> dict:
             {"at": r.applied_at, "text": "; ".join(f"{c['label']}: {c['new']}" for c in r.changes),
              "reason": r.reason}
             for r in t.change_requests.filter(kind="crew", applied_at__isnull=False).order_by("applied_at")
+        ],
+        # переадресація й переїзд: водій бачить нову точку й причину (без сум — це справа перевізника)
+        "route_changes": [
+            {"at": r.applied_at, "kind": r.kind, "kind_display": r.get_kind_display(), "stage": r.stage,
+             "text": "; ".join(f"{c['label']}: {c['new']}" for c in r.changes), "reason": r.reason}
+            for r in t.change_requests.filter(kind__in=["redirect", "relocate"], applied_at__isnull=False)
+            .order_by("applied_at")
         ],
     }
 
@@ -168,9 +176,11 @@ def driver_home(request, token):
     qs = Trip.objects.filter(driver=acc.driver).select_related(
         "allocation__order__loading_point", "allocation__order__unloading_point",
         "allocation__order__customer", "allocation__order__consignee", "tractor", "trailer",
+        "loading_point_override", "unloading_point_override", "consignee_override",
     )
     current = qs.filter(status__in=ACTIVE).order_by("date", "seq")
     recent = qs.filter(status=Trip.Status.DELIVERED).order_by("-delivered_at")[:5]
+    mark_driver_seen(current)  # переадресація: диспетчер бачить, що водій відкрив новий маршрут
     d = acc.driver
     return Response({
         "driver": {"name": d.full_name, "carrier": str(d.carrier), "carrier_phone": d.carrier.phone},

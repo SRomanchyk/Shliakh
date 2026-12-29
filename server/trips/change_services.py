@@ -37,6 +37,7 @@ CANCEL_STATUSES = [S.PLANNED, S.LOADING]
 
 # Строк відповіді (розділ 5.5: згода замовника на зміну кузова — 2 год; 6.5: підтвердження скасування)
 ANSWER_HOURS = {R.Kind.CREW: 2, R.Kind.CANCEL: 2}
+# Переадресація й переїзд: 30 хв у дорозі, 2 год до виїзду із завантаження — redirect_services.answer_window
 
 # Початок завантаження: точного вікна в замовленні поки немає — вважаємо 08:00 дня рейсу (за Києвом)
 LOADING_DAY_START = datetime.time(8, 0)
@@ -232,6 +233,10 @@ def _apply(req: TripChangeRequest, trip: Trip, user, now) -> None:
         _apply_crew(req, trip, user, now)
     elif req.kind == R.Kind.CANCEL:
         _apply_cancel(req, trip, user, now)
+    elif req.kind in R.ROUTE_KINDS:  # переадресація й переїзд (задача 2.6)
+        from .redirect_services import apply_route
+
+        apply_route(req, trip, user, now)
     else:
         raise ValidationError("Цей вид зміни ще не підтримується.")
     req.applied_at = now

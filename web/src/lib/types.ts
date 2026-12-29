@@ -662,7 +662,7 @@ export type ChangeRow = { field: string; label: string; old: string; new: string
 
 export type TripChange = {
   id: number;
-  kind: "crew" | "cancel" | "redirect";
+  kind: "crew" | "cancel" | "redirect" | "relocate";
   kind_display: string;
   state: "pending" | "approved" | "rejected" | "withdrawn" | "expired";
   state_display: string;
@@ -689,6 +689,44 @@ export type TripChange = {
   compensation_amount: number | null;
   can_approve: boolean;
   can_withdraw: boolean;
+} & Partial<RouteChangeFields>;
+
+// --- переадресація й переїзд (задача 2.6) ---
+export type RoutePoint = { id: number; name: string; address: string; lat: number | string; lng: number | string };
+export type RouteChangeFields = {
+  stage: "loading" | "unloading";
+  stage_display: string;
+  new_point: RoutePoint | null;
+  old_point: RoutePoint | null;
+  new_consignee: string;
+  point_note: string;
+  extra_km: number | null;
+  has_surcharge: boolean;
+  surcharge_unit: "per_t" | "per_trip" | "";
+  surcharge_unit_display: string;
+  /** null — посада не бачить сум (диспетчер) */
+  surcharge_rate: number | string | null;
+  surcharge_amount: number | string | null;
+  proposed_rate: number | string | null;
+  countered_at: string | null;
+  countered_by: string;
+  idle_hours: number | string | null;
+  idle_amount: number | string | null;
+  addendum: {
+    number: string; customer_signed_at: string | null; carrier_signed_at: string | null; signed: boolean;
+    visible: boolean; can_sign: boolean;
+  } | null;
+  driver_seen_at: string | null;
+  can_counter: boolean;
+};
+export type RouteState = {
+  loading_allowed: boolean;
+  loading_point: RoutePoint;
+  unloading_point: RoutePoint;
+  consignee: { id: number; title: string };
+  answer_minutes: number;
+  rate_unit: "per_t" | "per_trip";
+  tonnes: number | string;
 };
 
 export type CrewOption = {
@@ -714,6 +752,9 @@ export type TripChanges = {
     loading_start: string;
     notice_hours: number;
   } | null;
+  /** переадресація */
+  can_request_route?: boolean;
+  route?: RouteState | null;
 };
 
 // --- Документи ТЗ: результат перевірки, позначки, скарги (server/api/fleet_doc_views.py) ---------------
