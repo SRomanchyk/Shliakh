@@ -131,4 +131,11 @@ def orders_context(user, orders, *, my_offers: bool = False) -> dict:
             offers.setdefault(f.order_id, []).append(f)
         ctx["my_offers"] = offers
         ctx["ratings"] = ratings({f.carrier_id for fs in offers.values() for f in fs})
+        # карта: координати й відгуки — рейтинг замовника в «Доступних замовленнях» (акредитованим перевізникам)
+        from trips.models import customer_ratings
+        from .customer_review_views import can_see_customer_reviews
+        if orders and can_see_customer_reviews(user, orders[0].customer):
+            ctx["customer_ratings"] = customer_ratings({o.customer_id for o in orders})
+        else:
+            ctx["customer_ratings"] = {}
     return ctx

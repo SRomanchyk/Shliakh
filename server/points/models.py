@@ -43,6 +43,15 @@ def distance_m(lat1, lng1, lat2, lng2) -> float:
 
 # --- КАТОТТГ ------------------------------------------------------------------------------------
 
+# Звідки координати центру одиниці КАТОТТГ (points/osm_coords.py)
+COORDS_SOURCES = [
+    ("osm_place", "OSM: мітка населеного пункту за кодом КАТОТТГ"),
+    ("osm_area", "OSM: центр межі за кодом КАТОТТГ"),
+    ("osm_name", "OSM: за назвою в області"),
+    ("children", "Середнє населених пунктів"),
+    ("manual", "Вручну"),
+]
+
 class Territory(models.Model):
     """Одиниця Кодифікатора адміністративно-територіальних одиниць та територій територіальних громад
     (КАТОТТГ, Мінрозвитку). Імпорт — `manage.py import_katottg <файл>`; до імпорту — демо-набір."""
@@ -73,6 +82,12 @@ class Territory(models.Model):
                                related_name="children", verbose_name="входить до")
     is_demo = models.BooleanField("демо", default=False,
                                   help_text="Із вбудованого демо-набору; після імпорту офіційного файлу видаляється")
+    # Центр одиниці (населеного пункту, громади, області). У кодифікаторі координат немає, тому їх
+    # одноразово беремо з OpenStreetMap (© учасники OpenStreetMap, ліцензія ODbL) командою
+    # `manage.py import_osm_coords` — див. docs/osm-coordinates.md. Потрібні для радіуса на ринку.
+    lat = models.DecimalField("широта центру", max_digits=9, decimal_places=6, null=True, blank=True)
+    lng = models.DecimalField("довгота центру", max_digits=9, decimal_places=6, null=True, blank=True)
+    coords_source = models.CharField("джерело координат", max_length=12, blank=True, choices=COORDS_SOURCES)
 
     class Meta:
         verbose_name = "одиниця КАТОТТГ"
@@ -83,6 +98,10 @@ class Territory(models.Model):
     def save(self, *args, **kwargs):
         self.level = self.LEVEL.get(self.category, self.level or 4)
         super().save(*args, **kwargs)
+
+    @property
+    def has_coords(self) -> bool:
+        return self.lat is not None and self.lng is not None
 
     @property
     def is_settlement(self) -> bool:

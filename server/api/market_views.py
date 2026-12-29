@@ -18,9 +18,10 @@ from market import services as market_services
 from market.models import SavedSearch
 from orders.models import Offer, Order
 from points.models import distance_m
-from trips.models import Trip
+from trips.models import Trip, customer_rating
 
 from . import access, bulk, serializers as s
+from .customer_review_views import can_see_customer_reviews
 
 # Скільки міток віддає карта за раз. Більше — кабінет просить звузити фільтри (область, дати).
 MAP_LIMIT = 3000
@@ -33,7 +34,9 @@ def _route_url(lp, up) -> str:
 
 @api_view(["GET"])
 def market_map(request):
-    """Мітки доступних замовлень: точка завантаження й сума заявки (посаді без права «суми» — без суми)."""
+    """Мітки доступних замовлень: точка завантаження й сума заявки. Бюджет бачать усі посади, що працюють
+    з ринком, зокрема диспетчер — щоб запропонувати ставку (рішення 29.12.2026, хвиля 2). Суми договорів,
+    рахунки й «Фінанси» диспетчеру й далі закриті (access.sees_money)."""
     user = request.user
     qs = market_services.orders_for(user, request.query_params).order_by("date_from", "id")
     rows = list(qs.values(
@@ -45,14 +48,13 @@ def market_map(request):
     ids = [r["id"] for r in rows]
     mine = set(Offer.objects.filter(order_id__in=ids, carrier_id__in=access.company_ids(user),
                                     status=Offer.Status.PENDING).values_list("order_id", flat=True)) if ids else set()
-    money = access.sees_money(user)
     items = [{
         "id": r["id"],
         "number": r["number"],
         "point": r["loading_point_id"],
         "lat": float(r["loading_point__lat"]),
         "lng": float(r["loading_point__lng"]),
-        "price": float(r["budget_rate"]) if money and r["budget_rate"] is not None else None,
+        "price": float(r["budget_rate"]) if r["budget_rate"] is not None else None,
         "unit": r["rate_unit"],
         "cargo": r["cargo_name"],
         "date_from": r["date_from"],
@@ -60,8 +62,8 @@ def market_map(request):
         "free": max(int(r["_planned"]) - int(r["_allocated"]), 0),
         "mine": r["id"] in mine,
     } for r in rows]
-    return Response({"count": len(items), "truncated": truncated, "limit": MAP_LIMIT, "money": money,
-                     "items": items})
+    return Response({"count": len(items), "truncated": truncated, "limit": MAP_LIMIT, "items": items,
+                     "center": market_filters.center_info(request.query_params)})
 
 
 def _point_info(p) -> dict:
@@ -73,9 +75,10 @@ def _point_info(p) -> dict:
     }
 
 
-def _customer_info(company) -> dict:
-    """Замовник: рівень акредитації й історія на платформі. Відгуків про замовників платформа поки не
-    збирає (є лише про перевізників) — тому рейтинг порожній; див. питання до Сергія."""
+def _customer_info(company, user) -> dict:
+    """Замовник: рівень акредитації, історія на платформі й рейтинг за відгуками перевізників
+    (рейтинг і відгуки — лише акредитованим перевізникам, як відгуки про перевізників для замовників)."""
+    visible = can_see_customer_reviews(user, company)
     return {
         "accreditation": company.accreditation,
         "accreditation_display": company.get_accreditation_display(),
@@ -83,7 +86,8 @@ def _customer_info(company) -> dict:
         "orders_completed": Order.objects.filter(customer=company, status=Order.Status.COMPLETED).count(),
         "trips_delivered": Trip.objects.filter(allocation__order__customer=company,
                                                status=Trip.Status.DELIVERED).count(),
-        "rating": None,
+        "rating": customer_rating(company.id) if visible else None,
+        "reviews_visible": visible,
     }
 
 
@@ -107,7 +111,7 @@ def market_detail(request, pk):
         "unloading_info": _point_info(up),
         "straight_km": round(distance_m(lp.lat, lp.lng, up.lat, up.lng) / 1000, 1),
         "route_url": _route_url(lp, up),
-        "customer_info": _customer_info(order.customer),
+        "customer_info": _customer_info(order.customer, request.user),
     })
     return Response(data)
 
@@ -123,6 +127,7 @@ def _search_data(search: SavedSearch, user) -> dict:
         "summary": market_filters.describe(search.params),
         "notify": search.notify,
         "open_now": market_services.orders_for(user, search.params).count(),
+        "center": market_filters.center_info(search.params),
         "created_at": search.created_at,
     }
 

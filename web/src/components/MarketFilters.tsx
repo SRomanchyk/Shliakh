@@ -10,13 +10,18 @@ type Catalog = {
   bodies: { value: string; label: string }[];
 };
 
-/** Назви для показу вибраних значень (область, центр радіуса), поки списки не завантажені. */
-export type FilterLabels = { load_area?: string; unload_area?: string; center?: string };
+type LatLng = { lat: number; lng: number };
+
+/** Назви для показу вибраних значень (область, центр радіуса), поки списки не завантажені.
+ *  load_area_center — координати обраної одиниці (з OSM): тоді радіус рахується від неї без кліку на карті. */
+export type FilterLabels = { load_area?: string; unload_area?: string; center?: string; load_area_center?: LatLng | null };
+
+const coordsOf = (t?: Territory): LatLng | null => (t && t.lat != null && t.lng != null ? { lat: Number(t.lat), lng: Number(t.lng) } : null);
 
 export const RADII = [10, 25, 50, 100, 150, 200, 300];
 
 export function activeCount(f: MarketFilterParams): number {
-  return [f.q, f.date_from || f.date_to, f.load_area, f.unload_area, f.cargo_type, f.body, f.lat && f.radius_km]
+  return [f.q, f.date_from || f.date_to, f.load_area, f.unload_area, f.cargo_type, f.body, (f.lat || f.load_area) && f.radius_km]
     .filter(Boolean).length;
 }
 
@@ -29,7 +34,7 @@ function AreaPicker({
 }: {
   value: string;
   label: string;
-  onChange: (id: string, label: string) => void;
+  onChange: (id: string, label: string, center: LatLng | null) => void;
 }) {
   const [oblast, setOblast] = useState("");
   const [hromada, setHromada] = useState("");
@@ -48,7 +53,7 @@ function AreaPicker({
     return (
       <span className="flex items-center gap-2 rounded border border-line bg-neutral-50 px-2 py-1 text-[13px]">
         <span className="min-w-0 flex-1">{label}</span>
-        <button type="button" className="text-[12px] text-quiet hover:text-neutral-900" onClick={() => onChange("", "")}>×</button>
+        <button type="button" className="text-[12px] text-quiet hover:text-neutral-900" onClick={() => onChange("", "", null)}>×</button>
       </span>
     );
   }
@@ -58,7 +63,7 @@ function AreaPicker({
         const o = oblasts.data?.find((x) => String(x.id) === e.target.value);
         setOblast(e.target.value);
         setHromada("");
-        onChange(e.target.value, o?.label ?? "");
+        onChange(e.target.value, o?.label ?? "", coordsOf(o));
       }}>
         <option value="">усі області</option>
         {oblasts.data?.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
@@ -67,7 +72,8 @@ function AreaPicker({
         <select className="field" aria-label="Громада завантаження" value={hromada} disabled={!oblast} onChange={(e) => {
           const h = hromadas.data?.find((x) => String(x.id) === e.target.value);
           setHromada(e.target.value);
-          onChange(e.target.value || oblast, h ? `${h.label}, ${oblastObj?.label ?? ""}` : oblastObj?.label ?? "");
+          onChange(e.target.value || oblast, h ? `${h.label}, ${oblastObj?.label ?? ""}` : oblastObj?.label ?? "",
+            coordsOf(h ?? oblastObj));
         }}>
           <option value="">уся область</option>
           {hromadas.data?.map((h) => <option key={h.id} value={h.id}>{h.label}</option>)}
@@ -78,7 +84,7 @@ function AreaPicker({
           value={settlements.data?.some((t) => String(t.id) === value) ? value : ""}
           onChange={(e) => {
             const t = settlements.data?.find((x) => String(x.id) === e.target.value);
-            onChange(e.target.value || hromada, t ? t.full_label : hromadaObj?.label ?? "");
+            onChange(e.target.value || hromada, t ? t.full_label : hromadaObj?.label ?? "", coordsOf(t ?? hromadaObj));
           }}>
           <option value="">уся громада</option>
           {settlements.data?.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
@@ -96,7 +102,7 @@ function AreaPicker({
                   setQuery("");
                   setOblast("");
                   setHromada("");
-                  onChange(String(t.id), t.full_label);
+                  onChange(String(t.id), t.full_label, coordsOf(t));
                 }}>
                   {t.full_label}
                 </button>
@@ -113,12 +119,17 @@ function AreaPicker({
 function CenterPicker({
   label,
   hasCenter,
+  areaLabel,
+  areaHasCoords,
   onPickOnMap,
   onSet,
   onClear,
 }: {
   label?: string;
   hasCenter: boolean;
+  /** Обрано населений пункт (громаду, область) завантаження: без явного центру радіус — від нього. */
+  areaLabel?: string;
+  areaHasCoords: boolean;
   onPickOnMap: () => void;
   onSet: (lat: number, lng: number, label: string) => void;
   onClear: () => void;
@@ -149,9 +160,16 @@ function CenterPicker({
           від: {label || "обране місце"}
           <button type="button" className="text-quiet hover:text-neutral-900" aria-label="Прибрати центр" onClick={onClear}>×</button>
         </span>
+      ) : areaLabel && areaHasCoords ? (
+        <span className="rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-[12px]" title="Центр населеного пункту за OpenStreetMap">
+          від: {areaLabel}
+        </span>
       ) : (
-        <span className="text-[12px] text-quiet">від:</span>
+        <span className="text-[12px] text-quiet">
+          {areaLabel ? `для «${areaLabel}» немає координат — вкажіть центр:` : "від:"}
+        </span>
       )}
+      {(hasCenter || areaHasCoords) && <span className="text-[12px] text-quiet">або</span>}
       <button type="button" className="btn-secondary" onClick={onPickOnMap}>на карті</button>
       <button type="button" className="btn-secondary" onClick={myPlace}>моє місце</button>
       <span className="relative">
@@ -223,7 +241,7 @@ export function MarketFilters({
       <div className="flex flex-col gap-1">
         <span className="label">Завантаження: область, громада, населений пункт</span>
         <AreaPicker key={`load-${rev}`} value={value.load_area ?? ""} label={labels.load_area ?? ""}
-          onChange={(id, label) => onChange({ load_area: id }, { load_area: label })} />
+          onChange={(id, label, center) => onChange({ load_area: id }, { load_area: label, load_area_center: center })} />
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <label className="flex items-center gap-1">
@@ -244,7 +262,8 @@ export function MarketFilters({
           <select className="field" aria-label="Радіус від центру, км" value={value.radius_km ?? ""}
             onChange={(e) => {
               onChange({ radius_km: e.target.value });
-              if (e.target.value && !value.lat) onPickOnMap();
+              // центр — обраний населений пункт (є координати) або натиск на карті
+              if (e.target.value && !value.lat && !labels.load_area_center) onPickOnMap();
             }}>
             <option value="">без радіуса</option>
             {RADII.map((r) => <option key={r} value={r}>{r} км</option>)}
@@ -252,6 +271,7 @@ export function MarketFilters({
         </label>
         {value.radius_km && (
           <CenterPicker label={labels.center} hasCenter={!!value.lat} onPickOnMap={onPickOnMap}
+            areaLabel={value.load_area ? labels.load_area : undefined} areaHasCoords={!!(value.load_area && labels.load_area_center)}
             onSet={(lat, lng, label) => onChange({ lat: String(lat), lng: String(lng) }, { center: label })}
             onClear={() => onChange({ lat: "", lng: "" }, { center: "" })} />
         )}

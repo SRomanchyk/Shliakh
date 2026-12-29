@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import CompanyForm from "@/components/CompanyForm";
+import { CustomerReviewsList } from "@/components/CustomerReviews";
 import { CarrierReviewsList } from "@/components/Reviews";
 import { Badge, ControlPanel, Empty, Field, Loading } from "@/components/ui";
 import { api, ApiError, useApi } from "@/lib/api";
@@ -176,6 +177,16 @@ export default function CompanyView() {
               Після доставки рейсу замовник ставить оцінку 1–5. Рейтинг бачать замовники, коли обирають серед пропозицій.
             </p>
             <CarrierReviewsList carrierId={company.id} />
+          </section>
+        )}
+        {company.is_customer && (
+          <section className="sheet lg:col-span-2">
+            <h2 className="mb-1 font-semibold">Відгуки перевізників</h2>
+            <p className="mb-3 text-[12px] text-quiet">
+              Після доставки рейсу перевізник оцінює замовника: оплату, простої на точках, чесність ваги.
+              Рейтинг бачать перевізники на карті замовлень. На кожен відгук можна один раз відповісти.
+            </p>
+            <CustomerReviewsList customerId={company.id} />
           </section>
         )}
       </div>

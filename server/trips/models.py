@@ -623,6 +623,97 @@ def carrier_rating(carrier_id) -> dict:
     return {"average": round(float(avg), 1) if avg is not None else None, "count": agg["n"]}
 
 
+# --- карта: координати й відгуки — відгук перевізника про замовника (рішення 29.12.2026, хвиля 2) -------
+
+class CustomerReview(models.Model):
+    """Відгук перевізника про замовника після доставленого рейсу — дзеркало `Review`.
+
+    Загальна оцінка 1–5 і необов'язкові оцінки за критеріями: своєчасність оплати (резерв і розрахунок),
+    простої на точках, чесність ваги; короткий коментар. Один відгук на рейс; змінити — EDIT_DAYS днів.
+    Замовник може один раз відповісти. Рейтинг замовника — середня загальна оцінка."""
+
+    EDIT_DAYS = 7
+    REPLY_MAX = 1000
+    # (поле, назва) — кабінет показує критерії в цьому порядку
+    CRITERIA = [("payment", "Своєчасність оплати"), ("idle", "Простої на точках"), ("weight", "Чесність ваги")]
+
+    trip = models.OneToOneField(Trip, on_delete=models.CASCADE, related_name="customer_review", verbose_name="рейс")
+    customer = models.ForeignKey(
+        "companies.Company", on_delete=models.PROTECT, related_name="customer_reviews_received",
+        verbose_name="замовник",
+    )
+    carrier = models.ForeignKey(
+        "companies.Company", on_delete=models.PROTECT, related_name="customer_reviews_written",
+        verbose_name="перевізник",
+    )
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+",
+        verbose_name="автор",
+    )
+    rating = models.PositiveSmallIntegerField("оцінка", validators=[MinValueValidator(1), MaxValueValidator(5)])
+    payment = models.PositiveSmallIntegerField(
+        "своєчасність оплати", null=True, blank=True, validators=[MinValueValidator(1), MaxValueValidator(5)],
+    )
+    idle = models.PositiveSmallIntegerField(
+        "простої на точках", null=True, blank=True, validators=[MinValueValidator(1), MaxValueValidator(5)],
+        help_text="5 — без простоїв, 1 — довгі простої",
+    )
+    weight = models.PositiveSmallIntegerField(
+        "чесність ваги", null=True, blank=True, validators=[MinValueValidator(1), MaxValueValidator(5)],
+    )
+    comment = models.CharField("коментар", max_length=500, blank=True)
+    created_at = models.DateTimeField("створено", auto_now_add=True)
+    updated_at = models.DateTimeField("змінено", auto_now=True)
+    reply = models.TextField("відповідь замовника", max_length=REPLY_MAX, blank=True)
+    replied_at = models.DateTimeField("дата відповіді", null=True, blank=True)
+    reply_author = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+",
+        verbose_name="автор відповіді",
+    )
+
+    class Meta:
+        verbose_name = "відгук про замовника"
+        verbose_name_plural = "відгуки про замовників"
+        ordering = ["-created_at"]
+        constraints = [
+            models.CheckConstraint(condition=models.Q(rating__gte=1, rating__lte=5),
+                                   name="customer_review_rating_1_5"),
+        ]
+
+    def __str__(self):
+        return f"{self.rating}★ {self.customer} за {self.trip}"
+
+    @property
+    def editable_until(self):
+        return self.created_at + timedelta(days=self.EDIT_DAYS)
+
+    def can_edit(self, now=None) -> bool:
+        return (now or timezone.now()) <= self.editable_until
+
+
+def customer_ratings(customer_ids) -> dict[int, dict]:
+    """Рейтинги замовників одним запитом: середня оцінка, кількість і середні за критеріями."""
+    ids = set(customer_ids)
+    empty = {"average": None, "count": 0, "criteria": {k: None for k, _ in CustomerReview.CRITERIA}}
+    out = {i: {**empty, "criteria": dict(empty["criteria"])} for i in ids}
+    if not ids:
+        return out
+    aggs = {"avg": models.Avg("rating"), "n": models.Count("id")}
+    aggs |= {f"c_{k}": models.Avg(k) for k, _ in CustomerReview.CRITERIA}
+    for r in CustomerReview.objects.filter(customer_id__in=ids).values("customer_id").annotate(**aggs):
+        out[r["customer_id"]] = {
+            "average": round(float(r["avg"]), 1) if r["avg"] is not None else None,
+            "count": r["n"],
+            "criteria": {k: round(float(r[f"c_{k}"]), 1) if r[f"c_{k}"] is not None else None
+                         for k, _ in CustomerReview.CRITERIA},
+        }
+    return out
+
+
+def customer_rating(customer_id) -> dict:
+    return customer_ratings([customer_id])[customer_id]
+
+
 def order_progress(order) -> dict:
     """Прогрес замовлення за фактичною вагою на вивантаженні."""
     trips = Trip.objects.filter(allocation__order=order).exclude(status=Trip.Status.CANCELLED)

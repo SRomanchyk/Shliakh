@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { idleTerms } from "@/components/IdleTime";
+import { CustomerRatingLine, CustomerReviewsList } from "@/components/CustomerReviews";
 import { MapsLink, VerifiedBadge } from "@/components/PointBits";
 import { Field, Loading } from "@/components/ui";
 import { fmtDate, fmtNum, fmtPeriod } from "@/lib/format";
@@ -25,6 +26,25 @@ function PointBlock({ title, p, info, note }: { title: string; p: PointBrief; in
       {info.entrance_note && <span className="text-[12px]">Для водіїв: {info.entrance_note}</span>}
       {note && <span className="text-[12px]">Примітка до замовлення: {note}</span>}
       <MapsLink lat={p.lat} lng={p.lng} />
+    </div>
+  );
+}
+
+/** Рейтинг замовника за відгуками перевізників і кілька останніх відгуків (за запитом). */
+function CustomerRatingBlock({ customerId, info }: { customerId: number; info: MarketDetail["customer_info"] }) {
+  const [open, setOpen] = useState(false);
+  if (!info.reviews_visible || !info.rating) {
+    return <div className="text-[12px] text-quiet">Рейтинг замовників бачать акредитовані перевізники.</div>;
+  }
+  return (
+    <div>
+      <CustomerRatingLine rating={info.rating} />
+      {info.rating.count > 0 && (
+        <button type="button" className="text-[12px] text-teal underline" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+          {open ? "Сховати відгуки" : "Відгуки перевізників"}
+        </button>
+      )}
+      {open && <div className="mt-1"><CustomerReviewsList customerId={customerId} limit={5} /></div>}
     </div>
   );
 }
@@ -87,11 +107,7 @@ export function MarketDetailPanel({
               <span className="block text-[12px]">
                 Виконаних замовлень: {o.customer_info.orders_completed} · доставлених рейсів: {o.customer_info.trips_delivered}
               </span>
-              <span className="block text-[12px] text-quiet">
-                {o.customer_info.rating?.average != null
-                  ? `Рейтинг ${fmtNum(o.customer_info.rating.average, 1)} з 5 (${o.customer_info.rating.count})`
-                  : "Рейтингу замовників поки немає: відгуки платформа збирає лише про перевізників."}
-              </span>
+              <CustomerRatingBlock customerId={o.customer.id} info={o.customer_info} />
             </Field>
             {o.notes && <Field label="Примітки">{o.notes}</Field>}
             {o.my_offers.length > 0 && <Field label="Моя пропозиція"><MyOffers o={o} /></Field>}
@@ -113,12 +129,10 @@ export function MarketDetailPanel({
 /** Кілька замовлень з однієї точки: вибрати одне. */
 export function MarketGroupList({
   pins,
-  money,
   onSelect,
   onClose,
 }: {
   pins: MarketPin[];
-  money: boolean;
   onSelect: (id: number) => void;
   onClose: () => void;
 }) {
@@ -136,7 +150,7 @@ export function MarketGroupList({
               <span className="min-w-0 flex-1 truncate">{p.cargo}</span>
               <span className="text-[12px] whitespace-nowrap text-quiet">{fmtPeriod(p.date_from, p.date_to)}</span>
               <span className="whitespace-nowrap">
-                {p.price != null ? pinPrice(p.price, p.unit) : money ? <span className="text-quiet">запит цін</span> : ""}
+                {p.price != null ? pinPrice(p.price, p.unit) : <span className="text-quiet">запит цін</span>}
               </span>
             </button>
           </li>

@@ -30,6 +30,8 @@ class Notification(models.Model):
         FLEET_DOCS = "fleet_docs", "Документи автопарку"
         # карта замовлень: нове замовлення за збереженим пошуком перевізника (market/services.py)
         MARKET_MATCH = "market_match", "Нове замовлення за пошуком"
+        # карта: координати й відгуки — перевізник залишив відгук про замовника (api/customer_review_views.py)
+        CUSTOMER_REVIEW = "customer_review", "Відгук про замовника"
 
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="notifications", verbose_name="кому",

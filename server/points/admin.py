@@ -191,8 +191,8 @@ class PointCorrectionAdmin(admin.ModelAdmin):
 
 @admin.register(Territory)
 class TerritoryAdmin(admin.ModelAdmin):
-    list_display = ["name", "category", "code", "parent", "is_demo"]
-    list_filter = ["category", "level", "is_demo"]
+    list_display = ["name", "category", "code", "parent", "lat", "lng", "coords_source", "is_demo"]
+    list_filter = ["category", "level", "coords_source", "is_demo"]
     search_fields = ["name", "code"]
     readonly_fields = ["level"]
     autocomplete_fields = ["parent"]

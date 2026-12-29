@@ -573,6 +573,9 @@ export type Territory = {
   label: string;
   full_label: string;
   is_demo: boolean;
+  /** Центр одиниці з OpenStreetMap (null — координат немає). */
+  lat: number | null;
+  lng: number | null;
 };
 
 /** Точка спільного довідника (Д-1). company — власник складу (може бути порожнім). */
@@ -672,6 +675,8 @@ export type CounterpartyDetail = Counterparty & {
   legal_address: string;
   email: string;
   platform_roles: string[];
+  /** Відгуки перевізників про цього замовника видно мені (я — акредитований перевізник) */
+  customer_reviews_visible?: boolean;
   reviews_visible: boolean;
   orders: {
     id: number;
@@ -867,7 +872,7 @@ export type MarketFilterParams = {
   unload_area?: string;
   cargo_type?: string;
   body?: string;
-  /** Центр і радіус: центр ставить перевізник (карта, своє місце, точка довідника). */
+  /** Центр і радіус: явний центр (карта, своє місце, точка довідника) або, без lat/lng, — центр load_area. */
   lat?: string;
   lng?: string;
   radius_km?: string;
@@ -880,7 +885,7 @@ export type MarketPin = {
   point: number;
   lat: number;
   lng: number;
-  /** Сума заявки (бюджет); null — посада без права «суми» або «запит цін». */
+  /** Сума заявки (бюджет; бачить і диспетчер); null — «запит цін». */
   price: number | null;
   unit: "per_t" | "per_trip";
   cargo: string;
@@ -891,7 +896,16 @@ export type MarketPin = {
   mine: boolean;
 };
 
-export type MarketMapData = { count: number; truncated: boolean; limit: number; money: boolean; items: MarketPin[] };
+/** Центр радіуса, як його зрозумів сервер: явний або центр обраного населеного пункту (from_area). */
+export type MarketCenterInfo = { lat: number; lng: number; radius_km: number; from_area: boolean; label: string };
+
+export type MarketMapData = {
+  count: number;
+  truncated: boolean;
+  limit: number;
+  items: MarketPin[];
+  center: MarketCenterInfo | null;
+};
 
 export type MarketPointInfo = { kind_display: string; settlement: string; entrance_note: string; maps_url: string };
 
@@ -909,8 +923,9 @@ export type MarketDetail = Order & {
     since: string | null;
     orders_completed: number;
     trips_delivered: number;
-    /** Відгуків про замовників платформа поки не збирає. */
-    rating: { average: number | null; count: number } | null;
+    /** Рейтинг за відгуками перевізників; null — не видно (перевізник не акредитований). */
+    rating: CustomerRating | null;
+    reviews_visible: boolean;
   };
 };
 
@@ -922,6 +937,7 @@ export type SavedSearch = {
   summary: string;
   notify: boolean;
   open_now: number;
+  center: MarketCenterInfo | null;
   created_at: string;
 };
 
@@ -987,4 +1003,36 @@ export type QueueScreen = {
   point: QueuePointInfo;
   date: string;
   tabs: { coming: QueueRow[]; queue: QueueRow[]; serving: QueueRow[] };
+};
+
+// --- карта: координати й відгуки — відгуки перевізників про замовників (хвиля 2) ---------------------
+export type CustomerCriterion = "payment" | "idle" | "weight";
+export type CustomerRating = CarrierRating & { criteria: Record<CustomerCriterion, number | null> };
+
+export type CustomerReview = Omit<Review, "customer"> & {
+  criteria: Record<CustomerCriterion, number | null>;
+  /** Перевізник-автор — лише самому замовнику */
+  carrier?: string;
+};
+
+export type CriterionLabel = { key: CustomerCriterion; label: string };
+
+export type TripCustomerReviewState = {
+  review: CustomerReview | null;
+  criteria: CriterionLabel[];
+  can_write: boolean;
+  can_edit: boolean;
+  is_carrier: boolean;
+  /** Замовник рейсу може відповісти (ще не відповідав) */
+  can_reply: boolean;
+  rating: CustomerRating;
+  customer: { id: number; title: string };
+};
+
+export type CustomerReviews = {
+  customer: { id: number; title: string };
+  rating: CustomerRating;
+  criteria: CriterionLabel[];
+  can_reply: boolean;
+  reviews: CustomerReview[];
 };
