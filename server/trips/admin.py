@@ -9,7 +9,7 @@ from django.utils.timezone import localtime
 from orders.models import num
 
 from . import services
-from .models import Dispute, Trip, TripEvent
+from .models import Dispute, Trip, TripChangeRequest, TripEvent
 
 TTN_ROWS = [
     ("Реквізити", lambda t: f"№ {t['number']} від {t['date'][8:10]}.{t['date'][5:7]}.{t['date'][:4]}"),
@@ -348,3 +348,21 @@ class DisputeAdmin(admin.ModelAdmin):
         events = obj.trip.events.order_by("at")
         return format_html_join(mark_safe("<br>"), "{} · {} · {}",
                                 ((_dt(e.at), e.get_kind_display(), e.note) for e in events))
+
+
+@admin.register(TripChangeRequest)
+class TripChangeRequestAdmin(admin.ModelAdmin):
+    """Запити на зміну рейсу (ПС-21): оператор лише переглядає — подають і відповідають сторони в кабінетах."""
+
+    list_display = ["created_at", "trip", "kind", "state", "requested_company", "approver_side", "deadline",
+                    "applied_at"]
+    list_filter = ["kind", "state", "after_loading"]
+    search_fields = ["trip__ttn_number", "requested_company__name", "reason"]
+    list_select_related = ["trip", "requested_company"]
+    readonly_fields = [f.name for f in TripChangeRequest._meta.fields]
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False

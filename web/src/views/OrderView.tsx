@@ -5,6 +5,7 @@ import { Fragment, useState } from "react";
 import { useParams } from "next/navigation";
 import AssignTrip from "@/components/AssignTrip";
 import { idleTerms } from "@/components/IdleTime";
+import { cancelTerms } from "@/components/TripChanges";
 import OrderInsurance from "@/components/OrderInsurance";
 import { CarrierReviewsList, RatingBadge } from "@/components/Reviews";
 import TripsTable from "@/components/TripsTable";
@@ -145,6 +146,7 @@ export default function OrderView() {
               <Field label="Ставка">{o.rate_unit_display}</Field>
               {isCustomer && seesMoney && <Field label="Бюджет">{o.budget_rate ? `${fmtNum(o.budget_rate)} ${suffix}` : "запит цін"}</Field>}
               <Field label="Простої">{idleTerms(o)}</Field>
+              <Field label="Скасування рейсу замовником">{cancelTerms(o.idle_run_percent)}</Field>
             </dl>
           </div>
           {o.notes && <p className="mt-3 border-t border-line pt-2 text-[12px] text-neutral-700">{o.notes}</p>}

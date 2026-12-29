@@ -12,6 +12,7 @@ from . import counterparty_views  # контрагенти (С-5)
 from tracking import views as tracking_views  # П-6: дані публічної сторінки трекінгу
 from . import registry_views  # автозаповнення з ЄДР (агент 6) — окремим рядком
 from . import report_views  # звіти CSV (агент 1, хвиля В) — окремим рядком
+from . import change_views  # запити на зміну рейсу (агент 5, хвиля Д-1) — окремим рядком
 
 app_name = "api"
 
@@ -82,6 +83,9 @@ urlpatterns = [
     path("trips/<int:pk>/cancel/", actions.cancel_trip, name="trip-cancel"),
     path("trips/<int:pk>/step/<slug:step>/", actions.trip_step, name="trip-step"),
     path("trips/<int:pk>/dispute/", dispute_views.open_dispute, name="trip-dispute"),
+    # Запити на зміну рейсу: заміна машини чи водія, скасування замовником (агент 5, хвиля Д-1)
+    path("trips/<int:pk>/changes/", change_views.trip_changes, name="trip-changes"),
+    path("trip-changes/<int:pk>/<slug:action>/", change_views.change_action, name="trip-change-action"),
     path("trips/<int:pk>/share/", share_views.trip_share, name="trip-share"),
     path("trip-events/<int:pk>/photo/", media_views.trip_event_photo, name="trip-event-photo"),
     # Водій: запрошення з кабінету перевізника і мобільна сторінка за посиланням

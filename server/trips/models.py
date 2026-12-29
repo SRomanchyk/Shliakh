@@ -419,3 +419,117 @@ def order_progress(order) -> dict:
         "planned_trips": trips.filter(status=Trip.Status.PLANNED).count(),
         "percent": int(delivered_t * 100 / order.total_t) if order.total_t else 0,
     }
+
+
+class TripChangeRequest(models.Model):
+    """Запит на зміну рейсу (docs/exception-processes.md, правила 0.2.2–0.2.3; ПС-21, ПС-22).
+
+    Один механізм для всіх змін умов рейсу: заміна машини чи водія, скасування замовником, а далі —
+    переадресація (хвиля 2). Запит має вид, автора, що змінюється (було → стало), причину, хто має
+    погодити, строк відповіді й стан. Коли погодження не потрібне (заміна машини того самого типу
+    кузова), запит одразу «погоджено» й виконано — замовник лише дізнається.
+
+    ТТН після завантаження не переписується: погоджена зміна в цей час — «відмітка до ТТН»
+    (after_loading=True), її показують у картці рейсу й у ТТН для друку («Зміни після завантаження»).
+    Історія екіпажів рейсу — це погоджені запити виду «заміна» (old_* → new_*).
+    """
+
+    class Kind(models.TextChoices):
+        CREW = "crew", "Заміна машини чи водія"
+        CANCEL = "cancel", "Скасування рейсу"
+        # Хвиля 2: нова точка вивантаження й/або одержувач — у changes, доплата — окремим полем.
+        REDIRECT = "redirect", "Переадресація"
+
+    class State(models.TextChoices):
+        PENDING = "pending", "Очікує відповіді"
+        APPROVED = "approved", "Погоджено"
+        REJECTED = "rejected", "Відхилено"
+        WITHDRAWN = "withdrawn", "Скасовано"
+        EXPIRED = "expired", "Протерміновано"
+
+    class Side(models.TextChoices):
+        NONE = "", "Не потрібно (лише сповіщення)"
+        CUSTOMER = "customer", "Замовник"
+        CARRIER = "carrier", "Перевізник"
+
+    # Види, які вже можна подати з кабінету (переадресація — хвиля 2)
+    ENABLED_KINDS = [Kind.CREW, Kind.CANCEL]
+
+    trip = models.ForeignKey(Trip, on_delete=models.CASCADE, related_name="change_requests", verbose_name="рейс")
+    kind = models.CharField("вид зміни", max_length=10, choices=Kind.choices)
+    state = models.CharField("стан", max_length=10, choices=State.choices, default=State.PENDING)
+
+    requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+",
+        verbose_name="хто запросив",
+    )
+    requested_company = models.ForeignKey(
+        "companies.Company", on_delete=models.PROTECT, related_name="+", verbose_name="компанія, що запросила",
+    )
+    requested_side = models.CharField("сторона, що запросила", max_length=10, choices=Side.choices[1:])
+    approver_side = models.CharField("хто має погодити", max_length=10, choices=Side.choices, blank=True)
+    reason = models.CharField("причина", max_length=500)
+
+    # Що змінюється: [{"field": "tractor", "label": "Тягач", "old": "…", "new": "…"}, …] — для показу й ТТН
+    changes = models.JSONField("що змінюється (було → стало)", default=list, blank=True)
+    old_tractor = models.ForeignKey(Tractor, on_delete=models.PROTECT, null=True, blank=True, related_name="+",
+                                    verbose_name="тягач був")
+    new_tractor = models.ForeignKey(Tractor, on_delete=models.PROTECT, null=True, blank=True, related_name="+",
+                                    verbose_name="тягач став")
+    old_trailer = models.ForeignKey(Trailer, on_delete=models.PROTECT, null=True, blank=True, related_name="+",
+                                    verbose_name="причіп був")
+    new_trailer = models.ForeignKey(Trailer, on_delete=models.PROTECT, null=True, blank=True, related_name="+",
+                                    verbose_name="причіп став")
+    old_driver = models.ForeignKey(Driver, on_delete=models.PROTECT, null=True, blank=True, related_name="+",
+                                   verbose_name="водій був")
+    new_driver = models.ForeignKey(Driver, on_delete=models.PROTECT, null=True, blank=True, related_name="+",
+                                   verbose_name="водій став")
+
+    # Скасування замовником: компенсація холостої подачі (поки лише показується, резерв не рухається)
+    compensation_percent = models.DecimalField(
+        "компенсація холостої подачі, %", max_digits=5, decimal_places=2, null=True, blank=True,
+    )
+    compensation_amount = models.DecimalField(
+        "компенсація холостої подачі, грн", max_digits=12, decimal_places=2, null=True, blank=True,
+    )
+
+    trip_status = models.CharField("статус рейсу на момент запиту", max_length=12, choices=Trip.Status.choices)
+    after_loading = models.BooleanField(
+        "після завантаження (відмітка до ТТН)", default=False,
+        help_text="ТТН уже зафіксована: зміна показується окремою відміткою, ТТН не переписується",
+    )
+    lat = models.DecimalField("широта машини", max_digits=9, decimal_places=6, null=True, blank=True)
+    lng = models.DecimalField("довгота машини", max_digits=9, decimal_places=6, null=True, blank=True)
+
+    deadline = models.DateTimeField("відповісти до", null=True, blank=True)
+    decided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+",
+        verbose_name="хто відповів",
+    )
+    decided_at = models.DateTimeField("коли відповіли", null=True, blank=True)
+    decision_note = models.CharField("коментар до відповіді", max_length=500, blank=True)
+    applied_at = models.DateTimeField("виконано в рейсі", null=True, blank=True)
+    created_at = models.DateTimeField("подано", auto_now_add=True)
+
+    class Meta:
+        verbose_name = "запит на зміну рейсу"
+        verbose_name_plural = "запити на зміну рейсу"
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["trip", "kind"], condition=models.Q(state="pending"), name="one_pending_change_per_kind",
+                violation_error_message="Такий запит за цим рейсом уже чекає відповіді.",
+            ),
+        ]
+        indexes = [models.Index(fields=["state", "deadline"], name="tripchange_state_deadline")]
+
+    def __str__(self):
+        return f"{self.get_kind_display()} — {self.trip} ({self.get_state_display().lower()})"
+
+    @property
+    def is_pending(self) -> bool:
+        return self.state == self.State.PENDING
+
+    def summary(self) -> str:
+        """Одним рядком: «Тягач: АА1111 → ВВ2222; Водій: Іваненко → Петренко»."""
+        return "; ".join(f"{c['label']}: {c['old'] or '—'} → {c['new'] or '—'}" for c in self.changes)

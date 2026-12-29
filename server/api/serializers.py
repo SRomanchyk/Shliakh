@@ -311,6 +311,7 @@ class OrderListSerializer(serializers.ModelSerializer):
             "distance_km", "planned_trips", "allocated_trips", "progress", "my_roles", "carriers",
             "insured", "insured_sum", "insurer", "policy_number",
             "loading_free_hours", "loading_idle_rate", "unloading_free_hours", "unloading_idle_rate",
+            "idle_run_percent",
         ]
 
 
@@ -392,6 +393,14 @@ class TripListSerializer(serializers.ModelSerializer):
     driver = serializers.SerializerMethodField()
     position = serializers.SerializerMethodField()
     eta = serializers.SerializerMethodField()
+    pending_changes = serializers.SerializerMethodField()
+
+    def get_pending_changes(self, obj) -> int:
+        """Запити на зміну рейсу, що чекають відповіді (бейдж у списку рейсів)."""
+        bulk = _bulk(self.context, "pending_changes")
+        if bulk is not None:
+            return bulk.get(obj.id, 0)
+        return obj.change_requests.filter(state="pending").count()
 
     def get_order(self, obj):
         o = obj.order
@@ -440,7 +449,7 @@ class TripListSerializer(serializers.ModelSerializer):
             "id", "ttn_number", "seq", "date", "status", "status_display", "order", "carrier",
             "tractor", "trailer", "driver", "planned_t", "loaded_t", "unloaded_t",
             "arrived_loading_at", "departed_loading_at", "arrived_unloading_at", "delivered_at",
-            "position", "eta",
+            "position", "eta", "pending_changes",
         ]
 
 

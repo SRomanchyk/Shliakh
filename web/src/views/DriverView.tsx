@@ -20,6 +20,8 @@ type DTrip = {
   planned_t: number; loaded_t: number | null; unloaded_t: number | null; tractor: string; trailer: string | null;
   from: DPoint; to: DPoint; eta: string | null; distance_km: number | null; customer: string; consignee: string;
   signed_driver_at: string | null; ttn_fixed: boolean;
+  /** Заміни екіпажу в рейсі (запити на зміну): лише нові значення */
+  crew_changes?: { at: string; text: string; reason: string }[];
 };
 type Home = {
   driver: { name: string; carrier: string; carrier_phone: string };
@@ -323,6 +325,11 @@ export default function DriverView() {
                 {trip.tractor}{trip.trailer && ` + ${trip.trailer}`} · план {fmtNum(trip.planned_t, 3)} т
                 {trip.loaded_t != null && ` · завантажено ${fmtNum(trip.loaded_t, 3)} т`}
               </div>
+              {(trip.crew_changes ?? []).map((c) => (
+                <div key={c.at} className="mt-2 rounded border border-amber-200 bg-amber-50 p-2 text-[13px] text-amber-900">
+                  <b>Екіпаж змінено {fmtDateTime(c.at)}.</b> Тепер: {c.text}. Причина: {c.reason}
+                </div>
+              ))}
               {trip.eta && trip.status === "in_transit" && (
                 <div className="mt-1 text-[14px]">Прибуття ≈ <b>{fmtDateTime(trip.eta)}</b>{trip.distance_km && ` · маршрут ${trip.distance_km} км`}</div>
               )}

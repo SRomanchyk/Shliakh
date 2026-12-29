@@ -2,6 +2,7 @@
 
 import { useParams } from "next/navigation";
 import DocSheet, { DocTable, Signatures } from "@/components/DocSheet";
+import { TtnMarks } from "@/components/TripChanges";
 import { fmtHours, fmtMinutes, tripIdleTerms } from "@/components/IdleTime";
 import { Loading } from "@/components/ui";
 import { useApi } from "@/lib/api";
@@ -83,6 +84,7 @@ export default function TripDocView({ doc }: { doc: "ttn" | "act" }) {
           ["Вага на вивантаженні (талон)", t.unloaded_t != null ? `${fmtNum(t.unloaded_t, 3)} т${t.unloading_ticket ? `, талон ${t.unloading_ticket}` : ""}` : ""],
           ["Умова простою", tripIdleTerms(idle)],
         ]} />
+        <TtnMarks tripId={t.id} print />
         <Signatures parties={[
           { role: "Вантажовідправник", name: ttn.shipper.name, signedAt: t.signed_shipper_at },
           { role: "Водій (прийняв вантаж)", name: ttn.driver.name, signedAt: t.signed_driver_at },

@@ -25,6 +25,7 @@ from notifications import events as notify
 from orders import services as order_services
 from orders.models import Allocation, CargoType, Offer, Order
 from points.models import Point
+from trips import change_services as trip_changes
 from trips import services as trip_services
 from trips.models import Trip
 
@@ -130,6 +131,8 @@ ORDER_FIELDS = [
     "temperature", "date_from", "date_to", "rate_unit", "budget_rate", "distance_km", "notes",
     # умови простою (розділ 5): окремо для завантаження й вивантаження
     "loading_free_hours", "loading_idle_rate", "unloading_free_hours", "unloading_idle_rate",
+    # компенсація холостої подачі при скасуванні рейсу замовником (ПС-19)
+    "idle_run_percent",
 ]
 ORDER_FKS = ["shipper", "consignee", "loading_point", "unloading_point", "cargo_type"]
 
@@ -393,6 +396,8 @@ def cancel_trip(request, pk):
         trip.save(update_fields=["status"])
         log(request.user, "trip_cancelled", trip, f"Скасовано запланований рейс ТТН {trip.ttn_number}",
             company=trip.allocation.carrier)
+        # запити на зміну за скасованим рейсом більше не потрібні (trips/change_services.py)
+        trip_changes.withdraw_pending(trip, "Рейс скасовано перевізником")
         # останній незавершений рейс скасовано, а обсяг уже доставлено — замовлення завершується
         trip_services.complete_order_if_done(trip.order)
     return Response({"ok": True})

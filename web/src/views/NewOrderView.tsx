@@ -28,6 +28,7 @@ const EMPTY: Form = {
   cargo_price_per_t: "", packaging: "Навалом", accompanying_docs: "", total_t: "", trip_t: "25", body: "",
   temperature: "", date_from: "", date_to: "", rate_unit: "per_t", budget_rate: "", distance_km: "", notes: "",
   loading_free_hours: "3", loading_idle_rate: "0", unloading_free_hours: "3", unloading_idle_rate: "0",
+  idle_run_percent: "",
 };
 
 function Row({ label, error, children, hint }: { label: string; error?: string; children: React.ReactNode; hint?: string }) {
@@ -231,6 +232,17 @@ export default function NewOrderView() {
                 </Row>
               );
             })}
+            <Row
+              label="Компенсація холостої подачі"
+              error={err("idle_run_percent")}
+              hint="Якщо ви скасуєте рейс менш ніж за 12 год до початку завантаження, перевізник отримає цей відсоток фрахту рейсу. Порожньо — без компенсації. Умову бачать перевізники до пропозиції"
+            >
+              <span className="flex flex-wrap items-center gap-2 text-[13px]">
+                <input className="field w-20 text-right" inputMode="decimal" aria-label="Компенсація холостої подачі, %"
+                  value={f.idle_run_percent} onChange={(e) => set("idle_run_percent", e.target.value)} />
+                <span>% фрахту</span>
+              </span>
+            </Row>
             <Row label="Примітки" error={err("notes")} hint="Бачить лише ваша компанія">
               <textarea className="field h-16 py-1" value={f.notes} onChange={(e) => set("notes", e.target.value)} />
             </Row>

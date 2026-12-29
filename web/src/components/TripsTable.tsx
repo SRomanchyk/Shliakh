@@ -5,6 +5,12 @@ import { Badge, Empty } from "./ui";
 import { fmtDate, fmtDateTime, fmtNum } from "@/lib/format";
 import type { Trip } from "@/lib/types";
 
+/** Є запит на зміну рейсу, що чекає відповіді (заміна машини чи водія, скасування). */
+function ChangeBadge({ t }: { t: Trip }) {
+  if (!t.pending_changes) return null;
+  return <span className="badge bg-amber-100 text-amber-900" title="Запит на зміну рейсу чекає відповіді">запит на зміну</span>;
+}
+
 /** Час прибуття: фактичний, якщо доставлено, інакше очікуваний. */
 function Arrival({ t }: { t: Trip }) {
   if (t.delivered_at) return <span className="text-quiet">{fmtDateTime(t.delivered_at)}</span>;
@@ -23,7 +29,7 @@ function TripCards({ trips, showOrder }: { trips: Trip[]; showOrder: boolean }) 
               {t.ttn_number}
             </Link>
             <span className="text-[12px] text-quiet">{fmtDate(t.date, false)}</span>
-            <span className="ml-auto"><Badge code={t.status}>{t.status_display}</Badge></span>
+            <span className="ml-auto flex gap-1"><ChangeBadge t={t} /><Badge code={t.status}>{t.status_display}</Badge></span>
           </div>
           <div className="flex flex-wrap items-baseline gap-x-2">
             <span className="font-semibold whitespace-nowrap">{t.tractor.plate}</span>
@@ -106,7 +112,7 @@ export default function TripsTable({ trips, showOrder = true }: { trips: Trip[];
               <td className="num">{fmtNum(t.planned_t, 3)}</td>
               <td className="num">{fmtNum(t.loaded_t, 3)}</td>
               <td className="num">{fmtNum(t.unloaded_t, 3)}</td>
-              <td><Badge code={t.status}>{t.status_display}</Badge></td>
+              <td><Badge code={t.status}>{t.status_display}</Badge> <ChangeBadge t={t} /></td>
               <td className="whitespace-nowrap">
                 <Arrival t={t} />
               </td>

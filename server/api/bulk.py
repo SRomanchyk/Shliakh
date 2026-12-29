@@ -45,8 +45,18 @@ def latest_positions(trips) -> dict[int, Position]:
     return {p.trip_id: p for p in qs}
 
 
+def pending_changes(trips) -> dict[int, int]:
+    """Скільки запитів на зміну чекає відповіді в кожному рейсі (бейдж у списку)."""
+    from trips.models import TripChangeRequest
+
+    ids = [t.id for t in trips]
+    rows = (TripChangeRequest.objects.filter(trip_id__in=ids, state=TripChangeRequest.State.PENDING)
+            .values("trip_id").annotate(n=Count("id")))
+    return {r["trip_id"]: r["n"] for r in rows}
+
+
 def trips_context(trips) -> dict:
-    return {"positions": latest_positions(trips)}
+    return {"positions": latest_positions(trips), "pending_changes": pending_changes(trips)}
 
 
 # --- Замовлення ----------------------------------------------------------------------------

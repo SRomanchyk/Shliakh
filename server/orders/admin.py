@@ -61,6 +61,7 @@ class OrderAdmin(admin.ModelAdmin):
         ]}),
         ("Ставка", {"fields": [("rate_unit", "budget_rate")]}),
         ("Простої", {"fields": [("loading_free_hours", "loading_idle_rate"), ("unloading_free_hours", "unloading_idle_rate")]}),
+        ("Скасування рейсу замовником", {"fields": ["idle_run_percent"]}),
         ("Примітки", {"fields": ["notes"]}),
     ]
 

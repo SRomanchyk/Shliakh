@@ -3,6 +3,7 @@
 import { useParams } from "next/navigation";
 import DocSheet, { DocTable, Signatures } from "@/components/DocSheet";
 import { idleTerms } from "@/components/IdleTime";
+import { cancelTerms } from "@/components/TripChanges";
 import { Loading } from "@/components/ui";
 import { useApi } from "@/lib/api";
 import { fmtDate, fmtNum, fmtPeriod, fmtUah } from "@/lib/format";
@@ -66,6 +67,7 @@ export default function ContractDocView() {
         ["Перевезення власним автопарком", "так, залучення субпідрядників заборонено правилами платформи"],
         ["Розрахунок за фактом", "за вагою на вивантаженні за талонами зважування (ТТН кожного рейсу)"],
         ["Простій на точках", idleTerms(o)],
+        ["Скасування рейсу замовником", cancelTerms(o.idle_run_percent)],
         ["Облік простою", "час — з кроків рейсу (прибуття й виїзд, на вивантаженні — до приймання), понад норму "
           + "повними 15 хвилинами; оплата простою — окремими рядками (завантаження й вивантаження) у рахунку на фрахт, понад резерв оплати"],
       ]} />
