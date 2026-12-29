@@ -1,100 +1,23 @@
 "use client";
 
-import { Fragment, useState } from "react";
-import { idleTerms } from "@/components/IdleTime";
-import { Badge, ControlPanel, DateRange, Empty, LoadMore, Loading } from "@/components/ui";
-import { useDebounced, usePagedList, withParams } from "@/lib/api";
-import { fmtNum, fmtPeriod, fmtUah } from "@/lib/format";
-import { CanDo } from "@/lib/session";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { MarketDetailPanel, MarketGroupList } from "@/components/MarketDetailPanel";
+import { activeCount, MarketFilters, SavedSearches, type FilterLabels } from "@/components/MarketFilters";
+import MarketMap, { type MarketCenter, type MarketRoute } from "@/components/MarketMap";
+import {
+  Budget, MyOffers, OfferButton, OfferForm, type MarketOrder, type OfferButtonProps,
+} from "@/components/MarketBits";
+import { ControlPanel, Empty, LoadMore, Loading } from "@/components/ui";
+import { useApi, useDebounced, usePagedList, withParams } from "@/lib/api";
+import { fmtNum, fmtPeriod } from "@/lib/format";
 import { useAction } from "@/lib/useAction";
-import type { Offer, Order } from "@/lib/types";
+import type { MarketDetail, MarketFilterParams, MarketMapData, SavedSearch } from "@/lib/types";
 
-type MarketOrder = Order & { free_trips: number; my_offers: Offer[] };
-
-function OfferForm({ order, onDone }: { order: MarketOrder; onDone: () => void }) {
-  const [rate, setRate] = useState(order.budget_rate ? String(order.budget_rate) : "");
-  const [trips, setTrips] = useState(String(order.free_trips));
-  const [comment, setComment] = useState("");
-  const { run, busy, error } = useAction(onDone);
-  const unit = order.rate_unit === "per_t" ? "грн/т" : "грн/рейс";
-  const amount = Number(rate) * Number(trips) * (order.rate_unit === "per_t" ? order.trip_t : 1);
-
-  return (
-    <form
-      className="flex flex-wrap items-end gap-3 bg-teal-light/50 px-3 py-2"
-      onSubmit={(e) => {
-        e.preventDefault();
-        run(`market/${order.id}/offer`, { rate, trips, comment });
-      }}
-    >
-      <label className="flex flex-col gap-0.5">
-        <span className="label">Ставка, {unit}</span>
-        <input className="field w-28 text-right" inputMode="decimal" required value={rate} onChange={(e) => setRate(e.target.value)} />
-      </label>
-      <label className="flex flex-col gap-0.5">
-        <span className="label">Рейсів (з {order.free_trips})</span>
-        <input className="field w-20 text-right" inputMode="numeric" required value={trips} onChange={(e) => setTrips(e.target.value)} />
-      </label>
-      <label className="flex min-w-0 flex-1 basis-full flex-col gap-0.5 sm:min-w-60 sm:basis-auto">
-        <span className="label">Коментар для замовника</span>
-        <input className="field" placeholder="Напр. можемо почати 28.12" value={comment} onChange={(e) => setComment(e.target.value)} />
-      </label>
-      <span className="pb-1 text-[12px] text-quiet">{amount > 0 && `разом ≈ ${fmtUah(amount)}`}</span>
-      <button className="btn" disabled={busy}>Подати пропозицію</button>
-      <p className="w-full text-[12px] text-quiet">
-        Простій (умова замовлення, ви погоджуєтесь на неї пропозицією): {idleTerms(order)}.
-      </p>
-      {error && <p role="alert" className="w-full text-[12px] text-red-700">{error}</p>}
-    </form>
-  );
-}
-
-const unitOf = (o: MarketOrder) => (o.rate_unit === "per_t" ? "грн/т" : "грн/рейс");
-
-function Budget({ o }: { o: MarketOrder }) {
-  return o.budget_rate ? <>{fmtNum(o.budget_rate)} {unitOf(o)}</> : <span className="text-quiet">запит цін</span>;
-}
-
-function MyOffers({ o }: { o: MarketOrder }) {
-  if (o.my_offers.length === 0) return <span className="text-quiet">—</span>;
-  return (
-    <>
-      {o.my_offers.map((f) => (
-        <div key={f.id} className="whitespace-nowrap">
-          {fmtNum(f.rate)} {unitOf(o)} × {f.trips} <Badge code={f.status}>{f.status_display}</Badge>
-        </div>
-      ))}
-    </>
-  );
-}
-
-type RowProps = {
-  o: MarketOrder;
-  isOpen: boolean;
-  onToggle: () => void;
-  onWithdraw: (offerId: number) => void;
-  busy: boolean;
-};
-
-/** Кнопка рядка: відкликати свою пропозицію, що чекає, або відкрити форму нової. */
-function OfferButton({ o, isOpen, onToggle, onWithdraw, busy }: RowProps) {
-  const pending = o.my_offers.find((f) => f.status === "pending");
-  return pending ? (
-    <CanDo action="offers">
-      <button className="btn-secondary" disabled={busy} onClick={() => onWithdraw(pending.id)}>
-        Відкликати
-      </button>
-    </CanDo>
-  ) : (
-    <CanDo trade action="offers">
-      <button className="btn" onClick={onToggle}>{isOpen ? "Сховати" : "Запропонувати"}</button>
-    </CanDo>
-  );
-}
+type Mode = "list" | "map";
 
 /** Телефон і планшет: замовлення — картка; головне (вантаж, маршрут, вільні рейси, бюджет) видно без прокрутки. */
-function MarketCard(props: RowProps & { onDone: () => void }) {
-  const { o, isOpen, onDone } = props;
+function MarketCard(props: OfferButtonProps & { onDone: () => void; onMap: () => void }) {
+  const { o, isOpen, onDone, onMap } = props;
   const pending = o.my_offers.some((f) => f.status === "pending");
   return (
     <li className="flex flex-col overflow-hidden rounded border border-line bg-white">
@@ -127,7 +50,8 @@ function MarketCard(props: RowProps & { onDone: () => void }) {
             <MyOffers o={o} />
           </div>
         )}
-        <div className="mt-1 flex justify-end">
+        <div className="mt-1 flex items-center justify-end gap-2">
+          <button type="button" className="btn-secondary" onClick={onMap}>Маршрут на карті</button>
           <OfferButton {...props} />
         </div>
       </div>
@@ -136,97 +60,245 @@ function MarketCard(props: RowProps & { onDone: () => void }) {
   );
 }
 
-/** Р-1. Доступні замовлення: опубліковані, з вільними рейсами, під мій тип кузова. */
+/** Параметри для сервера: без порожніх; радіус — лише з центром. */
+function serverParams(f: MarketFilterParams, q: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries({ ...f, q })) if (v) out[k] = v;
+  if (!(out.lat && out.lng && out.radius_km)) {
+    delete out.lat;
+    delete out.lng;
+    delete out.radius_km;
+  }
+  return out;
+}
+
+/** Р-1. Доступні замовлення: опубліковані, з вільними рейсами, під мій тип кузова — списком або на карті. */
 export default function MarketView() {
-  const [query, setQuery] = useState("");
-  const [range, setRange] = useState({ from: "", to: "" });
-  const q = useDebounced(query.trim());
-  const list = usePagedList<MarketOrder>(withParams("market", { q, date_from: range.from, date_to: range.to }));
-  const { error, loading, reload } = list;
-  const data = list.data ? list.rows : null;
-  const filtered = !!(q || range.from || range.to);
+  const [mode, setMode] = useState<Mode>("list");
+  const [filters, setFilters] = useState<MarketFilterParams>({});
+  const [labels, setLabels] = useState<FilterLabels>({});
+  const [rev, setRev] = useState(0);
+  const [showFilters, setShowFilters] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const [selected, setSelected] = useState<number | null>(null);
+  const [group, setGroup] = useState<number[] | null>(null);
   const [open, setOpen] = useState<number | null>(null);
-  const withdraw = useAction(reload);
-  const rowProps = (o: MarketOrder): RowProps => ({
+
+  const q = useDebounced((filters.q ?? "").trim());
+  const params = useMemo(() => serverParams(filters, q), [filters, q]);
+  const list = usePagedList<MarketOrder>(mode === "list" ? withParams("market", params) : null);
+  const map = useApi<MarketMapData>(mode === "map" ? withParams("market/map", params) : null);
+  const detail = useApi<MarketDetail>(selected ? `market/${selected}` : null);
+  const withdraw = useAction(list.reload);
+
+  // Перехід зі сповіщення «Нове замовлення за пошуком»: /cabinet/market?order=ID — одразу карта з угодою
+  useEffect(() => {
+    const id = Number(new URLSearchParams(window.location.search).get("order"));
+    if (id > 0) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- адресу сторінки читаємо лише в браузері
+      setMode("map");
+      setSelected(id);
+    }
+  }, []);
+
+  const change = useCallback((patch: MarketFilterParams, more?: FilterLabels) => {
+    setFilters((f) => ({ ...f, ...patch }));
+    if (more) setLabels((l) => ({ ...l, ...more }));
+  }, []);
+
+  function reset() {
+    setFilters({});
+    setLabels({});
+    setRev((r) => r + 1);
+  }
+
+  function applySaved(s: SavedSearch) {
+    setFilters(s.params);
+    setLabels({ load_area: s.labels.load_area, unload_area: s.labels.unload_area, center: s.params.lat ? "збережений центр" : "" });
+    setRev((r) => r + 1);
+  }
+
+  function showOnMap(id: number) {
+    setMode("map");
+    setSelected(id);
+    setGroup(null);
+  }
+
+  const pins = useMemo(() => map.data?.items ?? [], [map.data]);
+  const d = detail.data && detail.data.id === selected ? detail.data : null;
+  const route = useMemo<MarketRoute | null>(
+    () => (d ? {
+      from: { lat: Number(d.loading_point.lat), lng: Number(d.loading_point.lng) },
+      to: { lat: Number(d.unloading_point.lat), lng: Number(d.unloading_point.lng) },
+      km: d.straight_km,
+    } : null),
+    [d],
+  );
+  const center = useMemo<MarketCenter | null>(
+    () => (filters.lat && filters.lng ? { lat: Number(filters.lat), lng: Number(filters.lng), radiusKm: Number(filters.radius_km) || null } : null),
+    [filters.lat, filters.lng, filters.radius_km],
+  );
+  const groupPins = useMemo(() => (group ? pins.filter((p) => group.includes(p.id)) : []), [group, pins]);
+  const panelOpen = mode === "map" && (selected !== null || groupPins.length > 0);
+  const nFilters = activeCount(filters);
+
+  const rowProps = (o: MarketOrder): OfferButtonProps => ({
     o,
     isOpen: open === o.id,
     onToggle: () => setOpen(open === o.id ? null : o.id),
     onWithdraw: (id) => withdraw.run(`offers/${id}/withdraw`),
     busy: withdraw.busy,
   });
+  const rows = list.data ? list.rows : null;
+
+  const toggle = (
+    <span className="inline-flex overflow-hidden rounded border border-edge" role="group" aria-label="Вигляд">
+      {(["list", "map"] as Mode[]).map((m) => (
+        <button key={m} type="button" aria-pressed={mode === m}
+          className={`px-3 py-1 text-[13px] pointer-coarse:py-2 ${mode === m ? "bg-plum text-white" : "bg-white hover:bg-neutral-50"}`}
+          onClick={() => { setMode(m); setPicking(false); }}>
+          {m === "list" ? "Список" : "Карта"}
+        </button>
+      ))}
+    </span>
+  );
 
   return (
-    <>
+    // На телефоні в режимі карти — уся висота екрана під верхньою смугою (h-11)
+    <div className={mode === "map" ? "flex h-[calc(100dvh-2.75rem)] flex-col lg:h-[calc(100dvh-2.5rem)]" : ""}>
       <ControlPanel title="Доступні замовлення">
-        <span className="text-[12px] text-quiet">лише замовлення під кузови вашого автопарку</span>
-        <input
-          type="search"
-          placeholder="Пошук: номер, вантаж, точка, замовник…"
-          aria-label="Пошук замовлень"
-          className="field w-full sm:w-64"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-        <DateRange label="Період" from={range.from} to={range.to} onChange={(from, to) => setRange({ from, to })} />
+        <span className="hidden text-[12px] text-quiet xl:inline">лише під кузови вашого автопарку</span>
+        {toggle}
+        <button type="button" className="btn-secondary" aria-expanded={showFilters} onClick={() => setShowFilters((v) => !v)}>
+          Фільтри{nFilters > 0 && ` (${nFilters})`}
+        </button>
+        <SavedSearches params={params} onApply={applySaved} />
       </ControlPanel>
+      {showFilters && (
+        <MarketFilters value={filters} labels={labels} rev={rev} onChange={change} onReset={reset}
+          onPickOnMap={() => { setMode("map"); setPicking(true); }} />
+      )}
       {withdraw.error && <p role="alert" className="border-b border-red-200 bg-red-50 px-4 py-2 text-red-800">{withdraw.error}</p>}
-      <Loading error={error} loading={loading && !data} />
-      {data &&
-        (data.length === 0 ? (
-          <Empty>{filtered ? "Нічого не знайдено за цим пошуком." : "Зараз немає відкритих замовлень під ваш автопарк."}</Empty>
-        ) : (
-          <>
-            <ul className="grid gap-2 p-2 sm:grid-cols-2 sm:p-3 lg:hidden">
-              {data.map((o) => (
-                <MarketCard key={o.id} {...rowProps(o)} onDone={() => { setOpen(null); reload(); }} />
-              ))}
-            </ul>
-            <div className="hidden overflow-x-auto lg:block">
-              <table className="list min-w-[1050px]">
-                <thead>
-                  <tr>
-                    <th>№</th><th>Вантаж</th><th>Маршрут</th><th>Період</th><th className="num">Вільно рейсів</th>
-                    <th className="num">Бюджет</th><th>Замовник</th><th>Моя пропозиція</th><th></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.map((o) => {
-                    const pending = o.my_offers.some((f) => f.status === "pending");
-                    return (
-                      <Fragment key={o.id}>
-                        <tr>
-                          <td className="font-semibold">{o.number}</td>
-                          <td>
-                            {o.cargo_name}
-                            <div className="text-[12px] text-quiet">{o.body_display}{o.temperature && `, ${o.temperature}`} · рейс {fmtNum(o.trip_t, 3)} т</div>
-                          </td>
-                          <td>
-                            {o.loading_point.name} → {o.unloading_point.name}
-                            {o.distance_km && <div className="text-[12px] text-quiet">{o.distance_km} км</div>}
-                          </td>
-                          <td className="whitespace-nowrap">{fmtPeriod(o.date_from, o.date_to)}</td>
-                          <td className="num">{o.free_trips} з {o.planned_trips}</td>
-                          <td className="num whitespace-nowrap"><Budget o={o} /></td>
-                          <td>{o.customer.title}</td>
-                          <td><MyOffers o={o} /></td>
-                          <td className="text-right whitespace-nowrap"><OfferButton {...rowProps(o)} /></td>
-                        </tr>
-                        {open === o.id && !pending && (
+
+      {mode === "list" && (
+        <>
+          <Loading error={list.error} loading={list.loading && !rows} />
+          {rows && (rows.length === 0 ? (
+            <Empty>{nFilters ? "Нічого не знайдено за цими фільтрами." : "Зараз немає відкритих замовлень під ваш автопарк."}</Empty>
+          ) : (
+            <>
+              <ul className="grid gap-2 p-2 sm:grid-cols-2 sm:p-3 lg:hidden">
+                {rows.map((o) => (
+                  <MarketCard key={o.id} {...rowProps(o)} onMap={() => showOnMap(o.id)}
+                    onDone={() => { setOpen(null); list.reload(); }} />
+                ))}
+              </ul>
+              <div className="hidden overflow-x-auto lg:block">
+                <table className="list min-w-[1050px]">
+                  <thead>
+                    <tr>
+                      <th>№</th><th>Вантаж</th><th>Маршрут</th><th>Період</th><th className="num">Вільно рейсів</th>
+                      <th className="num">Бюджет</th><th>Замовник</th><th>Моя пропозиція</th><th></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.map((o) => {
+                      const pending = o.my_offers.some((f) => f.status === "pending");
+                      return (
+                        <Fragment key={o.id}>
                           <tr>
-                            <td colSpan={9} className="p-0">
-                              <OfferForm order={o} onDone={() => { setOpen(null); reload(); }} />
+                            <td className="font-semibold">{o.number}</td>
+                            <td>
+                              {o.cargo_name}
+                              <div className="text-[12px] text-quiet">{o.body_display}{o.temperature && `, ${o.temperature}`} · рейс {fmtNum(o.trip_t, 3)} т</div>
                             </td>
+                            <td>
+                              {o.loading_point.name} → {o.unloading_point.name}
+                              <div className="text-[12px] text-quiet">
+                                {o.distance_km && `${o.distance_km} км · `}
+                                <button type="button" className="text-teal hover:underline" onClick={() => showOnMap(o.id)}>на карті</button>
+                              </div>
+                            </td>
+                            <td className="whitespace-nowrap">{fmtPeriod(o.date_from, o.date_to)}</td>
+                            <td className="num">{o.free_trips} з {o.planned_trips}</td>
+                            <td className="num whitespace-nowrap"><Budget o={o} /></td>
+                            <td>{o.customer.title}</td>
+                            <td><MyOffers o={o} /></td>
+                            <td className="text-right whitespace-nowrap"><OfferButton {...rowProps(o)} /></td>
                           </tr>
-                        )}
-                      </Fragment>
-                    );
-                  })}
-                </tbody>
-              </table>
+                          {open === o.id && !pending && (
+                            <tr>
+                              <td colSpan={9} className="p-0">
+                                <OfferForm order={o} onDone={() => { setOpen(null); list.reload(); }} />
+                              </td>
+                            </tr>
+                          )}
+                        </Fragment>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              <LoadMore shown={rows.length} total={list.count} hasMore={list.hasMore} loading={list.loading} onMore={list.more} />
+            </>
+          ))}
+        </>
+      )}
+
+      {mode === "map" && (
+        <div className="relative flex min-h-0 flex-1 gap-3 p-0 lg:p-3">
+          <div className="relative min-h-0 flex-1">
+            <MarketMap
+              pins={pins}
+              money={map.data?.money ?? false}
+              selected={selected}
+              group={group}
+              route={route}
+              center={center}
+              picking={picking}
+              onPick={(lat, lng) => {
+                change({ lat: String(lat), lng: String(lng), radius_km: filters.radius_km || "50" }, { center: "точка на карті" });
+                setPicking(false);
+                setShowFilters(true);
+              }}
+              onSelect={(id) => { setSelected(id); setGroup(null); }}
+              onGroup={(ids) => { setGroup(ids); setSelected(null); }}
+              bottomInset={panelOpen && typeof window !== "undefined" && window.innerWidth < 1024 ? Math.round(window.innerHeight * 0.55) : 0}
+            />
+            <div className="pointer-events-none absolute top-2 right-2 z-[1000] flex flex-col items-end gap-1">
+              {map.loading && <span className="rounded bg-white/90 px-2 py-0.5 text-[12px] shadow">Завантаження…</span>}
+              {map.data && (
+                <span className="rounded bg-white/90 px-2 py-0.5 text-[12px] shadow">
+                  {map.data.count === 0 ? "Нічого не знайдено — змініть фільтри" : `Замовлень на карті: ${map.data.count}`}
+                </span>
+              )}
+              {map.data?.truncated && (
+                <span className="rounded bg-amber-100 px-2 py-0.5 text-[12px] text-amber-950 shadow">
+                  Показано перші {map.data.limit} — звузьте фільтри (область, дати)
+                </span>
+              )}
+              {map.error && <span className="rounded bg-red-50 px-2 py-0.5 text-[12px] text-red-800 shadow">{map.error.message}</span>}
             </div>
-            <LoadMore shown={data.length} total={list.count} hasMore={list.hasMore} loading={loading} onMore={list.more} />
-          </>
-        ))}
-    </>
+          </div>
+          {panelOpen && (
+            // Телефон: панель знизу поверх карти; комп'ютер — колонка праворуч
+            <aside className="fixed inset-x-0 bottom-0 z-[1400] max-h-[55dvh] overflow-y-auto rounded-t-xl border-t border-line bg-white shadow-[0_-4px_16px_#0003] lg:static lg:z-auto lg:max-h-none lg:w-[400px] lg:shrink-0 lg:rounded lg:border lg:shadow-none">
+              {selected !== null ? (
+                <MarketDetailPanel
+                  key={selected}
+                  detail={d}
+                  error={detail.error}
+                  loading={detail.loading}
+                  onClose={() => setSelected(null)}
+                  onChanged={() => { detail.reload(); map.reload(); }}
+                />
+              ) : (
+                <MarketGroupList pins={groupPins} money={map.data?.money ?? false} onSelect={(id) => setSelected(id)} onClose={() => setGroup(null)} />
+              )}
+            </aside>
+          )}
+        </div>
+      )}
+    </div>
   );
 }

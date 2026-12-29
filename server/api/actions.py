@@ -23,6 +23,7 @@ from companies import roles as perm
 from companies.models import Company
 from fleet.models import BodyType, LicenseCategory, Trailer, catalog_entries
 from notifications import driver as driver_push  # push водію
+from market import services as market_services
 from notifications import events as notify
 from orders import services as order_services
 from orders.models import Allocation, CargoType, Offer, Order
@@ -188,6 +189,7 @@ def create_order(request):
             order_services.publish(order)
             _log_published(request.user, order)
             tariffs.grant_welcome(order, request.user)  # пільговий перший місяць новому замовнику
+            market_services.order_published_later(order)  # карта замовлень: збережені пошуки
     return Response(s.OrderDetailSerializer(order, context={"request": request}).data, status=status.HTTP_201_CREATED)
 
 
@@ -215,6 +217,7 @@ def publish_order(request, pk):
         order_services.publish(order)
         _log_published(request.user, order)
         tariffs.grant_welcome(order, request.user)  # пільговий перший місяць новому замовнику
+        market_services.order_published_later(order)  # карта замовлень: збережені пошуки
     return Response({"ok": True})
 
 
@@ -331,8 +334,8 @@ def with_free_trips(qs):
 @api_view(["GET"])
 def market(request):
     """Р-1. Пошук і дати — `filters.filter_orders`; сторінки — з ?limit= (див. pagination.py)."""
-    qs = filters.filter_orders(with_free_trips(market_orders(request.user)), request.query_params,
-                               with_status=False).order_by("date_from", "id")
+    # карта замовлень: ті самі фільтри для списку, карти й збережених пошуків (market/filters.py)
+    qs = market_services.orders_for(request.user, request.query_params).order_by("date_from", "id")
 
     def serialize(rows):
         prefetch_related_objects(rows, bulk.ALLOCATIONS)

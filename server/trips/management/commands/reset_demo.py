@@ -170,6 +170,8 @@ class Command(BaseCommand):
             call_command("load_demo_reviews", stdout=self.stdout)
             # Колеги на посадах — щоб у демо було видно права (рішення 28.12.2026, хвиля Г-1)
             call_command("load_demo_colleagues", stdout=self.stdout)
+            # Карта замовлень: відкриті замовлення з різних областей (market/management/commands)
+            call_command("load_demo_market", day=day, stdout=self.stdout)
             transaction.on_commit(lambda: [f.storage.delete(f.name) for f in files])
 
         self.stdout.write(self.style.SUCCESS(

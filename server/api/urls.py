@@ -170,3 +170,13 @@ urlpatterns += [
     path("fleet-complaints/<int:pk>/reply/", fleet_doc_views.reply_fleet_complaint, name="fleet-complaint-reply"),
     path("fleet-complaints/<int:pk>/photo/", fleet_doc_views.fleet_complaint_photo, name="fleet-complaint-photo"),
 ]
+
+# --- Карта замовлень (як на DimRia): мітки, деталі угоди, збережені пошуки перевізника ---------
+from . import market_views  # noqa: E402 — окремим блоком, щоб не конфліктувати з іншими гілками
+
+urlpatterns = [
+    path("market/map/", market_views.market_map, name="market-map"),
+    path("market/searches/", market_views.market_searches, name="market-searches"),
+    path("market/searches/<int:pk>/", market_views.market_search, name="market-search"),
+    path("market/<int:pk>/", market_views.market_detail, name="market-detail"),
+] + urlpatterns

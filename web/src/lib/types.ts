@@ -764,3 +764,74 @@ export type CarrierFleetDocs = {
   complaints: FleetComplaint[];
   ai_status: string;
 };
+
+/* --- Карта замовлень (як на DimRia): мітки, деталі угоди, збережені пошуки ------------------- */
+
+/** Фільтри «Доступних замовлень» — однакові для списку, карти й збереженого пошуку (server/market/filters.py). */
+export type MarketFilterParams = {
+  q?: string;
+  date_from?: string;
+  date_to?: string;
+  /** Одиниця КАТОТТГ будь-якого рівня: область, громада чи населений пункт завантаження. */
+  load_area?: string;
+  /** Область вивантаження. */
+  unload_area?: string;
+  cargo_type?: string;
+  body?: string;
+  /** Центр і радіус: центр ставить перевізник (карта, своє місце, точка довідника). */
+  lat?: string;
+  lng?: string;
+  radius_km?: string;
+};
+
+/** Мітка на карті: лише те, що потрібно для мітки (деталі — окремим запитом). */
+export type MarketPin = {
+  id: number;
+  number: number;
+  point: number;
+  lat: number;
+  lng: number;
+  /** Сума заявки (бюджет); null — посада без права «суми» або «запит цін». */
+  price: number | null;
+  unit: "per_t" | "per_trip";
+  cargo: string;
+  date_from: string;
+  date_to: string;
+  free: number;
+  /** Є моя пропозиція, що чекає рішення. */
+  mine: boolean;
+};
+
+export type MarketMapData = { count: number; truncated: boolean; limit: number; money: boolean; items: MarketPin[] };
+
+export type MarketPointInfo = { kind_display: string; settlement: string; entrance_note: string; maps_url: string };
+
+export type MarketDetail = Order & {
+  free_trips: number;
+  my_offers: Offer[];
+  notes: string;
+  loading_info: MarketPointInfo;
+  unloading_info: MarketPointInfo;
+  straight_km: number;
+  route_url: string;
+  customer_info: {
+    accreditation: number;
+    accreditation_display: string;
+    since: string | null;
+    orders_completed: number;
+    trips_delivered: number;
+    /** Відгуків про замовників платформа поки не збирає. */
+    rating: { average: number | null; count: number } | null;
+  };
+};
+
+export type SavedSearch = {
+  id: number;
+  name: string;
+  params: MarketFilterParams;
+  labels: Partial<Record<"load_area" | "unload_area" | "cargo_type" | "body", string>>;
+  summary: string;
+  notify: boolean;
+  open_now: number;
+  created_at: string;
+};

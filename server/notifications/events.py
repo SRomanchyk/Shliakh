@@ -469,3 +469,28 @@ def operator_alert(kind: str, text: str, obj=None, urgent: bool = False):
     """Сповіщення оператору про подію інших модулів (скарга складу, спір, документ компанії)."""
     from .services import notify_operator
     return notify_operator(kind, text, _admin_link(obj) if obj is not None else "", urgent=urgent)
+
+# --- Карта замовлень: збережені пошуки перевізника (market/services.py) ----------------------
+
+def _market_link(order=None) -> str:
+    return f"/cabinet/market?order={order.pk}" if order is not None else "/cabinet/market"
+
+
+def market_match(search, order, earlier: int = 0):
+    """Нове замовлення під збережений пошук → лише власнику пошуку. Бюджет — лише посаді, що бачить суми."""
+    o = order
+    text = (f"Нове замовлення за пошуком «{search.name}»: №{o.number}, {o.cargo_name}, "
+            f"{o.loading_point.name} → {o.unloading_point.name}, {o.date_from:%d.%m}–{o.date_to:%d.%m}")
+    if o.budget_rate and roles.allowed(search.user.memberships.filter(company=search.company).first(), roles.MONEY):
+        text += f", бюджет {num(o.budget_rate)} {o.rate_suffix}"
+    if earlier:
+        text += f". Ще {earlier} нових за останню годину — у списку"
+    notify(search.company, K.MARKET_MATCH, text, _market_link(o), users=[search.user])
+
+
+def market_digest(search, count: int, still_open: int):
+    """Зведення за годину: скільки нових замовлень за пошуком і скільки з пошуку відкрито зараз."""
+    notify(search.company, K.MARKET_MATCH,
+           f"За пошуком «{search.name}» за годину з'явилося нових замовлень: {count}. "
+           f"Зараз відкрито за цим пошуком: {still_open}.",
+           _market_link(), users=[search.user])

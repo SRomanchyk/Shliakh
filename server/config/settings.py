@@ -58,6 +58,7 @@ INSTALLED_APPS = [
     'audit',
     'notifications',
     'api',
+    'market',  # карта замовлень: збережені пошуки перевізника й сповіщення про нові замовлення
     'ops',  # службове: backup/restore, /api/health/, номер запиту (без моделей)
 ]
 
