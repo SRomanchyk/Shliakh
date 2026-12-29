@@ -54,10 +54,11 @@ def _row(trip: Trip, as_customer: bool) -> dict:
         "reserved_at": payment.reserved_at if payment else None,
         "paid_at": paid_at,
     }
-    if as_customer:  # комісію сплачує замовник; перевізнику вона ні до чого
+    if as_customer:  # плату платформи сплачує замовник; перевізнику вона ні до чого
         row |= {
-            "commission": a["commission"],
-            "percent": a["percent"],
+            "commission": a["commission"],  # плата платформи, грн
+            "fee_per_t": a["fee_per_t"],
+            "percent": a["percent"],  # лише в старих резервах з відсотком
             "total": a["total"],
             "reserved_amount": payment.reserved_amount if payment else None,
             "can_reserve": billing.can_reserve(trip),
@@ -135,7 +136,7 @@ def finance(request):
     access.require(request.user, perm.MONEY)  # диспетчер «Фінансів» не бачить (рішення 28.12.2026)
     ids = access.company_ids(request.user)
     side = request.query_params.get("side")
-    data = {"commission_percent": billing.current_percent(), "customer": None, "carrier": None}
+    data = {"fee_per_t": billing.current_fee_per_t(), "customer": None, "carrier": None}
     if side in (None, "", "customer"):
         data["customer"] = _section(request, TRIPS.filter(allocation__order__customer_id__in=ids), True)
     if side in (None, "", "carrier"):
@@ -159,7 +160,7 @@ def reserve(request, pk):
             payment = billing.reserve(trip, request.user)
             log(request.user, "payment_reserved", trip,
                 f"Зарезервовано оплату рейсу ТТН {trip.ttn_number}: {payment.reserved_amount} грн "
-                f"(фрахт і комісія {payment.commission_percent} %)", company=trip.allocation.order.customer)
+                f"(фрахт і плата платформи {payment.fee_per_t} грн/т)", company=trip.allocation.order.customer)
             notify.payment_reserved(trip, payment, billing.amounts(trip)["freight"], request.user)
     except DjangoValidationError as e:
         raise ValidationError({"detail": e.messages[0]}) from e

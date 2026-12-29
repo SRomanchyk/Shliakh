@@ -37,7 +37,7 @@ def clone_published(template: Order, n: int):
         Order.objects.create(**{f: getattr(template, f) for f in fields})
 
 
-@override_settings(PLATFORM_COMMISSION_PERCENT="3")
+@override_settings(PLATFORM_FEE_PER_T="10")
 class LargeListTests(TestCase):
     @classmethod
     def setUpTestData(cls):

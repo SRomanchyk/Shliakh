@@ -48,6 +48,10 @@ class EagerModeTests(SimpleTestCase):
 
 
 class ScheduleTests(SimpleTestCase):
+    # Автопошук задач запускає Django-перевірки Celery (DjangoFixup), а вони можуть прочитати версію
+    # PostgreSQL; без цього тест падає залежно від порядку запуску. Лише читання.
+    databases = {"default"}
+
     @classmethod
     def setUpClass(cls):
         super().setUpClass()

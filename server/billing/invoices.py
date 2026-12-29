@@ -209,12 +209,20 @@ def issue_invoices(trip: Trip) -> list[Invoice]:
         vat_payer = platform_is_vat_payer()
         existing[Invoice.Kind.COMMISSION] = _create(
             trip, Invoice.Kind.COMMISSION, None, order.customer,
-            description=(f"Послуги платформи «Шлях» з організації угоди: комісія {num(a['percent'])} % "
-                         f"від фрахту {a['freight']} грн за рейсом {ttn}, маршрут {route}")[:500],
-            quantity=Decimal(1), unit="послуга", price=a["commission"], total=a["commission"],
+            **_platform_line(a, ttn, route), total=a["commission"],
             vat=vat_of(a["commission"], vat_payer), vat_payer=vat_payer,
         )
     return list(existing.values())
+
+
+def _platform_line(a: dict, ttn: str, route: str) -> dict:
+    """Рядок рахунку на послуги платформи: тонни × грн/т; у старих резервах — відсоток від фрахту."""
+    if a["fee_per_t"] is None:
+        return {"description": (f"Послуги платформи «Шлях» з організації угоди: комісія {num(a['percent'])} % "
+                                f"від фрахту {a['freight']} грн за рейсом {ttn}, маршрут {route}")[:500],
+                "quantity": Decimal(1), "unit": "послуга", "price": a["commission"]}
+    return {"description": f"Послуги платформи «Шлях» з організації угоди за рейсом {ttn}, маршрут {route}"[:500],
+            "quantity": a["weight_t"] or Decimal(0), "unit": "т", "price": a["fee_per_t"]}
 
 
 def visible_kinds(trip: Trip, company_ids: set[int]) -> list[str]:

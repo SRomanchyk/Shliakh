@@ -150,6 +150,13 @@ def trips_report(request) -> Export:
 
 # --- Фінанси --------------------------------------------------------------------------------------
 
+def fee_rate(a: dict) -> str:
+    """Ставка плати платформи текстом: «10 грн/т»; у старих резервах — «3 %»."""
+    if a["fee_per_t"] is None:
+        return f"{a['percent'].normalize():f} %"
+    return f"{a['fee_per_t'].normalize():f} грн/т"
+
+
 def finance_report(request) -> Export:
     """Як екран «Фінанси»: рейси, де компанія — замовник (з комісією) або перевізник (без неї)."""
     user = request.user
@@ -165,8 +172,8 @@ def finance_report(request) -> Export:
         Col("ТТН", width=16), Col("Дата", DATE), Col("Замовлення", INT), Col("Роль", width=11),
         Col("Контрагент", width=28), Col("Статус рейсу", width=14), Col("Вага, т", TONNES),
         Col("За фактичною вагою", width=10), Col("Ставка, грн", UAH), Col("Одиниця ставки", width=10),
-        Col("Фрахт, грн", UAH), Col("Комісія, %", PERCENT), Col("Комісія, грн", UAH),
-        Col("До сплати (фрахт і комісія), грн", UAH), Col("Простій понад норму, грн", UAH),
+        Col("Фрахт, грн", UAH), Col("Плата платформи, ставка", width=12), Col("Плата платформи, грн", UAH),
+        Col("До сплати (фрахт і плата платформи), грн", UAH), Col("Простій понад норму, грн", UAH),
         Col("Зарезервовано, грн", UAH), Col("Дата резерву", DATETIME), Col("Стан оплати", width=20),
         Col("Дата виплати", DATETIME), Col("Рахунки", width=24),
         Col("Заморожено за спором, грн", UAH),
@@ -189,7 +196,7 @@ def finance_report(request) -> Export:
                 t.ttn_number, t.date, o.number, "замовник" if as_customer else "перевізник",
                 t.allocation.carrier if as_customer else o.customer, t.get_status_display(),
                 a["weight_t"], a["final"], t.allocation.rate, o.rate_suffix, a["freight"],
-                a["percent"] if as_customer else "", a["commission"] if as_customer else "",
+                fee_rate(a) if as_customer else "", a["commission"] if as_customer else "",
                 a["total"] if as_customer else "", a["idle"],
                 payment.reserved_amount if payment and as_customer else "",  # перевізнику — лише стан і дата
                 payment.reserved_at if payment else None, billing.status_display(t, code), paid_at, numbers,

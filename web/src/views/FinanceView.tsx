@@ -23,7 +23,7 @@ type Row = {
   rate: number;
   rate_suffix: string;
   freight: number;
-  /** Простій понад норму: доплата понад резерв за рахунком на фрахт, без комісії. */
+  /** Простій понад норму: доплата понад резерв за рахунком на фрахт, без плати платформи. */
   idle: number;
   idle_hours: number;
   idle_final: boolean;
@@ -34,15 +34,17 @@ type Row = {
   reserved_at: string | null;
   paid_at: string | null;
   // лише замовнику
+  /** Плата платформи, грн (у старих резервах — комісія percent % від фрахту). */
   commission?: number;
-  percent?: number;
+  fee_per_t?: number | null;
+  percent?: number | null;
   total?: number;
   reserved_amount?: number | null;
   can_reserve?: boolean;
 };
 /** Розділ однієї сторони. totals і counts — по всіх рейсах фільтра (дати, пошук), а не лише по сторінці. */
 type Section = { rows: Row[]; totals: Record<string, number>; counts: Record<string, number>; count: number };
-type Finance = { commission_percent: number; customer: Section | null; carrier: Section | null };
+type Finance = { fee_per_t: number; customer: Section | null; carrier: Section | null };
 
 const pickSection = (d: Finance) => {
   const s = d.customer ?? d.carrier;
@@ -68,7 +70,7 @@ const PAY: Record<keyof typeof FILTERS, string[] | null> = {
   paid: ["paid"],
 };
 
-/** З-5 (замовник): фрахт, комісія, резерви. Р-4 (перевізник): виплати й резерв. */
+/** З-5 (замовник): фрахт, плата платформи, резерви. Р-4 (перевізник): виплати й резерв. */
 export default function FinanceView() {
   const { company } = useSession();
   const canReserve = useAccess().can("reserve"); // резервує керівник або бухгалтер (docs/roles-draft.md)
@@ -93,7 +95,7 @@ export default function FinanceView() {
   const tabCount = (k: keyof typeof FILTERS) =>
     Object.entries(c).reduce((sum, [code, n]) => (!PAY[k] || PAY[k]!.includes(code) ? sum + n : sum), 0);
   const rows = list.rows;
-  const pct = fmtNum(data.commission_percent);
+  const fee = fmtNum(data.fee_per_t);
 
   return (
     <>
@@ -128,11 +130,11 @@ export default function FinanceView() {
       <div className="space-y-3 p-3 sm:p-4">
         {asCustomer ? (
           <div className="flex flex-wrap gap-3">
-            <Tile label="Потрібно зарезервувати" value={fmtUah(t.awaiting ?? 0)} hint="фрахт + комісія за планом" />
+            <Tile label="Потрібно зарезервувати" value={fmtUah(t.awaiting ?? 0)} hint="фрахт + плата платформи за планом" />
             <Tile label="У резерві" value={fmtUah(t.reserved ?? 0)} hint="виплатиться після приймання" />
-            <Tile label="Виплачено перевізникам" value={fmtUah(t.paid ?? 0)} hint="разом із комісією" />
-            <Tile label={`Комісія платформи ${pct} %`} value={fmtUah(t.commission ?? 0)} hint="у резерві й виплачених" />
-            <Tile label="Простої понад норму" value={fmtUah(t.idle ?? 0)} hint="доплата понад резерв, без комісії" />
+            <Tile label="Виплачено перевізникам" value={fmtUah(t.paid ?? 0)} hint="разом із платою платформи" />
+            <Tile label={`Плата платформи ${fee} грн/т`} value={fmtUah(t.commission ?? 0)} hint="у резерві й виплачених" />
+            <Tile label="Простої понад норму" value={fmtUah(t.idle ?? 0)} hint="доплата понад резерв, без плати платформи" />
           </div>
         ) : (
           <div className="flex flex-wrap gap-3">
@@ -145,11 +147,11 @@ export default function FinanceView() {
 
         <p className="text-[12px] text-quiet">
           {asCustomer
-            ? `Оплата кожного рейсу резервується до підтвердження доставки. Перевізник отримує фрахт після підпису акта одержувачем; комісія платформи — ${pct} % понад фрахт. `
+            ? `Оплата кожного рейсу резервується до підтвердження доставки. Перевізник отримує фрахт після підпису акта одержувачем; плата платформи — ${fee} грн за тонну ваги рейсу понад фрахт. `
             : "Замовник резервує оплату кожного рейсу заздалегідь; гроші надходять вам, щойно одержувач підпише акт приймання. "}
           Банк поки імітується: резерв — кнопкою, без реального переказу. Сума за тонну перераховується за вагою на вивантаженні.
           {" "}Простій понад норму в резерв не входить (резерв робиться до рейсу): {asCustomer ? "ви доплачуєте" : "замовник доплачує"} його
-          окремим рядком у рахунку на фрахт, комісія платформи на простій не нараховується.
+          окремим рядком у рахунку на фрахт, плата платформи на простій не нараховується.
         </p>
 
         <div className="sheet overflow-x-auto">
@@ -166,7 +168,7 @@ export default function FinanceView() {
                   <th className="num">Ставка</th>
                   <th className="num">Фрахт</th>
                   <th className="num">Простій</th>
-                  {asCustomer && <th className="num">Комісія</th>}
+                  {asCustomer && <th className="num">Плата платформи</th>}
                   {asCustomer && <th className="num">До сплати</th>}
                   <th>Оплата</th>
                   <th>Рахунки</th>
@@ -213,7 +215,7 @@ export default function FinanceView() {
                       {r.trip_status === "delivered" ? (
                         <span className="flex flex-col text-[12px]">
                           <Link href={`/cabinet/trips/${r.id}/invoice/freight`}>{asCustomer ? "на фрахт" : "рахунок"}</Link>
-                          {asCustomer && <Link href={`/cabinet/trips/${r.id}/invoice/commission`}>на комісію</Link>}
+                          {asCustomer && <Link href={`/cabinet/trips/${r.id}/invoice/commission`}>на послуги платформи</Link>}
                         </span>
                       ) : (
                         <span className="text-[12px] text-quiet">після доставки</span>

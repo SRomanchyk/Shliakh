@@ -1,12 +1,14 @@
-"""Гроші рейсу: фрахт, комісія платформи, резерв і виплата.
+"""Гроші рейсу: фрахт, плата платформи, резерв і виплата.
 
 Суми не зберігаються, а рахуються з даних рейсу: ставка частини замовлення × вага
-(фактична на вивантаженні, до того — планова) або ставка за рейс. Комісію сплачує
-замовник понад фрахт; перевізник отримує фрахт повністю.
+(фактична на вивантаженні, до того — планова) або ставка за рейс. Плату платформи сплачує
+замовник понад фрахт; перевізник отримує фрахт повністю. Плата — грн за тонну ваги рейсу
+(PLATFORM_FEE_PER_T, рішення 29.12.2026), так само й для ставки за рейс. У коді й API вона зветься
+commission (історична назва): рейси, зарезервовані до 29.12.2026, рахуються відсотком від фрахту.
 Виплата перевізнику настає, коли гроші в резерві й одержувач підписав приймання.
 Простій понад норму (trips.services.idle_time) у резерв не входить: резерв робиться до рейсу, коли
 простій невідомий. Замовник доплачує його понад резерв за рахунком на фрахт (окремий рядок);
-комісія платформи на простій не нараховується.
+плата платформи на простій не нараховується.
 Поки за рейсом відкрито спір, заморожено лише суму вимог (Trip.disputed_amount, не більше резерву),
 а не весь резерв (ПС-8). Поки виплат немає, це лише показ у «Фінансах» і рахунках.
 Точка підключення банку (ескроу) — функція reserve().
@@ -33,8 +35,8 @@ def money(v: Decimal) -> Decimal:
     return v.quantize(CENT, rounding=ROUND_HALF_UP)
 
 
-def current_percent() -> Decimal:
-    return Decimal(str(settings.PLATFORM_COMMISSION_PERCENT))
+def current_fee_per_t() -> Decimal:
+    return Decimal(str(settings.PLATFORM_FEE_PER_T))
 
 
 def payment_of(trip: Trip):
@@ -45,9 +47,10 @@ def payment_of(trip: Trip):
 
 
 def amounts(trip: Trip) -> dict:
-    """Фрахт, комісія й до сплати (total — те, що резервується); final — чи за фактичною вагою.
-    idle — оплата простою понад норму, відома на зараз (idle_final — обидва простої вже відомі);
-    її сплачують понад total, без комісії."""
+    """Фрахт, плата платформи (commission) й до сплати (total — те, що резервується); final — чи за
+    фактичною вагою. fee_per_t — ставка плати, грн/т; percent — лише в старих резервах з відсотком
+    (тоді fee_per_t — None). idle — оплата простою понад норму, відома на зараз (idle_final — обидва
+    простої вже відомі); її сплачують понад total, без плати платформи."""
     allocation = trip.allocation
     final = trip.unloaded_t is not None
     weight = trip.unloaded_t if final else trip.planned_t
@@ -57,10 +60,15 @@ def amounts(trip: Trip) -> dict:
         freight = money(allocation.rate)
         final = trip.status == Trip.Status.DELIVERED
     payment = payment_of(trip)
-    percent = payment.commission_percent if payment else current_percent()
-    commission = money(freight * percent / 100)
+    fee_per_t = percent = None
+    if payment and payment.fee_per_t is None and payment.commission_percent is not None:
+        percent = payment.commission_percent  # резерв до 29.12.2026 — за відсотком від фрахту
+        commission = money(freight * percent / 100)
+    else:
+        fee_per_t = payment.fee_per_t if payment else current_fee_per_t()
+        commission = money(fee_per_t * (weight or Decimal(0)))
     idle = idle_time(trip)
-    return {"weight_t": weight, "final": final, "freight": freight, "percent": percent,
+    return {"weight_t": weight, "final": final, "freight": freight, "fee_per_t": fee_per_t, "percent": percent,
             "commission": commission, "total": freight + commission,
             "idle_hours": idle["over_hours"], "idle": idle["amount"], "idle_final": idle["final"]}
 
@@ -138,5 +146,5 @@ def reserve(trip: Trip, user=None) -> TripPayment:
     except IntegrationError as exc:
         raise ValidationError(f"Банк не зарезервував оплату: {exc}") from exc
     return TripPayment.objects.create(
-        trip=trip, commission_percent=a["percent"], reserved_amount=a["total"], reserved_by=user,
+        trip=trip, fee_per_t=a["fee_per_t"], reserved_amount=a["total"], reserved_by=user,
     )

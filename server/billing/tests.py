@@ -61,7 +61,7 @@ class WordsTests(SimpleTestCase):
                          "Одна тисяча чотириста шістдесят чотири гривні 26 копійок")
 
 
-@override_settings(PLATFORM_COMMISSION_PERCENT="3")
+@override_settings(PLATFORM_FEE_PER_T="10")
 class InvoiceTests(TestCase):
     @classmethod
     def setUpTestData(cls):
@@ -86,6 +86,9 @@ class InvoiceTests(TestCase):
         self.assertEqual(inv["freight"].payer, self.trip.allocation.order.customer)
         self.assertEqual(inv["freight"].quantity, self.trip.unloaded_t)
         self.assertEqual(inv["commission"].total, a["commission"])
+        self.assertEqual((inv["commission"].quantity, inv["commission"].unit, inv["commission"].price),
+                         (self.trip.unloaded_t, "т", Decimal("10.00")))  # тонни × 10 грн
+        self.assertEqual(inv["commission"].total, services.money(10 * self.trip.unloaded_t))
         self.assertIsNone(inv["commission"].issuer)
         self.assertFalse(self.moving.invoices.exists())
 

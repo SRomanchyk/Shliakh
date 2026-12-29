@@ -41,7 +41,7 @@ def later(days):
     return timezone.now() + datetime.timedelta(days=days)
 
 
-@override_settings(PLATFORM_COMMISSION_PERCENT="3", MEDIA_ROOT=MEDIA, MEDIA_SERVE="django",
+@override_settings(PLATFORM_FEE_PER_T="10", MEDIA_ROOT=MEDIA, MEDIA_SERVE="django",
                    DISPUTE_RESPONSE_DAYS=3, DISPUTE_ACCEPTANCE_DAYS=5)
 class DisputeTests(TestCase):
     @classmethod

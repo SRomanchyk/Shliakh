@@ -1,4 +1,4 @@
-"""Фінанси (З-5, Р-4): фрахт, комісія 3 %, резерв і виплата перевізнику."""
+"""Фінанси (З-5, Р-4): фрахт, плата платформи 10 грн/т, резерв і виплата перевізнику."""
 
 import io
 from decimal import Decimal
@@ -9,6 +9,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from billing import services as billing
+from billing.models import TripPayment
 from orders.models import Allocation
 from trips.models import Trip
 
@@ -19,7 +20,7 @@ TERMINAL = "terminal@chzt.example"       # одержувач
 MLYN = "lab@stolychnyi-mlyn.example"     # не причетний
 
 
-@override_settings(PLATFORM_COMMISSION_PERCENT="3")
+@override_settings(PLATFORM_FEE_PER_T="10")
 class FinanceTests(TestCase):
     @classmethod
     def setUpTestData(cls):
@@ -45,12 +46,36 @@ class FinanceTests(TestCase):
         a = billing.amounts(t)
         self.assertFalse(a["final"])
         self.assertEqual(a["freight"], billing.money(rate * t.planned_t))
-        self.assertEqual(a["commission"], billing.money(a["freight"] * Decimal("0.03")))
+        self.assertEqual((a["fee_per_t"], a["percent"]), (Decimal("10"), None))
+        self.assertEqual(a["commission"], billing.money(10 * t.planned_t))
         self.assertEqual(a["total"], a["freight"] + a["commission"])
         t.unloaded_t = Decimal("24.5")
         a = billing.amounts(t)
         self.assertTrue(a["final"])
         self.assertEqual(a["freight"], billing.money(rate * Decimal("24.5")))
+        self.assertEqual(a["commission"], Decimal("245.00"))  # плата — з фактичної ваги
+
+    def test_fee_by_weight_for_per_trip_rate(self):
+        """Для ставки за рейс плата платформи теж рахується з ваги, а не з фрахту."""
+        order = self.trip.allocation.order
+        order.rate_unit = order.RateUnit.PER_TRIP
+        order.save(update_fields=["rate_unit"])
+        t = Trip.objects.get(pk=self.trip.pk)
+        a = billing.amounts(t)
+        self.assertEqual(a["freight"], billing.money(t.allocation.rate))
+        self.assertEqual(a["commission"], billing.money(10 * t.planned_t))
+
+    def test_reserve_freezes_fee_and_old_percent_reserves_unchanged(self):
+        payment = billing.reserve(self.trip)
+        self.assertEqual((payment.fee_per_t, payment.commission_percent), (Decimal("10.00"), None))
+        with self.settings(PLATFORM_FEE_PER_T="20"):  # новий тариф не чіпає зарезервований рейс
+            t = Trip.objects.get(pk=self.trip.pk)
+            self.assertEqual(billing.amounts(t)["fee_per_t"], Decimal("10.00"))
+        # резерв, зроблений до 29.12.2026, — за відсотком від фрахту
+        TripPayment.objects.filter(pk=payment.pk).update(fee_per_t=None, commission_percent=Decimal("3"))
+        a = billing.amounts(Trip.objects.get(pk=self.trip.pk))
+        self.assertEqual((a["fee_per_t"], a["percent"]), (None, Decimal("3.00")))
+        self.assertEqual(a["commission"], billing.money(a["freight"] * Decimal("0.03")))
 
     def test_reserve_only_by_customer_once(self):
         self.login(ZL)
