@@ -115,6 +115,19 @@ class ImportKatottgTests(TestCase):
         self.assertEqual(rows[5][2:], ("B", "UA80000000000000005"))
         self.assertEqual(len(list(katottg.read_official(self.write_csv(",", "cp1251")))), 6)
 
+    def test_settlement_for_demo_ignores_apostrophe_style(self):
+        """Демо «Кам'янське» (') знаходить офіційне «Кам’янське» (’) і не створює демо-набір наново."""
+        demo_before = Territory.objects.filter(is_demo=True).count()
+        katottg.import_official(Territory, [
+            ("UA12000000000090473", "Дніпропетровська", "O", None),
+            ("UA12040000000032213", "Кам’янський", "P", "UA12000000000090473"),
+            ("UA12040150000015189", "Кам’янська", "H", "UA12040000000032213"),
+            ("UA12040150010035377", "Кам’янське", "M", "UA12040150000015189"),
+        ])
+        t = katottg.settlement_for_demo(Territory, "DEMO12030101")
+        self.assertEqual(t.code, "UA12040150010035377")
+        self.assertEqual(Territory.objects.filter(is_demo=True).count(), demo_before)
+
     def test_read_official_latin_categories(self):
         """Файл від 07.07.2026 пише категорії латиницею (O, P, H, C) — ті самі записи."""
         cyr_to_lat = str.maketrans("ОРНСКВ", "OPHCKB")

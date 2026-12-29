@@ -247,9 +247,11 @@ def settlement_for_demo(Territory, demo_code):
     oblast_code = demo_code[:6]
     oblast_name = next(r[1] for r in DEMO_TERRITORIES if r[0] == oblast_code)
     if Territory.objects.filter(is_demo=False).exists():
-        for t in Territory.objects.filter(is_demo=False, name=row[1], category=row[2]):
+        # Офіційний кодифікатор пише апостроф як «’» (U+2019), демо-набір — як «'»: порівнюємо без різниці
+        names = {row[1], row[1].replace("'", "’"), row[1].replace("’", "'")}
+        for t in Territory.objects.filter(is_demo=False, name__in=names, category=row[2]):
             top = _top(t)
-            if top is not None and top.name == oblast_name:
+            if top is not None and top.name.replace("’", "'") == oblast_name.replace("’", "'"):
                 return t
     if not Territory.objects.filter(code=demo_code).exists():
         load_demo(Territory)
