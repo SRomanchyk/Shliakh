@@ -14,6 +14,8 @@ import { fmtDate, fmtDateTime, fmtNum } from "@/lib/format";
 type DPoint = {
   name: string; address: string; lat: number; lng: number; hours: string; entrance_note: string;
   contact_name: string; contact_phone: string; queue_required: boolean;
+  /** Примітка до точки саме в цьому замовленні (Д-1); у старих збережених даних її може не бути. */
+  order_note?: string;
 };
 type DTrip = {
   id: number; ttn_number: string; date: string; status: string; status_display: string; cargo: string;
@@ -111,6 +113,7 @@ function PlaceCard({ title, p }: { title: string; p: DPoint }) {
       <div className="mt-0.5 text-[16px] font-semibold">{p.name}</div>
       <div className="text-[14px]">{p.address}</div>
       {p.entrance_note && <div className="mt-1 text-[13px] text-neutral-700">{p.entrance_note}</div>}
+      {p.order_note && <div className="mt-1 text-[13px] font-semibold text-neutral-800">У цьому рейсі: {p.order_note}</div>}
       <div className="mt-1 text-[13px] text-quiet">
         Працює: {p.hours}
         {p.queue_required && " · потрібен запис у чергу"}

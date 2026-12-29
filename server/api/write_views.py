@@ -25,7 +25,6 @@ from companies import roles as perm
 from companies.models import Company
 from companies.validators import validate_scan
 from fleet.models import Driver, DriverAssignment, Tractor, Trailer, TrailerCoupling
-from points.models import Point
 from trips.models import Trip
 
 from . import access, serializers as s
@@ -271,48 +270,7 @@ def link_update(request, kind, pk):
     return _link_save(request, kind, pk)
 
 
-# --- Точки відправника й одержувача (В-1, О-1) ---------------------------------------------
-
-POINT_FIELDS = [
-    "name", "kind", "use", "address", "lat", "lng", "entrance_note", "hours", "ramps", "has_scales",
-    "scales_max_t", "contact_name", "contact_phone", "queue_required", "is_active",
-]
-
-
-def _point_company(user, wanted=None) -> Company:
-    """Своя компанія з роллю відправника чи одержувача."""
-    qs = access.companies(user).filter(models.Q(is_shipper=True) | models.Q(is_consignee=True))
-    if str(wanted or "").isdigit():
-        qs = qs.filter(pk=int(wanted))
-    company = qs.order_by("name").first()
-    if company is None:
-        raise PermissionDenied("Точки додають вантажовідправник і вантажоодержувач.")
-    return company
-
-
-def _point_save(request, pk=None):
-    access.require(request.user, perm.POINTS)
-    if pk is None:
-        obj = Point(company=_point_company(request.user, request.data.get("company")))
-    else:
-        obj = get_object_or_404(access.points(request.user), pk=pk)
-    changed = _apply(obj, request, POINT_FIELDS)
-    _save_and_log(request, obj, obj.company, created=pk is None, changed=changed, noun="точку")
-    return _done(s.PointSerializer, obj, request, created=pk is None)
-
-
-@api_view(["POST"])
-@parser_classes(PARSERS)
-@validation_errors
-def point_create(request):
-    return _point_save(request)
-
-
-@api_view(["POST"])
-@parser_classes(PARSERS)
-@validation_errors
-def point_update(request, pk):
-    return _point_save(request, pk)
+# --- Точки: спільний довідник — у point_views.py (Д-1) ---------------------------------------
 
 
 # --- Реквізити компанії (С-1) --------------------------------------------------------------

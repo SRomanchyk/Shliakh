@@ -93,7 +93,11 @@ def demo_scope():
         "tractors": Tractor.objects.filter(carrier__in=companies),
         "trailers": Trailer.objects.filter(carrier__in=companies),
         "drivers": Driver.objects.filter(carrier__in=companies),
-        "points": Point.objects.filter(company__in=companies),
+        # Спільний довідник (Д-1): точки, якими володіє демо-компанія або які вона додала без власника,
+        # крім тих, що потрібні справжнім замовленням (у них демо-компанія просто зникне з «хто додав»)
+        "points": Point.objects.filter(Q(company__in=companies) | Q(company__isnull=True, added_by__in=companies))
+        .exclude(id__in=Order.objects.exclude(id__in=orders.values("id")).values("loading_point_id"))
+        .exclude(id__in=Order.objects.exclude(id__in=orders.values("id")).values("unloading_point_id")),
         "documents": CompanyDocument.objects.filter(company__in=companies),
         "invitations": Invitation.objects.filter(company__in=companies),
         "disputes": Dispute.objects.filter(trip__in=trips),

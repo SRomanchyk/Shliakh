@@ -48,4 +48,16 @@ export const POINT_USE: Choice[] = [
   { value: "both", label: "Завантаження й вивантаження" },
 ];
 
+export const QUEUE_MODE: Choice[] = [
+  { value: "none", label: "Без черги" },
+  { value: "live", label: "Жива черга" },
+  { value: "slots", label: "Запис на час (слоти)" },
+];
+
+export const TITLE_DOC: Choice[] = [
+  { value: "ownership", label: "Право власності" },
+  { value: "lease", label: "Договір оренди" },
+  { value: "other", label: "Інший документ" },
+];
+
 export const LEGAL_FORM: Choice[] = ["ТОВ", "ФОП", "ПП", "ПСП", "ФГ", "СТОВ", "АТ", "ПрАТ", "Інше"].map((v) => ({ value: v, label: v }));

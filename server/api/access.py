@@ -15,7 +15,7 @@ from companies import roles as perm
 from companies.models import Company, Membership
 from fleet.models import Driver, DriverAssignment, Tractor, Trailer, TrailerCoupling
 from orders.models import Allocation, Offer, Order
-from points.models import Point
+from points.models import Point, points_of
 from trips.models import SiteReport, Trip
 
 CUSTOMER, CARRIER, SHIPPER, CONSIGNEE = "customer", "carrier", "shipper", "consignee"
@@ -149,10 +149,10 @@ def trailer_couplings(user) -> QuerySet[TrailerCoupling]:
     return TrailerCoupling.objects.filter(tractor__carrier_id__in=company_ids(user))
 
 
-# --- Точки: лише свої ----------------------------------------------------------------------
+# --- Точки: «мої» — власник або пов'язана компанія (спільний довідник, Д-1) ------------------
 
 def points(user) -> QuerySet[Point]:
-    return Point.objects.filter(company_id__in=company_ids(user))
+    return points_of(company_ids(user))
 
 
 # --- Замовлення й рейси: учасникам угоди ---------------------------------------------------

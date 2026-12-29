@@ -8,7 +8,7 @@ from companies import roles as perm
 from companies.models import Company, Membership
 from fleet.models import Driver, DriverAssignment, Tractor, Trailer, TrailerCoupling
 from orders.models import Allocation, Offer, Order
-from points.models import Point
+from points.models import Point, PointCorrection, Territory
 from tracking.services import VISIBLE, estimate_eta, last_position, remaining_km
 from trips.models import Dispute, SiteReport, Trip, TripEvent, carrier_rating, order_progress
 from trips.services import completion_state, idle_time, loading_delay_since
@@ -169,22 +169,120 @@ class TrailerCouplingSerializer(serializers.ModelSerializer):
 # --- Точки ---------------------------------------------------------------------------------
 
 class PointBriefSerializer(serializers.ModelSerializer):
+    verified = serializers.BooleanField(source="is_verified", read_only=True)
+
     class Meta:
         model = Point
-        fields = ["id", "name", "address", "lat", "lng", "hours"]
+        fields = ["id", "name", "address", "lat", "lng", "hours", "verified"]
+
+
+class TerritorySerializer(serializers.ModelSerializer):
+    label = serializers.CharField(read_only=True)
+    full_label = serializers.CharField(read_only=True)
+
+    class Meta:
+        model = Territory
+        fields = ["id", "code", "name", "category", "level", "label", "full_label", "is_demo"]
 
 
 class PointSerializer(serializers.ModelSerializer):
+    """Точка спільного довідника. Контекст: company_ids — компанії користувача (що можна змінювати),
+    contacts — чи показувати контакт (лише акредитованим; свої точки — завжди)."""
+
     kind_display = serializers.CharField(source="get_kind_display")
     use_display = serializers.CharField(source="get_use_display")
+    queue_mode_display = serializers.CharField(source="get_queue_mode_display", read_only=True)
+    verification_display = serializers.CharField(source="get_verification_display", read_only=True)
+    verified = serializers.BooleanField(source="is_verified", read_only=True)
+    settlement_label = serializers.SerializerMethodField()
+    oblast = serializers.SerializerMethodField()
+    owner_name = serializers.SerializerMethodField()
+    maps_url = serializers.CharField(source="google_maps_url", read_only=True)
+    has_title_doc_scan = serializers.SerializerMethodField()
+    can_edit = serializers.SerializerMethodField()
+    is_owner = serializers.SerializerMethodField()
+    is_mine = serializers.SerializerMethodField()
+    my_link = serializers.SerializerMethodField()
+    my_claim = serializers.SerializerMethodField()
+    open_corrections = serializers.SerializerMethodField()
+
+    def _ids(self):
+        ids = self.context.get("company_ids")
+        if ids is None:
+            ids = self.context["company_ids"] = access.company_ids(_user(self.context))
+        return ids
+
+    def get_settlement_label(self, obj):
+        return obj.settlement.full_label if obj.settlement_id else ""
+
+    def get_oblast(self, obj):
+        o = obj.settlement.oblast if obj.settlement_id else None
+        return {"id": o.id, "label": o.label} if o else None
+
+    def get_owner_name(self, obj):
+        return str(obj.company) if obj.company_id else ""
+
+    def get_has_title_doc_scan(self, obj):
+        return bool(obj.title_doc_scan) if self.get_is_owner(obj) else None
+
+    def get_can_edit(self, obj):
+        return obj.can_edit(self._ids())
+
+    def get_is_owner(self, obj):
+        return obj.company_id in self._ids()
+
+    def _links(self, obj):
+        return [link for link in obj.links.all() if link.company_id in self._ids()]
+
+    def get_is_mine(self, obj):
+        return self.get_is_owner(obj) or bool(self._links(obj))
+
+    def get_my_link(self, obj):
+        links = self._links(obj)
+        return links[0].source if links else None
+
+    def get_my_claim(self, obj):
+        claims = [c for c in obj.claims.all() if c.company_id in self._ids()]
+        claims.sort(key=lambda c: c.created_at, reverse=True)
+        return {"status": claims[0].status, "status_display": claims[0].get_status_display(),
+                "decision_note": claims[0].decision_note} if claims else None
+
+    def get_open_corrections(self, obj):
+        if not self.get_is_owner(obj) and not obj.can_edit(self._ids()):
+            return None
+        return sum(1 for c in obj.corrections.all() if c.status == "open")
+
+    def to_representation(self, obj):
+        data = super().to_representation(obj)
+        if not self.context.get("contacts", True) and not data["is_mine"]:
+            data["contact_name"] = data["contact_phone"] = ""
+        return data
 
     class Meta:
         model = Point
         fields = [
-            "id", "company", "name", "kind", "kind_display", "use", "use_display", "address",
-            "lat", "lng", "entrance_note", "hours", "ramps", "has_scales", "scales_max_t",
+            "id", "company", "owner_name", "added_by", "name", "kind", "kind_display", "use", "use_display",
+            "settlement", "settlement_label", "oblast", "street", "building", "address",
+            "lat", "lng", "maps_url", "entrance_note", "hours", "schedule", "throughput_per_hour",
+            "queue_mode", "queue_mode_display", "ramps", "has_scales", "scales_max_t",
             "contact_name", "contact_phone", "queue_required", "is_active",
+            "verification", "verification_display", "verified", "verified_at", "title_doc_kind",
+            "has_title_doc_scan", "can_edit", "is_owner", "is_mine", "my_link", "my_claim", "open_corrections",
         ]
+
+
+class PointCorrectionSerializer(serializers.ModelSerializer):
+    status_display = serializers.CharField(source="get_status_display", read_only=True)
+    company_name = serializers.SerializerMethodField()
+
+    def get_company_name(self, obj):
+        # Власник бачить, хто пропонує (щоб уточнити); для скарг на ТЗ правило інше — там автор прихований
+        return str(obj.company) if obj.company_id else ""
+
+    class Meta:
+        model = PointCorrection
+        fields = ["id", "point", "company_name", "text", "status", "status_display", "reply", "created_at",
+                  "resolved_at"]
 
 
 # --- Замовлення ----------------------------------------------------------------------------
@@ -311,7 +409,7 @@ class OrderListSerializer(serializers.ModelSerializer):
             "distance_km", "planned_trips", "allocated_trips", "progress", "my_roles", "carriers",
             "insured", "insured_sum", "insurer", "policy_number",
             "loading_free_hours", "loading_idle_rate", "unloading_free_hours", "unloading_idle_rate",
-            "idle_run_percent",
+            "idle_run_percent", "loading_point_note", "unloading_point_note",
         ]
 
 

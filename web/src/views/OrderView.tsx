@@ -7,6 +7,7 @@ import AssignTrip from "@/components/AssignTrip";
 import { idleTerms } from "@/components/IdleTime";
 import { cancelTerms } from "@/components/TripChanges";
 import OrderInsurance from "@/components/OrderInsurance";
+import { PointLine } from "@/components/PointBits";
 import { CarrierReviewsList, RatingBadge } from "@/components/Reviews";
 import TripsTable from "@/components/TripsTable";
 import { Badge, ControlPanel, Empty, Field, Loading, ProgressBar } from "@/components/ui";
@@ -133,12 +134,10 @@ export default function OrderView() {
             </dl>
             <dl>
               <Field label="Завантаження">
-                {o.loading_point.name}
-                <div className="text-[12px] text-quiet">{o.loading_point.address} · {o.loading_point.hours}</div>
+                <PointLine p={o.loading_point} note={o.loading_point_note} />
               </Field>
               <Field label="Вивантаження">
-                {o.unloading_point.name}
-                <div className="text-[12px] text-quiet">{o.unloading_point.address} · {o.unloading_point.hours}</div>
+                <PointLine p={o.unloading_point} note={o.unloading_point_note} />
               </Field>
               <Field label="Відстань">{o.distance_km ? `${o.distance_km} км` : ""}</Field>
               <Field label="Період завантаження">{fmtPeriod(o.date_from, o.date_to)}</Field>
