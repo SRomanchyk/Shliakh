@@ -182,8 +182,10 @@ def relink_demo(Territory, Point) -> tuple[int, int]:
     for point in Point.objects.filter(settlement__is_demo=True).select_related("settlement"):
         demo = point.settlement
         oblast = _top(demo)
-        candidates = Territory.objects.filter(is_demo=False, category=demo.category, name=demo.name)
-        matches = [t for t in candidates if _top(t) and oblast and _top(t).name == oblast.name]
+        names = {demo.name, demo.name.replace("'", "’"), demo.name.replace("’", "'")}  # апостроф «’» чи «'»
+        candidates = Territory.objects.filter(is_demo=False, category=demo.category, name__in=names)
+        matches = [t for t in candidates
+                   if _top(t) and oblast and _top(t).name.replace("’", "'") == oblast.name.replace("’", "'")]
         if len(matches) == 1:
             point.settlement = matches[0]
             point.save(update_fields=["settlement"])
