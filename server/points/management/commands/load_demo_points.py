@@ -14,6 +14,7 @@ from django.db import transaction
 from companies.models import Company
 from points.katottg import settlement_for_demo
 from points.models import Point, PointLink, Territory
+from queues import services as queue_services  # два потоки черги
 
 K, U = Point.Kind, Point.Use
 
@@ -47,6 +48,20 @@ DEMO = [
 # черга (хвиля 2): точки із записом на час, але без обов'язкового запису — тік показує чергу на завантаженні
 SLOTS_OPTIONAL = {"Тік ПСП «Нива Полтавщини», с. Мачухи"}
 
+# Два потоки черги: КХП приймає зерно за записом (слоти, обов'язково) цілодобово-вечірнім графіком точки,
+# а відвантажує борошно й зерно живою чергою вдень по буднях — свій графік і пропускна здатність.
+# Решта точок — однакові налаштування в обох потоках (як було до поділу).
+TWO_FLOWS = {
+    "Придніпровський КХП, Кременчук": {
+        "unloading": {"queue_mode": "slots", "queue_required": True, "throughput_per_hour": 6,
+                      "late_tolerance_min": 45, "schedule": {}},
+        "loading": {"queue_mode": "live", "queue_required": False, "throughput_per_hour": 3,
+                    "late_tolerance_min": 30,
+                    "schedule": {**{d: [["08:00", "18:00"]] for d in ("mon", "tue", "wed", "thu", "fri")},
+                                 "sat": [["08:00", "13:00"]], "sun": []}},
+    },
+}
+
 
 class Command(BaseCommand):
     help = "Завантажує демо-точки завантаження й вивантаження"
@@ -65,9 +80,7 @@ class Command(BaseCommand):
             point.settlement = settlement_for_demo(Territory, settlement)
             point.street, point.building = street, building
             point.lat, point.lng = Decimal(lat), Decimal(lng)
-            point.schedule, point.ramps, point.queue_required = schedule, ramps, queue
-            point.throughput_per_hour = throughput
-            point.queue_mode = Point.QueueMode.SLOTS if queue or name in SLOTS_OPTIONAL else Point.QueueMode.NONE
+            point.schedule, point.ramps = schedule, ramps
             point.has_scales, point.scales_max_t = True, 60
             point.contact_name, point.contact_phone = contact, f"+38066000{i:04d}"
             point.entrance_note = note
@@ -75,5 +88,9 @@ class Command(BaseCommand):
             point.verification = Point.Verification.VERIFIED if i % 2 else Point.Verification.UNVERIFIED
             point.full_clean()
             point.save()
+            mode = Point.QueueMode.SLOTS if queue or name in SLOTS_OPTIONAL else Point.QueueMode.NONE
+            same = {"queue_mode": mode, "queue_required": queue, "throughput_per_hour": throughput,
+                    "late_tolerance_min": 30, "schedule": {}}
+            queue_services.save_flows(point, TWO_FLOWS.get(name) or {"loading": same, "unloading": same})
             PointLink.ensure(point, owner, PointLink.Source.OWNER)
         self.stdout.write(self.style.SUCCESS(f"Точки: {len(DEMO)}"))

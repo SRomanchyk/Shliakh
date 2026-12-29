@@ -177,11 +177,22 @@ function PointCard({
       {p.entrance_note && <div className="whitespace-pre-line text-[12px] text-neutral-700">{p.entrance_note}</div>}
       <div className="flex flex-wrap gap-x-3 text-[12px]">
         {p.hours && <span>{p.hours}</span>}
-        {p.throughput_per_hour && <span>{p.throughput_per_hour} маш./год</span>}
-        {p.queue_mode !== "none" && <span>{p.queue_mode_display.toLowerCase()}</span>}
-        {p.queue_required && <span>запис у чергу обов’язковий</span>}
         <span>ваги: {p.has_scales ? `є${p.scales_max_t ? `, до ${p.scales_max_t} т` : ""}` : "немає"}</span>
       </div>
+      {/* два потоки черги: графік і черга приймання й відвантаження — окремо */}
+      {(["unloading", "loading"] as const).map((side) => {
+        const f = p.flows?.[side];
+        if (!f?.enabled) return null;
+        return (
+          <div key={side} className="text-[12px]">
+            <span className="font-semibold">{f.title}:</span> {f.hours}
+            {f.queue_mode !== "none" && ` · ${f.queue_mode_display.toLowerCase()}`}
+            {f.throughput_per_hour && ` · ${f.throughput_per_hour} маш./год`}
+            {f.queue_mode === "slots" && f.queue_required && " · запис обов’язковий"}
+            {f.paused && <span className="text-amber-800"> · зупинено: {f.pause_reason}</span>}
+          </div>
+        );
+      })}
       {(p.contact_name || p.contact_phone) && (
         <div className="text-[12px]">
           {p.contact_name}

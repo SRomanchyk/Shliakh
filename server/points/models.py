@@ -275,18 +275,13 @@ class Point(models.Model):
         "графік роботи", default=dict, blank=True, validators=[validate_schedule],
         help_text='За днями тижня: {"mon": [["08:00", "20:00"]], ...}; день без проміжків — вихідний',
     )
-    throughput_per_hour = models.PositiveSmallIntegerField(
-        "пропускна здатність, машин на годину", null=True, blank=True,
-        validators=[MinValueValidator(1), MaxValueValidator(200)],
-        help_text="Скільки машин точка обслуговує за годину (для електронної черги)",
-    )
-    queue_mode = models.CharField("режим черги", max_length=8, choices=QueueMode.choices, default=QueueMode.NONE)
+    # Черга (машин на годину, режим, обов'язковий запис) — окремо для потоків «Приймання» й «Відвантаження»:
+    # queues.PointQueueSettings (два потоки черги, рішення 29.12.2026). Тут лише QueueMode як спільний перелік.
     ramps = models.PositiveSmallIntegerField("рамп / постів", default=1)
     has_scales = models.BooleanField("є автомобільні ваги", default=True)
     scales_max_t = models.PositiveSmallIntegerField("ваги до, т", null=True, blank=True)
     contact_name = models.CharField("контактна особа", max_length=150)
     contact_phone = models.CharField("телефон", max_length=20)
-    queue_required = models.BooleanField("запис у чергу обов'язковий", default=False)
     is_active = models.BooleanField("працює", default=True)
 
     # Акредитація точки оператором

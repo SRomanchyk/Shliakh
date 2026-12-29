@@ -7,7 +7,7 @@ import { MapsLink, VerifiedBadge } from "@/components/PointBits";
 import TerritoryPicker from "@/components/TerritoryPicker";
 import { api, ApiError, withParams } from "@/lib/api";
 import { POINT_KIND, POINT_USE, QUEUE_MODE, TITLE_DOC } from "@/lib/choices";
-import type { Point, PointDuplicate, Schedule } from "@/lib/types";
+import type { Point, PointDuplicate, PointFlow, QueueSide, Schedule } from "@/lib/types";
 
 const str = (v: string | number | null | undefined) => (v == null ? "" : String(v));
 const num = (v: unknown) => (v === "" || v == null ? null : Number(String(v).replace(",", ".")));
@@ -30,8 +30,104 @@ function scheduleRows(s: Schedule | undefined): Record<Day, DayRow> {
   ) as Record<Day, DayRow>;
 }
 
+function scheduleObj(rows: Record<Day, DayRow>): Schedule {
+  return Object.fromEntries(DAYS.map(([d]) => [d, rows[d].on ? [[rows[d].from, rows[d].to]] : []])) as Schedule;
+}
+
 function scheduleJson(rows: Record<Day, DayRow>): string {
-  return JSON.stringify(Object.fromEntries(DAYS.map(([d]) => [d, rows[d].on ? [[rows[d].from, rows[d].to]] : []])));
+  return JSON.stringify(scheduleObj(rows));
+}
+
+/** Тип складу підказує призначення: порт приймає, тік відвантажує, елеватор і млин — обидва потоки. */
+const USE_BY_KIND: Record<string, string> = {
+  port: "unloading", terminal: "unloading", threshing: "loading", elevator: "both", mill: "both", warehouse: "both",
+};
+
+// --- Два потоки черги: «Приймання» (машини на вивантаження) і «Відвантаження» (під завантаження) ---
+const FLOW_SIDES: { side: QueueSide; title: string; hint: string; uses: string[] }[] = [
+  { side: "unloading", title: "Приймання", hint: "машини на вивантаження", uses: ["unloading", "both"] },
+  { side: "loading", title: "Відвантаження", hint: "машини під завантаження", uses: ["loading", "both"] },
+];
+type FlowState = { own: boolean; days: Record<Day, DayRow>; throughput: string; mode: string; required: boolean; tolerance: string };
+
+function flowState(f: PointFlow | undefined): FlowState {
+  return {
+    own: !!f?.own_schedule, days: scheduleRows(f?.own_schedule ? f.schedule : undefined),
+    throughput: str(f?.throughput_per_hour), mode: f?.queue_mode ?? "none", required: f?.queue_required ?? false,
+    tolerance: str(f?.late_tolerance_min ?? 30),
+  };
+}
+
+function flowPayload(f: FlowState) {
+  return {
+    schedule: f.own ? scheduleObj(f.days) : {}, throughput_per_hour: f.throughput, queue_mode: f.mode,
+    queue_required: f.mode === "slots" && f.required, late_tolerance_min: f.tolerance,
+  };
+}
+
+function DaysEditor({ days, onChange }: { days: Record<Day, DayRow>; onChange: (d: Day, patch: Partial<DayRow>) => void }) {
+  return (
+    <div className="flex flex-col gap-1">
+      {DAYS.map(([d, label]) => (
+        <div key={d} className="flex items-center gap-2 text-[13px]">
+          <label className="flex w-14 items-center gap-1.5">
+            <input type="checkbox" checked={days[d].on} onChange={(e) => onChange(d, { on: e.target.checked })} /> {label}
+          </label>
+          {days[d].on ? (
+            <>
+              <input className="field w-24" type="time" value={days[d].from} aria-label={`${label}: з`} onChange={(e) => onChange(d, { from: e.target.value })} />
+              —
+              <input className="field w-24" type="time" value={days[d].to === "24:00" ? "23:59" : days[d].to} aria-label={`${label}: по`}
+                onChange={(e) => onChange(d, { to: e.target.value === "23:59" ? "24:00" : e.target.value })} />
+            </>
+          ) : (
+            <span className="text-quiet">вихідний</span>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Налаштування одного потоку черги: графік (свій чи як у точки), машин на годину, режим, запис, допуск. */
+function FlowEditor({ title, hint, value, err, onChange }: {
+  title: string; hint: string; value: FlowState; err: (name: string) => string | undefined;
+  onChange: (patch: Partial<FlowState>) => void;
+}) {
+  return (
+    <fieldset className="rounded border border-line p-2">
+      <legend className="px-1 text-[13px] font-semibold">{title} <span className="font-normal text-quiet">— {hint}</span></legend>
+      <Row label="Графік">
+        <label className="flex items-center gap-1.5 pt-1">
+          <input type="checkbox" checked={value.own} onChange={(e) => onChange({ own: e.target.checked })} /> свій графік (інакше — як графік роботи точки)
+        </label>
+      </Row>
+      {value.own && (
+        <DaysEditor days={value.days} onChange={(d, patch) => onChange({ days: { ...value.days, [d]: { ...value.days[d], ...patch } } })} />
+      )}
+      {err("schedule") && <span className="text-[12px] text-red-700">{err("schedule")}</span>}
+      <Row label="Машин на годину" error={err("throughput_per_hour")} hint="Місткість слоту й орієнтовне очікування в черзі">
+        <input className="field" inputMode="numeric" maxLength={3} value={value.throughput} onChange={(e) => onChange({ throughput: e.target.value })} />
+      </Row>
+      <Row label="Режим черги" error={err("queue_mode")}>
+        <select className="field" value={value.mode} onChange={(e) => onChange({ mode: e.target.value })}>
+          {QUEUE_MODE.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+        </select>
+      </Row>
+      {value.mode === "slots" && (
+        <>
+          <Row label="Запис у чергу" hint="Без запису машина стає в живу чергу, а простій їй рахується від виклику на заїзд">
+            <label className="flex items-center gap-1.5 pt-1">
+              <input type="checkbox" checked={value.required} onChange={(e) => onChange({ required: e.target.checked })} /> обов’язковий
+            </label>
+          </Row>
+          <Row label="Допуск запізнення, хв" error={err("late_tolerance_min")}>
+            <input className="field w-20" inputMode="numeric" maxLength={3} value={value.tolerance} onChange={(e) => onChange({ tolerance: e.target.value })} />
+          </Row>
+        </>
+      )}
+    </fieldset>
+  );
 }
 
 /** В-1 / О-1 (Д-1). Точка спільного довідника: офіційна адреса за КАТОТТГ, мітка на карті,
@@ -55,12 +151,16 @@ export default function PointForm({
     name: str(item?.name), kind: str(item?.kind), use: item?.use ?? "loading",
     settlement: item?.settlement ?? null, street: str(item?.street), building: str(item?.building),
     lat: str(item?.lat), lng: str(item?.lng), entrance_note: str(item?.entrance_note),
-    throughput_per_hour: str(item?.throughput_per_hour), queue_mode: item?.queue_mode ?? "none",
     ramps: str(item?.ramps ?? 1), has_scales: item?.has_scales ?? true, scales_max_t: str(item?.scales_max_t),
     contact_name: str(item?.contact_name), contact_phone: str(item?.contact_phone),
-    queue_required: item?.queue_required ?? false, i_own: false, title_doc_kind: str(item?.title_doc_kind),
+    i_own: false, title_doc_kind: str(item?.title_doc_kind),
   });
   const [days, setDays] = useState(() => scheduleRows(item?.schedule));
+  const [flows, setFlows] = useState<Record<QueueSide, FlowState>>(() => ({
+    unloading: flowState(item?.flows?.unloading), loading: flowState(item?.flows?.loading),
+  }));
+  const setFlow = (side: QueueSide, patch: Partial<FlowState>) => setFlows((s) => ({ ...s, [side]: { ...s[side], ...patch } }));
+  const activeFlows = FLOW_SIDES.filter((x) => x.uses.includes(str(f.values.use as string)));
   const [dups, setDups] = useState<{ list: PointDuplicate[]; canConfirm: boolean } | null>(null);
   const v = f.values;
   const text = (name: string, extra: React.InputHTMLAttributes<HTMLInputElement> = {}) => (
@@ -69,7 +169,10 @@ export default function PointForm({
   const setDay = (d: Day, patch: Partial<DayRow>) => setDays((s) => ({ ...s, [d]: { ...s[d], ...patch } }));
 
   async function save(confirmNew = false) {
-    const body: FormValues = { ...v, schedule: scheduleJson(days) };
+    const body: FormValues = {
+      ...v, schedule: scheduleJson(days),
+      flows: JSON.stringify(Object.fromEntries(activeFlows.map((x) => [x.side, flowPayload(flows[x.side])]))),
+    };
     if (!item && !confirmNew) {
       // Одна точка — один склад: спершу дивимось, чи немає вже цієї адреси чи складу поруч
       try {
@@ -153,12 +256,15 @@ export default function PointForm({
         <div>
           <Row label="Назва" error={f.err("name")} hint="Як її знають водії, напр. «Тік №2, с. Мачухи»">{text("name", { maxLength: 200 })}</Row>
           <Row label="Тип" error={f.err("kind")}>
-            <select className="field" value={str(v.kind as string)} onChange={(e) => f.set("kind", e.target.value)}>
+            <select className="field" value={str(v.kind as string)} onChange={(e) => {
+              f.set("kind", e.target.value);
+              if (!item && USE_BY_KIND[e.target.value]) f.set("use", USE_BY_KIND[e.target.value]);
+            }}>
               <option value="">— оберіть —</option>
               {POINT_KIND.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
             </select>
           </Row>
-          <Row label="Призначення" error={f.err("use")}>
+          <Row label="Призначення" error={f.err("use")} hint="Визначає потоки черги: приймання, відвантаження чи обидва">
             <select className="field" value={str(v.use as string)} onChange={(e) => f.set("use", e.target.value)}>
               {POINT_USE.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
             </select>
@@ -215,42 +321,19 @@ export default function PointForm({
           </div>
           {num(v.lat) && num(v.lng) ? <MapsLink lat={str(v.lat as string)} lng={str(v.lng as string)} /> : null}
 
-          <span className="label mt-2">Графік роботи</span>
+          <span className="label mt-2">Графік роботи точки</span>
           <div className="flex flex-col gap-1">
-            {DAYS.map(([d, label]) => (
-              <div key={d} className="flex items-center gap-2 text-[13px]">
-                <label className="flex w-14 items-center gap-1.5">
-                  <input type="checkbox" checked={days[d].on} onChange={(e) => setDay(d, { on: e.target.checked })} /> {label}
-                </label>
-                {days[d].on ? (
-                  <>
-                    <input className="field w-24" type="time" value={days[d].from} aria-label={`${label}: з`} onChange={(e) => setDay(d, { from: e.target.value })} />
-                    —
-                    <input className="field w-24" type="time" value={days[d].to === "24:00" ? "23:59" : days[d].to} aria-label={`${label}: по`}
-                      onChange={(e) => setDay(d, { to: e.target.value === "23:59" ? "24:00" : e.target.value })} />
-                  </>
-                ) : (
-                  <span className="text-quiet">вихідний</span>
-                )}
-              </div>
-            ))}
+            <DaysEditor days={days} onChange={setDay} />
             <span className="text-[11px] text-quiet">Цілодобово — з 00:00 по 23:59. Перерви й сезонний режим поки пишіть у примітках.</span>
             {(f.err("schedule") || f.err("hours")) && <span className="text-[12px] text-red-700">{f.err("schedule") ?? f.err("hours")}</span>}
           </div>
 
-          <Row label="Машин на годину" error={f.err("throughput_per_hour")} hint="Скільки машин точка обслуговує за годину — для електронної черги">
-            {text("throughput_per_hour", { inputMode: "numeric", maxLength: 3 })}
-          </Row>
-          <Row label="Режим черги" error={f.err("queue_mode")}>
-            <select className="field" value={str(v.queue_mode as string)} onChange={(e) => f.set("queue_mode", e.target.value)}>
-              {QUEUE_MODE.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-            </select>
-          </Row>
-          <Row label="Запис у чергу">
-            <label className="flex items-center gap-1.5 pt-1">
-              <input type="checkbox" checked={!!v.queue_required} onChange={(e) => f.set("queue_required", e.target.checked)} /> обов’язковий
-            </label>
-          </Row>
+          <span className="label mt-2">Електронна черга</span>
+          <span className="text-[11px] text-quiet">Приймання й відвантаження — окремі черги: свій графік, пропускна здатність і режим.</span>
+          {activeFlows.map((x) => (
+            <FlowEditor key={x.side} title={x.title} hint={x.hint} value={flows[x.side]}
+              err={(name) => f.err(`flows.${x.side}.${name}`)} onChange={(patch) => setFlow(x.side, patch)} />
+          ))}
           <Row label="Рамп / постів" error={f.err("ramps")}>{text("ramps", { inputMode: "numeric", maxLength: 3 })}</Row>
           <Row label="Автомобільні ваги" error={f.err("has_scales") ?? f.err("scales_max_t")}>
             <span className="flex items-center gap-3 pt-1">

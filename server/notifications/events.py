@@ -654,12 +654,14 @@ def queue_idle_started(visit):
                      "безкоштовний час за договором.", _trip_link(t))
 
 
-def queue_paused(point, visits, paused: bool, reason: str = "", actor=None):
-    """Точка зупинила чи відновила приймання → перевізникам машин, що записані чи стоять у черзі."""
+def queue_paused(point, visits, paused: bool, reason: str = "", actor=None, flow_title: str = "Приймання"):
+    """Точка зупинила чи відновила потік черги (два потоки черги: «Приймання» / «Відвантаження») →
+    перевізникам машин, що записані чи стоять у черзі цього потоку."""
+    what = flow_title.lower()
     if paused:
-        text = f"{point.name}: приймання зупинено — {reason}. Машини лишаються в черзі."
+        text = f"{point.name}: {what} зупинено — {reason}. Машини лишаються в черзі."
     else:
-        text = f"{point.name}: приймання відновлено."
+        text = f"{point.name}: {what} відновлено."
     carriers = {v.trip.allocation.carrier_id: v.trip.allocation.carrier for v in visits}
     notify_companies(list(carriers.values()), K.TRIP_PROGRESS, text, "/cabinet/trips", exclude=actor)
 

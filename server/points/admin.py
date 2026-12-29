@@ -3,6 +3,8 @@ from django.core.exceptions import ValidationError
 from django.urls import reverse
 from django.utils import timezone
 
+from queues.models import PointQueueSettings  # два потоки черги
+
 from . import services
 from .models import Point, PointClaim, PointCorrection, PointLink, Territory
 
@@ -63,16 +65,27 @@ class PointCorrectionInline(admin.TabularInline):
         return False
 
 
+class PointQueueFlowInline(admin.StackedInline):
+    """Два потоки черги: «Приймання» й «Відвантаження» — свій графік, машин на годину, режим, запис."""
+
+    model = PointQueueSettings
+    extra = 0
+    max_num = 2
+    fields = [("side", "queue_mode", "queue_required"), ("throughput_per_hour", "late_tolerance_min"), "schedule",
+              ("paused_at", "pause_reason")]
+    verbose_name = "потік черги"
+    verbose_name_plural = "черга: приймання й відвантаження"
+
+
 @admin.register(Point)
 class PointAdmin(admin.ModelAdmin):
-    list_display = ["name", "verification", "company", "settlement", "kind", "use", "throughput_per_hour",
-                    "is_active"]
-    list_filter = ["verification", "use", "kind", "queue_mode", "has_scales", "is_active",
+    list_display = ["name", "verification", "company", "settlement", "kind", "use", "is_active"]
+    list_filter = ["verification", "use", "kind", "queue_flows__queue_mode", "has_scales", "is_active",
                    ("company", admin.EmptyFieldListFilter), "settlement__is_demo"]
     search_fields = ["name", "address", "street", "settlement__name", "company__name", "contact_name"]
     autocomplete_fields = ["company", "added_by", "settlement"]
     readonly_fields = ["address", "created_by", "verified_at", "verified_by", "created_at", "updated_at"]
-    inlines = [PointLinkInline, PointClaimInline, PointCorrectionInline]
+    inlines = [PointQueueFlowInline, PointLinkInline, PointClaimInline, PointCorrectionInline]
     actions = ["mark_verified", "mark_unverified"]
     fieldsets = [
         (None, {"fields": ["name", ("kind", "use"), "is_active"]}),
@@ -85,8 +98,7 @@ class PointAdmin(admin.ModelAdmin):
         ], "description": "Перевірте адресу за документом права власності чи оренди, мітку на карті "
                           "й контакт (зателефонувати)."}),
         ("Робота точки", {"fields": [
-            "schedule", "hours", ("throughput_per_hour", "queue_mode", "queue_required"),
-            "ramps", ("has_scales", "scales_max_t"),
+            "schedule", "hours", "ramps", ("has_scales", "scales_max_t"),
         ]}),
         ("Контакт", {"fields": [("contact_name", "contact_phone")]}),
         ("Службове", {"fields": [("created_at", "updated_at")], "classes": ["collapse"]}),

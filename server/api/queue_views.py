@@ -1,11 +1,15 @@
 """Електронна черга й слоти на точках (хвиля 2, задачі 2.2–2.5; правила — queues/services.py).
 
-Склад (відправник на завантаженні, одержувач на вивантаженні):
-- GET  queue/points/                       — мої точки з чергою й лічильниками
+Два потоки черги (рішення 29.12.2026): у точки окремі черги «Приймання» (side=unloading, машини на
+вивантаження) і «Відвантаження» (side=loading, машини під завантаження). Рядки, лічильники, зупинка й
+допуск — окремо для кожного потоку; екран складу показує обидва потоки (перемикач) з тими самими вкладками.
+
+Склад (відправник на завантаженні, одержувач на вивантаженні, власник складу — на обох потоках):
+- GET  queue/points/                       — мої точки з чергою й лічильниками (разом і за потоками)
 - GET  queue/points/<id>/?date=            — екран черги: «Їдуть до мене / У черзі / На обслуговуванні»
-- POST queue/points/<id>/pause|resume|settings — зупинити/відновити приймання, допуск запізнення
+- POST queue/points/<id>/pause|resume|settings {side} — зупинити/відновити потік, допуск запізнення
 - POST queue/visits/<id>/call|skip|serve   — викликати на заїзд («ваги 2»), пропустити, «заїхала»
-- GET  /api/reports/queue/?point=&tab=     — кожна вкладка в Excel (report_views.REPORTS)
+- GET  /api/reports/queue/?point=&tab=&side= — кожна вкладка в Excel (report_views.REPORTS)
 
 Перевізник і всі учасники рейсу:
 - GET  queue/points/<id>/slots/?date=&trip= — вільні слоти точки на дату (призначення рейсу)
@@ -14,6 +18,8 @@
 
 Видимість — як у рейсах (api/access.py): одержувач бачить машину лише після завантаження (розрив 2);
 відправник-не-замовник — лише машини, що їдуть до нього на завантаження, і свою чергу (рішення 29.12).
+Власник складу (Point.company) бачить усі машини на своїй точці, навіть якщо відправником чи одержувачем
+у замовленні вказано іншу компанію (фермер зберігає зерно на чужому елеваторі) — без сум і телефонів.
 Телефон водія складу не показуємо — лише ПІБ.
 """
 
@@ -58,10 +64,16 @@ def _unloading_at(point, prefix: str = "") -> Q:
             | Q(**{f"{prefix}unloading_point_override__isnull": True, f"{prefix}allocation__order__unloading_point": point}))
 
 
+def _is_owner(user, point: Point) -> bool:
+    return bool(point.company_id) and point.company_id in access.company_ids(user)
+
+
 def _site_trips(user, point: Point):
     """Рейси цієї точки, у яких моя компанія — склад: відправник (завантаження) чи одержувач (вивантаження,
-    лише завантажені машини)."""
+    лише завантажені машини). Власник складу — усі рейси точки (на вивантаження — так само після завантаження)."""
     ids = access.company_ids(user)
+    if _is_owner(user, point):
+        return Trip.objects.filter(_loading_at(point) | (_unloading_at(point) & access.LOADED))
     return Trip.objects.filter(
         (_loading_at(point) & Q(allocation__order__shipper_id__in=ids))
         | (_unloading_at(point) & Trip.consignee_q(ids) & access.LOADED)
@@ -73,7 +85,9 @@ def _my_point(user, pk) -> Point:
 
 
 def _sides(user, point: Point) -> set[str]:
-    """Боки точки, якими моя компанія користується як склад."""
+    """Потоки точки, якими моя компанія користується як склад; власник складу — усі потоки точки."""
+    if _is_owner(user, point):
+        return set(q.enabled_sides(point))
     comps = list(access.companies(user))
     sides = set()
     if point.for_loading and any(c.is_shipper for c in comps):
@@ -101,7 +115,8 @@ def _site_visit(user, pk) -> Visit:
     visit = get_object_or_404(
         Visit.objects.select_related("point", "trip__allocation__order", "trip__tractor", "trip__allocation__carrier"),
         Q(side=SIDE.LOADING, trip__allocation__order__shipper_id__in=ids)
-        | (Q(side=SIDE.UNLOADING) & Trip.consignee_q(ids, "trip__")),
+        | (Q(side=SIDE.UNLOADING) & Trip.consignee_q(ids, "trip__"))
+        | Q(point__company_id__in=ids),  # власник складу керує чергою на своїй точці
         pk=pk,
     )
     return visit
@@ -129,15 +144,24 @@ def _trip_cols(t: Trip) -> dict:
     }
 
 
-def _rows(user, point: Point, tab: str, day: datetime.date, now=None) -> list[dict]:
+def _coming_q(point: Point, day: datetime.date, sides) -> Q:
+    """«Їдуть до мене» за потоками: відвантаження — заплановані на день, приймання — у дорозі."""
+    cond = Q(pk__in=[])
+    if SIDE.LOADING in sides:
+        cond |= _loading_at(point) & Q(status=Trip.Status.PLANNED, date=day)
+    if SIDE.UNLOADING in sides:
+        cond |= _unloading_at(point) & Q(status=Trip.Status.IN_TRANSIT)
+    return cond
+
+
+def _rows(user, point: Point, tab: str, day: datetime.date, now=None, sides=None) -> list[dict]:
+    """Рядки вкладки за потоками sides (типово — усі потоки, які я бачу на цій точці)."""
     now = now or timezone.now()
+    sides = set(sides if sides is not None else _sides(user, point))
     trips = _site_trips(user, point).select_related(
         "allocation__order", "allocation__carrier", "tractor", "trailer", "driver")
     if tab == "coming":
-        coming = list(trips.filter(
-            (_loading_at(point) & Q(status=Trip.Status.PLANNED, date=day))
-            | (_unloading_at(point) & Q(status=Trip.Status.IN_TRANSIT))
-        ))
+        coming = list(trips.filter(_coming_q(point, day, sides)))
         visits = {(v.trip_id, v.side): v for v in Visit.objects.filter(
             trip__in=[t.id for t in coming], point=point).exclude(state=V.CANCELLED)}
         rows = []
@@ -158,12 +182,15 @@ def _rows(user, point: Point, tab: str, day: datetime.date, now=None) -> list[di
         return rows
     mine = set(trips.values_list("id", flat=True))
     if tab == "queue":
-        all_rows = q.queue_rows(point)
-        pos = q.positions(point, all_rows)
-        visits = [v for v in all_rows if v.trip_id in mine]
+        visits, pos = [], {}
+        for side in (SIDE.UNLOADING, SIDE.LOADING):
+            if side in sides:
+                all_rows = q.queue_rows(point, side)
+                pos.update(q.positions(point, side, all_rows))  # номер — у черзі свого потоку
+                visits += [v for v in all_rows if v.trip_id in mine]
     else:
         start = datetime.datetime.combine(day, datetime.time(0), tzinfo=timezone.get_current_timezone())
-        visits = list(Visit.objects.filter(point=point, trip_id__in=mine).filter(
+        visits = list(Visit.objects.filter(point=point, side__in=sides, trip_id__in=mine).filter(
             Q(state=V.SERVING) | Q(state=V.DONE, done_at__gte=start, done_at__lt=start + datetime.timedelta(days=1))
         ).select_related("trip__tractor", "trip__trailer", "trip__driver").order_by("-serving_at", "-done_at"))
         pos = {}
@@ -174,24 +201,44 @@ def _rows(user, point: Point, tab: str, day: datetime.date, now=None) -> list[di
         data = q.visit_data(v, pos.get(v.pk), now)
         rows.append({**_trip_cols(t), **{k: data[k] for k in (
             "side", "side_display", "state", "state_display", "slot_start", "slot_end", "arrived_at", "late",
-            "unbooked", "far", "distance_m", "called_at", "call_note", "skipped", "serving_at", "done_at",
+            "unbooked", "idle_from_call", "far", "distance_m", "called_at", "call_note", "skipped", "serving_at", "done_at",
             "number", "ahead", "wait_min", "on_site_min", "idle_from")},
             "visit_id": v.pk,
             "can_skip": bool(v.state == V.CALLED and v.called_at and now - v.called_at >= q.SKIP_AFTER)})
     return rows
 
 
+def _flow_info(point: Point, side: str) -> dict:
+    f = q.flow(point, side)
+    return {
+        "side": side, "title": q.FLOW_TITLES[side], "hint": q.FLOW_HINTS[side],
+        "mode": f.queue_mode, "mode_display": f.get_queue_mode_display(), "required": f.queue_required,
+        "throughput_per_hour": q.throughput(point, side), "hours": f.hours,
+        "late_tolerance_min": f.late_tolerance_min,
+        "paused": f.is_paused, "paused_at": f.paused_at, "pause_reason": f.pause_reason,
+    }
+
+
 def _point_info(user, point: Point) -> dict:
-    ps = q.point_settings(point)
+    sides = [s for s in (SIDE.UNLOADING, SIDE.LOADING) if s in _sides(user, point)]
+    flows = {s: _flow_info(point, s) for s in sides}
     return {
         "id": point.id, "name": point.name, "address": point.address, "use": point.use,
-        "mode": point.queue_mode, "mode_display": point.get_queue_mode_display(),
-        "required": point.queue_required, "throughput_per_hour": q.throughput(point),
-        "hours": point.hours, "late_tolerance_min": ps.late_tolerance_min,
-        "paused": ps.is_paused, "paused_at": ps.paused_at, "pause_reason": ps.pause_reason,
+        "is_owner": _is_owner(user, point),
         "can_manage": _can_manage_point(user, point), "can_act": access.can(user, perm.TRIPS),
-        "sides": sorted(_sides(user, point)),
+        "sides": sides, "flows": flows,
+        "paused": any(f["paused"] for f in flows.values()),
     }
+
+
+def _side_param(point: Point, user, value) -> str:
+    """Потік з запиту; не вказано, а потік у точки (для мене) один — він."""
+    sides = _sides(user, point)
+    if value in (SIDE.LOADING, SIDE.UNLOADING):
+        return value
+    if len(sides) == 1:
+        return next(iter(sides))
+    raise ValidationError("Оберіть потік: приймання чи відвантаження.")
 
 
 def _expire(point: Point) -> None:
@@ -210,15 +257,18 @@ def queue_points(request):
     for p in access.points(request.user).order_by("name"):
         if not _sides(request.user, p):
             continue
+        info = _point_info(request.user, p)
         trips = _site_trips(request.user, p)
         ids = list(trips.values_list("id", flat=True))
-        result.append({
-            **_point_info(request.user, p),
-            "coming": trips.filter((_loading_at(p) & Q(status=Trip.Status.PLANNED, date=today))
-                                   | (_unloading_at(p) & Q(status=Trip.Status.IN_TRANSIT))).count(),
-            "in_queue": Visit.objects.filter(point=p, trip_id__in=ids, state__in=Visit.IN_QUEUE).count(),
-            "serving": Visit.objects.filter(point=p, trip_id__in=ids, state=V.SERVING).count(),
-        })
+        totals = {"coming": 0, "in_queue": 0, "serving": 0}
+        for side, f in info["flows"].items():
+            f["coming"] = trips.filter(_coming_q(p, today, {side})).count()
+            visits = Visit.objects.filter(point=p, side=side, trip_id__in=ids)
+            f["in_queue"] = visits.filter(state__in=Visit.IN_QUEUE).count()
+            f["serving"] = visits.filter(state=V.SERVING).count()
+            for k in totals:
+                totals[k] += f[k]
+        result.append({**info, **totals})
     return Response(result)
 
 
@@ -242,14 +292,15 @@ def queue_point_action(request, pk, action):
     point = _my_point(request.user, pk)
     if not _can_manage_point(request.user, point):
         raise PermissionDenied("Приймання точки зупиняє власник складу (посада з правом змінювати точки).")
+    side = _side_param(point, request.user, request.data.get("side"))
     if action == "pause":
-        q.pause(point, request.data.get("reason"), request.user)
-        alerts.paused(point, True, q.point_settings(point).pause_reason, request.user)
+        q.pause(point, side, request.data.get("reason"), request.user)
+        alerts.paused(point, side, True, q.flow(point, side).pause_reason, request.user)
     elif action == "resume":
-        q.resume(point, request.user)
-        alerts.paused(point, False, actor=request.user)
+        q.resume(point, side, request.user)
+        alerts.paused(point, side, False, actor=request.user)
     elif action == "settings":
-        q.set_tolerance(point, request.data.get("late_tolerance_min"))
+        q.set_tolerance(point, side, request.data.get("late_tolerance_min"))
     else:
         return Response({"detail": "Невідома дія."}, status=404)
     return Response(_point_info(request.user, point))
@@ -268,7 +319,7 @@ def visit_action(request, pk, action):
         q.serve(visit, request.user)
     else:
         return Response({"detail": "Невідома дія."}, status=404)
-    return Response(q.visit_data(visit, q.positions(visit.point).get(visit.pk)))
+    return Response(q.visit_data(visit, q.position_of(visit)))
 
 
 # --- Слоти й черга рейсу --------------------------------------------------------------------------------
@@ -285,16 +336,19 @@ def point_slots(request, pk):
     trip = None
     if request.query_params.get("trip"):
         trip = access.trips(request.user).filter(pk=request.query_params["trip"]).first()
+    # потік: ?side=; за рейсом — його бік у цій точці; типово — відвантаження (призначення рейсу)
+    side = request.query_params.get("side")
     exclude = None
     if trip is not None:
-        side = SIDE.LOADING if trip.order.loading_point_id == point.pk else SIDE.UNLOADING
+        side = SIDE.LOADING if trip.cur_loading_point.pk == point.pk else SIDE.UNLOADING
         exclude = q.visit_of(trip, side)
+    if side not in (SIDE.LOADING, SIDE.UNLOADING):
+        side = SIDE.LOADING
     day = _day(request.query_params.get("date"))
     return Response({
-        "point": {"id": point.id, "name": point.name, "mode": point.queue_mode, "required": point.queue_required,
-                  "hours": point.hours, "throughput_per_hour": q.throughput(point)},
+        "point": q.flow_brief(point, side),
         "date": day,
-        "slots": _slots_json(q.free_slots(point, day, exclude=exclude)) if q.is_slots(point) else [],
+        "slots": _slots_json(q.free_slots(point, side, day, exclude=exclude)) if q.is_slots(point, side) else [],
     })
 
 
@@ -303,7 +357,7 @@ def _can_book(user, trip: Trip, roles: set[str], side: str) -> str | None:
     if not access.can(user, perm.TRIPS) or access.blocked_company(user) is not None:
         return None
     point = q.side_point(trip, side)
-    if not q.is_slots(point):
+    if not q.is_slots(point, side):
         return None
     status_ok = trip.status == (Trip.Status.PLANNED if side == SIDE.LOADING else Trip.Status.IN_TRANSIT)
     if not status_ok:
@@ -345,8 +399,7 @@ def trip_queue(request, pk):
         who = _can_book(request.user, trip, roles, side)
         v = visits.get(side)
         entry = {
-            "point": {"id": point.id, "name": point.name, "mode": point.queue_mode,
-                      "mode_display": point.get_queue_mode_display(), "required": point.queue_required},
+            "point": q.flow_brief(point, side),
             "visit": v, "can_book": who, "slots": [], "suggestion": None,
         }
         if who:
@@ -357,11 +410,11 @@ def trip_queue(request, pk):
                 d0 = timezone.localtime(max(eta, timezone.now())).date()
                 days = [d0, d0 + datetime.timedelta(days=1)]
                 exclude = q.visit_of(trip, side)
-                sug = q.suggest_slot(point, eta, exclude=exclude)
+                sug = q.suggest_slot(point, side, eta, exclude=exclude)
                 if sug:
                     entry["suggestion"] = {"start": _iso(sug[0]), "end": _iso(sug[1])}
             exclude = q.visit_of(trip, side)
-            entry["slots"] = [s for d in days for s in _slots_json(q.free_slots(point, d, exclude=exclude))]
+            entry["slots"] = [s for d in days for s in _slots_json(q.free_slots(point, side, d, exclude=exclude))]
         result["sides"][side] = entry
     return Response(result)
 
@@ -388,7 +441,8 @@ def trip_queue_book(request, pk):
 # --- Excel: кожна вкладка екрана черги -------------------------------------------------------------------
 
 def queue_report(request) -> Export:
-    """Черга точки: ?point=<id>&tab=coming|queue|serving&date=РРРР-ММ-ДД (як на екрані)."""
+    """Черга точки: ?point=<id>&tab=coming|queue|serving&date=РРРР-ММ-ДД&side=loading|unloading (як на екрані;
+    без side — обидва потоки, стовпчик «Потік»)."""
     from rest_framework.exceptions import ValidationError as BadRequest
 
     params = request.query_params
@@ -400,8 +454,11 @@ def queue_report(request) -> Export:
         raise PermissionDenied("Черга точки — для складу: вантажовідправника чи вантажоодержувача.")
     tabs = [params.get("tab")] if params.get("tab") in TABS else list(TABS)
     day = _day(params.get("date"))
+    sides = _sides(request.user, point)
+    if params.get("side") in sides:
+        sides = {params["side"]}
     cols = [
-        Col("Вкладка", width=16), Col("Бік", width=14), Col("№ у черзі", INT), Col("ТТН", width=16),
+        Col("Вкладка", width=16), Col("Потік", width=14), Col("№ у черзі", INT), Col("ТТН", width=16),
         Col("Дата рейсу", DATE), Col("Вантаж"), Col("Тягач", width=11), Col("Причіп", width=11),
         Col("Водій", width=24), Col("Перевізник", width=24), Col("План, т", TONNES), Col("Завантажено, т", TONNES),
         Col("Стан", width=18), Col("Слот з", DATETIME), Col("Слот до", DATETIME), Col("Очікуване прибуття", DATETIME),
@@ -417,7 +474,7 @@ def queue_report(request) -> Export:
         if r.get("late"):
             m.append("запізнився понад допуск")
         if r.get("unbooked"):
-            m.append("без запису")
+            m.append("без запису" + (" (простій від виклику)" if r.get("idle_from_call") else ""))
         if r.get("skipped"):
             m.append(f"пропущено {r['skipped']} раз(и)")
         if r.get("incident"):
@@ -426,8 +483,8 @@ def queue_report(request) -> Export:
 
     def rows():
         for tab in tabs:
-            for r in _rows(request.user, point, tab, day):
-                yield [TAB_TITLES[tab], r["side_display"], r.get("number") or None, r["ttn_number"], r["date"],
+            for r in _rows(request.user, point, tab, day, sides=sides):
+                yield [TAB_TITLES[tab], q.FLOW_TITLES[r["side"]], r.get("number") or None, r["ttn_number"], r["date"],
                        r["cargo"], r["tractor"], r["trailer"], r["driver"], r["carrier"], r["planned_t"],
                        r["loaded_t"], r["state_display"], r.get("slot_start"), r.get("slot_end"), r.get("eta"),
                        r.get("arrived_at"), r.get("called_at"), r.get("call_note", ""), r.get("serving_at"),

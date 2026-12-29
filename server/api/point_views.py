@@ -27,6 +27,7 @@ from companies import roles as perm
 from companies.models import Company
 from points import services as point_services
 from points.models import Point, PointClaim, PointCorrection, PointLink, Territory, find_duplicates
+from queues import services as queue_services  # два потоки черги
 
 from . import access, serializers as s
 from .actions import validation_errors
@@ -35,9 +36,11 @@ from .write_views import PARSERS, TRUE, _apply, _changes_text
 
 POINT_FIELDS = [
     "name", "kind", "use", "street", "building", "lat", "lng", "entrance_note", "hours", "schedule",
-    "throughput_per_hour", "queue_mode", "ramps", "has_scales", "scales_max_t", "contact_name", "contact_phone",
-    "queue_required", "is_active", "title_doc_kind",
+    "ramps", "has_scales", "scales_max_t", "contact_name", "contact_phone", "is_active", "title_doc_kind",
 ]
+# Два потоки черги: налаштування черги — у полі flows {"unloading": {...}, "loading": {...}} (queues.services).
+# Старі плоскі поля (одним набором для обох потоків) ще приймаються — для сумісності.
+LEGACY_QUEUE_FIELDS = ("throughput_per_hour", "queue_mode", "queue_required")
 CATALOG_LIMIT = 100
 NOT_EDITABLE = ("Змінює точку лише власник складу або оператор платформи. "
                 "Натисніть «Запропонувати виправлення» — власник побачить вашу пропозицію.")
@@ -45,7 +48,7 @@ NOT_EDITABLE = ("Змінює точку лише власник складу а
 
 def _with_relations(qs):
     return qs.select_related("settlement__parent__parent__parent", "company").prefetch_related(
-        "links", "claims", Prefetch("corrections", queryset=PointCorrection.objects.only("id", "point_id", "status")),
+        "links", "claims", "queue_flows", Prefetch("corrections", queryset=PointCorrection.objects.only("id", "point_id", "status")),
     )
 
 
@@ -168,7 +171,24 @@ def territories(request):
 
 # --- Додати й змінити ------------------------------------------------------------------------
 
+def _flows_data(data):
+    """Потоки черги з запиту: JSON-рядок (форма з файлом) чи об'єкт; або старі плоскі поля → обидва потоки."""
+    if "flows" in data:
+        value = data.get("flows")
+        if isinstance(value, str):
+            try:
+                value = json.loads(value) if value.strip() else {}
+            except ValueError:
+                raise ValidationError({"flows": "Налаштування черги не прочитано. Заповніть їх ще раз."}) from None
+        return value if isinstance(value, dict) else {}
+    legacy = {k: data.get(k) for k in LEGACY_QUEUE_FIELDS if k in data}
+    if legacy:
+        return {side: dict(legacy) for side in ("loading", "unloading")}
+    return {}
+
+
 def _apply_point(point, request):
+    """Поля точки й потоки черги з запиту. Повертає (що змінилося, чи змінено адресу, потоки до збереження)."""
     data = request.data
     before_address = {f: getattr(point, f if f != "settlement" else "settlement_id") for f in Point.ADDRESS_FIELDS}
     changed = []
@@ -185,12 +205,18 @@ def _apply_point(point, request):
                           normalize={"schedule": _parse_schedule})
     except ValidationError as e:
         errors.update(e.message_dict if hasattr(e, "error_dict") else {"__all__": e.messages})
+    flows = []
+    try:
+        flow_changes, flows = queue_services.prepare_flows(point, _flows_data(data))
+        changed += flow_changes
+    except ValidationError as e:
+        errors.update(e.message_dict if hasattr(e, "error_dict") else {"flows": e.messages})
     if errors:
         raise ValidationError(errors)
     address_changed = any(
         getattr(point, f if f != "settlement" else "settlement_id") != before_address[f] for f in Point.ADDRESS_FIELDS
     )
-    return changed, address_changed
+    return changed, address_changed, flows
 
 
 @api_view(["POST"])
@@ -203,7 +229,7 @@ def point_create(request):
     i_own = str(request.data.get("i_own", "")).lower() in TRUE
     if i_own:
         point.company = company
-    _apply_point(point, request)
+    _, _, flows = _apply_point(point, request)
 
     found = find_duplicates(settlement_id=point.settlement_id, street=point.street, building=point.building,
                             lat=point.lat, lng=point.lng)
@@ -218,6 +244,7 @@ def point_create(request):
 
     with transaction.atomic():
         point.save()
+        queue_services.commit_flows(point, flows)
         PointLink.ensure(point, company, PointLink.Source.OWNER if i_own else PointLink.Source.ADDED)
         log(request.user, "created", point, f"Додано точку: {point}" + (" (наш склад)" if i_own else ""),
             company=company)
@@ -236,12 +263,13 @@ def point_update(request, pk):
         raise PermissionDenied(NOT_EDITABLE)
     company = Company.objects.get(pk=point.company_id or point.added_by_id)
     access.require_not_blocked(company)
-    changed, address_changed = _apply_point(point, request)
+    changed, address_changed, flows = _apply_point(point, request)
     if address_changed and point.is_verified:
         point_services.unverify(point, reason="Адресу чи мітку змінено — потрібна нова перевірка оператором.")
         changed.append("перевірку знято")
     with transaction.atomic():
         point.save()
+        queue_services.commit_flows(point, flows)
         if changed:
             log(request.user, "changed", point, f"Точку {point}. {_changes_text(point, changed)}", company=company)
     data = s.PointSerializer(_with_relations(Point.objects.all()).get(pk=point.pk), context=_context(request)).data

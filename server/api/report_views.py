@@ -107,6 +107,7 @@ def trips_report(request) -> Export:
     # ті самі рейси, що на екрані: «Рейси» — робочі, ?scope=shipped — історія відправника «Відвантажено»
     scope = access.shipped_trips if request.query_params.get("scope") == "shipped" else access.working_trips
     qs = filter_trips(scope(user), request.query_params, user).select_related(*TRIP_RELATED)
+    qs = qs.prefetch_related("queue_visits")  # черга: простій від слоту чи виклику без запиту на рейс
     qs = qs.order_by("-date", "ttn_number")
     money = _sees_money(user)
     cols = [
@@ -429,20 +430,37 @@ def counterparties_report(request) -> Export:
 
 # --- Точки ----------------------------------------------------------------------------------------
 
+def _flow_text(p, side: str) -> str:
+    """Два потоки черги: «Слоти, запис обов'язковий, 6 маш./год; Пн–Пт 08:00–20:00» або «немає»."""
+    from queues import services as queue_services
+
+    if not queue_services.flow_enabled(p, side):
+        return "немає"
+    f = queue_services.flow(p, side)
+    parts = [f.get_queue_mode_display()]
+    if f.queue_mode == "slots" and f.queue_required:
+        parts.append("запис обов'язковий")
+    if f.throughput_per_hour:
+        parts.append(f"{f.throughput_per_hour} маш./год")
+    return ", ".join(parts) + f"; {f.hours}"
+
+
 def points_report(request) -> Export:
-    """«Мої точки»: склади, елеватори, токи моєї компанії з графіком роботи й контактом."""
-    qs = access.points(request.user).order_by("name", "id")
+    """«Мої точки»: склади, елеватори, токи моєї компанії з графіком роботи, чергою потоків і контактом."""
+    qs = access.points(request.user).prefetch_related("queue_flows").order_by("name", "id")
     cols = [
         Col("Назва", width=28), Col("Тип", width=12), Col("Призначення", width=16), Col("Адреса", width=40),
         Col("Широта", DECIMAL), Col("Довгота", DECIMAL), Col("Години роботи", width=20), Col("Рамп / постів", INT),
         Col("Є ваги", width=7), Col("Ваги до, т", INT), Col("Контактна особа", width=22), Col("Телефон", width=14),
-        Col("Запис у чергу обов'язковий", width=10), Col("Працює", width=8), Col("Як заїхати", width=30),
+        Col("Черга: приймання", width=30), Col("Черга: відвантаження", width=30),  # два потоки черги
+        Col("Працює", width=8), Col("Як заїхати", width=30),
     ]
 
     def rows():
         for p in qs.iterator(chunk_size=CHUNK):
             yield [p.name, p.get_kind_display(), p.get_use_display(), p.address, p.lat, p.lng, p.hours, p.ramps,
-                   p.has_scales, p.scales_max_t, p.contact_name, p.contact_phone, p.queue_required, p.is_active,
+                   p.has_scales, p.scales_max_t, p.contact_name, p.contact_phone,
+                   _flow_text(p, "unloading"), _flow_text(p, "loading"), p.is_active,
                    p.entrance_note]
 
     return Export("tochky", [Sheet("Точки", cols, rows())])

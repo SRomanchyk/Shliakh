@@ -125,11 +125,12 @@ def _access(token: str, request=None) -> DriverAccess:
     return acc
 
 
-def _point(p, order_note=""):
+def _point(p, side, order_note=""):
+    f = queue_services.flow(p, side)  # два потоки черги: години й запис — потоку, до якого їде водій
     return {
-        "name": p.name, "address": p.address, "lat": p.lat, "lng": p.lng, "hours": p.hours,
+        "name": p.name, "address": p.address, "lat": p.lat, "lng": p.lng, "hours": f.hours,
         "entrance_note": p.entrance_note, "contact_name": p.contact_name, "contact_phone": p.contact_phone,
-        "queue_required": p.queue_required,
+        "queue_required": f.queue_required and f.queue_mode == "slots",
         "order_note": order_note,  # примітка до точки саме в цьому замовленні (Д-1)
     }
 
@@ -143,8 +144,8 @@ def _trip(t: Trip) -> dict:
         "id": t.id, "ttn_number": t.ttn_number, "date": t.date, "status": t.status,
         "status_display": t.get_status_display(), "cargo": o.cargo_name, "planned_t": t.planned_t,
         "loaded_t": t.loaded_t, "unloaded_t": t.unloaded_t, "tractor": t.tractor.plate,
-        "trailer": t.trailer.plate if t.trailer else None, "from": _point(t.cur_loading_point, t.cur_loading_note),
-        "to": _point(t.cur_unloading_point, t.cur_unloading_note), "eta": eta, "distance_km": o.distance_km,
+        "trailer": t.trailer.plate if t.trailer else None, "from": _point(t.cur_loading_point, "loading", t.cur_loading_note),
+        "to": _point(t.cur_unloading_point, "unloading", t.cur_unloading_note), "eta": eta, "distance_km": o.distance_km,
         "customer": str(o.customer), "consignee": str(t.cur_consignee),
         "signed_driver_at": t.signed_driver_at, "ttn_fixed": t.ttn_data is not None,
         "incident_since": t.incident_since,

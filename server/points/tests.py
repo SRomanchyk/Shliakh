@@ -249,9 +249,14 @@ class PointValidationTests(TestCase):
         self.assertEqual(schedule_text(week), "Пн–Пт 08:00–20:00; Сб 08:00–14:00; Нд — вихідний")
 
     def test_throughput_limits(self):
+        # два потоки черги: машин на годину — у потоці черги точки (queues.PointQueueSettings)
+        from queues.models import PointQueueSettings
+
+        p = point(None)
         with self.assertRaises(ValidationError):
-            point(None, throughput_per_hour=0).full_clean()
-        point(None, throughput_per_hour=6, queue_mode=Point.QueueMode.SLOTS).full_clean()
+            PointQueueSettings(point=p, side="loading", throughput_per_hour=0).full_clean(exclude=["point"])
+        PointQueueSettings(point=p, side="loading", throughput_per_hour=6,
+                           queue_mode=Point.QueueMode.SLOTS).full_clean(exclude=["point"])
 
     def test_google_maps_url(self):
         p = point(None, lat="49.610100", lng="34.586200")
@@ -357,7 +362,8 @@ class PointAdminTests(TestCase):
         self.assertTrue(Point.objects.filter(verification="verified").exists())
         self.assertTrue(Point.objects.filter(verification="unverified").exists())
         self.assertTrue(all(p.links.filter(company=p.company).exists() for p in Point.objects.all()))
-        self.assertTrue(all(p.throughput_per_hour for p in Point.objects.all()))
+        self.assertTrue(all(f.throughput_per_hour for p in Point.objects.all() for f in p.queue_flows.all()))
+        self.assertEqual(sum(p.queue_flows.count() for p in Point.objects.all()), 12)  # по два потоки
         call_command("load_demo_points", stdout=StringIO())
         self.assertEqual(Point.objects.count(), 6)
 

@@ -3,19 +3,23 @@
 Тут лише правила й зміна станів; сповіщення — queues/alerts.py, викликає їх шар API й таймери ПІСЛЯ дії.
 
 Головне:
-- Слоти — годинні вікна в межах графіка точки (Point.schedule; графік не задано — цілодобово). У вікні
-  стільки місць, скільки машин точка пропускає за годину (Point.throughput_per_hour).
+- Два потоки черги: у точки окремі «Приймання» (бік рейсу «вивантаження») і «Відвантаження» (бік
+  «завантаження») — queues.PointQueueSettings. Усе нижче рахується в межах свого потоку (side).
+- Слоти — годинні вікна в межах графіка потоку (не задано — графік точки; і його немає — цілодобово).
+  У вікні стільки місць, скільки машин потік пропускає за годину.
 - Слот завантаження бронює перевізник при призначенні рейсу (лише на дату рейсу); у точці з обов'язковим
   записом рейс без слоту не призначається. Слот вивантаження система пропонує сама після «Завантажено»
   (найближчий вільний після ETA), диспетчер підтверджує одним натиском або обирає інший.
 - «Я на місці» (arrive_loading / arrive_unloading) реєструє машину в черзі. Черговість — за часом прибуття;
   хто приїхав раніше свого слоту, стоїть так, ніби приїхав на початок слоту.
-- Запізнився понад допуск — слот згорає, машина в живій черзі; простій — від виклику на заїзд (таблиця 1.5).
+- Запізнився понад допуск чи приїхав без запису в потік з обов'язковим записом — жива черга; простій — від
+  виклику на заїзд (таблиця 1.5, Visit.idle_from_call).
 - Таймери (нагадування, «не з'явився», простій почався) — run_timers(): Celery-задача queues.tasks і
   команда `manage.py queue_timers`.
 """
 
 import datetime
+import json
 import math
 
 from django.conf import settings
@@ -52,29 +56,160 @@ def default_throughput() -> int:
     return int(getattr(settings, "QUEUE_DEFAULT_THROUGHPUT", 4))
 
 
-def throughput(point: Point) -> int:
-    return point.throughput_per_hour or default_throughput()
+# --- Потоки черги точки (два потоки черги) --------------------------------------------------------------
+# side — бік рейсу (Visit.Side): "loading" → потік «Відвантаження», "unloading" → потік «Приймання».
+
+FLOW_TITLES = {SIDE.LOADING: "Відвантаження", SIDE.UNLOADING: "Приймання"}
+FLOW_HINTS = {SIDE.LOADING: "машини під завантаження", SIDE.UNLOADING: "машини на вивантаження"}
 
 
-def point_settings(point: Point) -> PointQueueSettings:
-    """Налаштування черги точки; немає запису — типові (допуск 30 хв, приймання йде)."""
-    cached = getattr(point, "_queue_settings", None)
+def flow_enabled(point: Point, side: str) -> bool:
+    """Чи є в точці цей потік — за призначенням точки (порт лише приймає, тік лише відвантажує)."""
+    return point.for_loading if side == SIDE.LOADING else point.for_unloading
+
+
+def enabled_sides(point: Point) -> list[str]:
+    return [s for s in (SIDE.UNLOADING, SIDE.LOADING) if flow_enabled(point, s)]
+
+
+def flows_of(point: Point) -> dict[str, PointQueueSettings]:
+    """Обидва потоки точки (без запису — типові: без черги, допуск 30 хв). Один запит на точку;
+    prefetch_related("queue_flows") використовується, якщо є."""
+    cached = getattr(point, "_queue_flows", None)
     if cached is not None:
         return cached
-    try:
-        ps = point.queue_settings
-    except PointQueueSettings.DoesNotExist:
-        ps = PointQueueSettings(point=point)
-    point._queue_settings = ps
-    return ps
+    prefetched = getattr(point, "_prefetched_objects_cache", {}).get("queue_flows")
+    rows = list(prefetched) if prefetched is not None else (
+        list(PointQueueSettings.objects.filter(point=point)) if point.pk else [])
+    result = {f.side: f for f in rows}
+    for side in (SIDE.LOADING, SIDE.UNLOADING):
+        if side not in result:
+            result[side] = PointQueueSettings(point=point, side=side)
+        result[side].point = point  # той самий об'єкт точки — без зайвих запитів
+    point._queue_flows = result
+    return result
 
 
-def tolerance(point: Point) -> datetime.timedelta:
-    return datetime.timedelta(minutes=point_settings(point).late_tolerance_min)
+def flow(point: Point, side: str) -> PointQueueSettings:
+    return flows_of(point)[side]
 
 
-def is_slots(point: Point) -> bool:
-    return point.queue_mode == SLOTS
+def point_settings(point: Point, side: str) -> PointQueueSettings:
+    """Сумісна назва: налаштування потоку черги точки."""
+    return flow(point, side)
+
+
+def throughput(point: Point, side: str) -> int:
+    return flow(point, side).throughput_per_hour or default_throughput()
+
+
+def tolerance(point: Point, side: str) -> datetime.timedelta:
+    return datetime.timedelta(minutes=flow(point, side).late_tolerance_min)
+
+
+def is_slots(point: Point, side: str) -> bool:
+    return flow(point, side).queue_mode == SLOTS
+
+
+def flow_brief(point: Point, side: str) -> dict:
+    """Коротко про потік для екранів рейсу й водія: режим, обов'язковість, години."""
+    f = flow(point, side)
+    return {"id": point.id, "name": point.name, "side": side, "flow": FLOW_TITLES[side],
+            "mode": f.queue_mode, "mode_display": f.get_queue_mode_display(), "required": f.queue_required,
+            "hours": f.hours, "throughput_per_hour": throughput(point, side)}
+
+
+def flow_public(point: Point, side: str) -> dict:
+    """Потік для картки точки (довідник): бачать усі; зупинку — щоб перевізник знав про неї наперед."""
+    f = flow(point, side)
+    return {"side": side, "title": FLOW_TITLES[side], "hint": FLOW_HINTS[side], "enabled": flow_enabled(point, side),
+            "schedule": f.schedule, "own_schedule": bool(f.schedule), "hours": f.hours,
+            "throughput_per_hour": f.throughput_per_hour, "queue_mode": f.queue_mode,
+            "queue_mode_display": f.get_queue_mode_display(), "queue_required": f.queue_required,
+            "late_tolerance_min": f.late_tolerance_min, "paused": f.is_paused, "pause_reason": f.pause_reason}
+
+
+FLOW_FIELDS = ("schedule", "throughput_per_hour", "queue_mode", "queue_required", "late_tolerance_min")
+
+
+def flow_values(data) -> dict:
+    """Значення потоку з форми: порожні рядки → None/{}; галочки — як "true"/"1"/True."""
+    result = {}
+    for name in FLOW_FIELDS:
+        if name not in data:
+            continue
+        v = data[name]
+        if name == "schedule":
+            if isinstance(v, str):
+                try:
+                    v = json.loads(v) if v.strip() else {}
+                except ValueError:
+                    raise ValidationError({"schedule": "Графік не прочитано. Заповніть дні тижня ще раз."}) from None
+            v = v or {}
+        elif name == "queue_required":
+            v = v is True or str(v).lower() in ("1", "true", "yes", "on", "так")
+        elif name in ("throughput_per_hour", "late_tolerance_min"):
+            v = None if v in (None, "") else v
+            if v is not None:
+                try:
+                    v = int(str(v).strip())
+                except ValueError:
+                    raise ValidationError({name: "Введіть ціле число."}) from None
+            elif name == "late_tolerance_min":
+                v = PointQueueSettings._meta.get_field(name).default
+        result[name] = v
+    return result
+
+
+def prepare_flows(point: Point, flows: dict) -> tuple[list[str], list[PointQueueSettings]]:
+    """Перевірити налаштування потоків з картки точки: {"loading": {...}, "unloading": {...}}.
+    Нічого не зберігає (нова точка ще без id). Помилки — ValidationError з ключами "flows.<side>.<поле>".
+    Повертає (що змінилося — для журналу, потоки до збереження) → commit_flows після point.save()."""
+    errors, changed, to_save = {}, [], []
+    point.__dict__.pop("_queue_flows", None)
+    current = flows_of(point)
+    for side, data in (flows or {}).items():
+        if side not in (SIDE.LOADING, SIDE.UNLOADING) or not isinstance(data, dict):
+            continue
+        f = current[side]
+        try:
+            values = flow_values(data)
+        except ValidationError as e:
+            errors.update({f"flows.{side}.{k}": v for k, v in e.message_dict.items()})
+            continue
+        mode = values.get("queue_mode", f.queue_mode)
+        if mode != SLOTS:
+            values["queue_required"] = False  # обов'язковим буває лише запис на час (слоти)
+        diff = [k for k, v in values.items() if getattr(f, k) != v]
+        for k, v in values.items():
+            setattr(f, k, v)
+        try:
+            f.full_clean(exclude=["point"], validate_unique=False, validate_constraints=False)
+        except ValidationError as e:
+            errors.update({f"flows.{side}.{k}": v for k, v in e.message_dict.items()})
+            continue
+        if diff or f.pk is None:
+            to_save.append(f)
+        if diff:
+            changed.append(f"черга «{FLOW_TITLES[side].lower()}»")
+    if errors:
+        point.__dict__.pop("_queue_flows", None)
+        raise ValidationError(errors)
+    return changed, to_save
+
+
+def commit_flows(point: Point, to_save: list[PointQueueSettings]) -> None:
+    for f in to_save:
+        f.point = point
+        f.save()
+    point.__dict__.pop("_queue_flows", None)
+
+
+def save_flows(point: Point, flows: dict) -> list[str]:
+    """Точка вже збережена: перевірити й одразу зберегти потоки."""
+    changed, to_save = prepare_flows(point, flows)
+    commit_flows(point, to_save)
+    return changed
 
 
 def side_point(trip: Trip, side: str) -> Point:
@@ -124,10 +259,11 @@ def _journal(trip: Trip, text: str, user=None, at=None) -> None:
 
 # --- Графік і слоти --------------------------------------------------------------------------------
 
-def windows(point: Point, day: datetime.date) -> list[tuple[datetime.datetime, datetime.datetime]]:
-    """Годинні вікна дня за графіком точки. Графік не задано — цілодобово; день без проміжків — вихідний."""
+def windows(point: Point, side: str, day: datetime.date) -> list[tuple[datetime.datetime, datetime.datetime]]:
+    """Годинні вікна дня за графіком потоку (не задано — графіком точки; і його немає — цілодобово);
+    день без проміжків — вихідний."""
     tz = timezone.get_current_timezone()
-    schedule = point.schedule or {}
+    schedule = flow(point, side).effective_schedule
     spans = schedule.get(DAYS[day.weekday()], []) if schedule else [["00:00", "24:00"]]
     result = []
     for a, b in spans:
@@ -144,18 +280,19 @@ def windows(point: Point, day: datetime.date) -> list[tuple[datetime.datetime, d
     return result
 
 
-def free_slots(point: Point, day: datetime.date, *, exclude: Visit | None = None, now=None) -> list[dict]:
-    """Вікна дня з кількістю вільних місць. Минулі вікна не показуємо."""
+def free_slots(point: Point, side: str, day: datetime.date, *, exclude: Visit | None = None,
+               now=None) -> list[dict]:
+    """Вікна дня потоку з кількістю вільних місць (місткість — у межах свого потоку). Минулі вікна не показуємо."""
     now = now or timezone.now()
-    wins = [w for w in windows(point, day) if w[1] > now]
+    wins = [w for w in windows(point, side, day) if w[1] > now]
     if not wins:
         return []
-    taken = Visit.objects.filter(point=point, state__in=Visit.HOLDS_SLOT,
+    taken = Visit.objects.filter(point=point, side=side, state__in=Visit.HOLDS_SLOT,
                                  slot_start__gte=wins[0][0], slot_start__lt=wins[-1][1])
     if exclude is not None and exclude.pk:
         taken = taken.exclude(pk=exclude.pk)
     starts = list(taken.values_list("slot_start", flat=True))
-    cap = throughput(point)
+    cap = throughput(point, side)
     result = []
     for a, b in wins:
         n = sum(1 for s in starts if a <= s < b)
@@ -179,22 +316,22 @@ def _parse_start(value) -> datetime.datetime:
     return dt
 
 
-def _window_for(point: Point, start: datetime.datetime):
+def _window_for(point: Point, side: str, start: datetime.datetime):
     local = _local(start)
-    for a, b in windows(point, local.date()):
+    for a, b in windows(point, side, local.date()):
         if a == local:
             return a, b
-    raise ValidationError("Такого слоту немає в графіку точки. Оберіть зі списку вільних.")
+    raise ValidationError(f"Такого слоту немає в графіку потоку «{FLOW_TITLES[side]}». Оберіть зі списку вільних.")
 
 
-def suggest_slot(point: Point, after: datetime.datetime, *, exclude: Visit | None = None, now=None,
+def suggest_slot(point: Point, side: str, after: datetime.datetime, *, exclude: Visit | None = None, now=None,
                  days: int = 3) -> tuple | None:
-    """Найближчий вільний слот, що ще не скінчився на момент `after` (напр. ETA машини)."""
+    """Найближчий вільний слот потоку, що ще не скінчився на момент `after` (напр. ETA машини)."""
     now = now or timezone.now()
     after = max(after, now)
     day = _local(after).date()
     for i in range(days + 1):
-        for s in free_slots(point, day + datetime.timedelta(days=i), exclude=exclude, now=now):
+        for s in free_slots(point, side, day + datetime.timedelta(days=i), exclude=exclude, now=now):
             if s["end"] > after and s["free"] > 0:
                 return s["start"], s["end"]
     return None
@@ -221,8 +358,9 @@ def book(trip: Trip, side: str, start, user=None, *, by_point: bool = False, con
     первинного слоту (таблиця 1.5)."""
     now = now or timezone.now()
     point = side_point(trip, side)
-    if not is_slots(point):
-        raise ValidationError(f"Точка «{point.name}» працює без запису на час: слот не потрібен.")
+    if not is_slots(point, side):
+        raise ValidationError(f"Точка «{point.name}» ({FLOW_TITLES[side].lower()}) працює без запису на час: "
+                              "слот не потрібен.")
     Point.objects.select_for_update().filter(pk=point.pk).first()  # двоє не займуть останнє місце разом
     if side == SIDE.LOADING and trip.status != S.PLANNED:
         raise ValidationError("Слот завантаження змінюють лише до прибуття машини.")
@@ -233,15 +371,16 @@ def book(trip: Trip, side: str, start, user=None, *, by_point: bool = False, con
         raise ValidationError("Машина вже на точці: слот не змінюється.")
     if by_point and (visit is None or visit.slot_start is None):
         raise ValidationError("Точка переносить лише заброньований слот; бронює перевізник.")
-    a, b = _window_for(point, _parse_start(start))
+    a, b = _window_for(point, side, _parse_start(start))
     if b <= now:
         raise ValidationError("Цей слот уже минув.")
     if side == SIDE.LOADING and a.date() != trip.date:
         raise ValidationError(f"Слот завантаження — лише на дату рейсу ({trip.date:%d.%m.%Y}).")
-    taken = Visit.objects.filter(point=point, state__in=Visit.HOLDS_SLOT, slot_start__gte=a, slot_start__lt=b)
+    taken = Visit.objects.filter(point=point, side=side, state__in=Visit.HOLDS_SLOT,
+                                 slot_start__gte=a, slot_start__lt=b)
     if visit is not None and visit.pk:
         taken = taken.exclude(pk=visit.pk)
-    if taken.count() >= throughput(point):
+    if taken.count() >= throughput(point, side):
         raise ValidationError(f"Слот {slot_text(a, b)} уже зайнятий. Оберіть інший.")
 
     moved = visit is not None and visit.slot_start is not None and visit.state == V.BOOKED
@@ -276,11 +415,12 @@ def check_booking_on_create(trip: Trip, slot, user=None, now=None) -> Visit | No
     """Призначення рейсу (Р-2): у точці зі слотами слот можна обрати одразу; у точці з обов'язковим
     записом без слоту рейс не призначається (розділ 1.4)."""
     point = trip.cur_loading_point
-    if not is_slots(point):
+    if not is_slots(point, SIDE.LOADING):
         return None
     if not slot:
-        if point.queue_required:
-            raise ValidationError(f"У точці «{point.name}» запис у чергу обов'язковий: оберіть слот завантаження.")
+        if flow(point, SIDE.LOADING).queue_required:
+            raise ValidationError(f"У точці «{point.name}» запис у чергу на відвантаження обов'язковий: "
+                                  "оберіть слот завантаження.")
         return None
     visit, _ = book(trip, SIDE.LOADING, slot, user, now=now)
     return visit
@@ -300,13 +440,16 @@ def _cancel(visit: Visit) -> None:
 
 def register_arrival(visit: Visit, at, now=None) -> Visit:
     """«Я на місці»: машина стає в чергу. Відстань від точки — з останньої GPS-точки водія (якщо свіжа)."""
-    point = visit.point
+    point, side = visit.point, visit.side
     visit.arrived_at = at
-    if is_slots(point):
+    if is_slots(point, side):
         if visit.slot_start is None:
             visit.unbooked, visit.queued_at = True, at
-        elif visit.state == V.NO_SHOW or at > visit.slot_end + tolerance(point):
+            # без запису в потік з обов'язковим записом — жива черга, простій від виклику (таблиця 1.5)
+            visit.idle_from_call = flow(point, side).queue_required
+        elif visit.state == V.NO_SHOW or at > visit.slot_end + tolerance(point, side):
             visit.late, visit.queued_at = True, at  # слот згорів — жива черга
+            visit.idle_from_call = True
         else:
             visit.queued_at = max(at, visit.slot_start)
     else:
@@ -368,11 +511,11 @@ def sync_trip(trip: Trip, now=None) -> None:
         _cancel(uv)  # точку вивантаження змінено (переадресація) — старий слот звільняється
         uv = None
     up = trip.cur_unloading_point
-    if uv is None and not trip.arrived_unloading_at and is_slots(up):
+    if uv is None and not trip.arrived_unloading_at and is_slots(up, SIDE.UNLOADING):
         eta = estimated_arrival(trip)
         # Вікно, що містить ETA, підходить, навіть якщо ETA вже минув (машина ось-ось буде; журнал минулих днів)
         ref = min(now, eta) if eta else now
-        slot = suggest_slot(up, eta or now, now=ref) if trip.status == S.IN_TRANSIT else None
+        slot = suggest_slot(up, SIDE.UNLOADING, eta or now, now=ref) if trip.status == S.IN_TRANSIT else None
         if slot:
             uv = Visit(trip=trip, side=SIDE.UNLOADING, point=up, state=V.BOOKED, slot_start=slot[0],
                        slot_end=slot[1], slot_confirmed=False, booked_at=now)
@@ -389,22 +532,22 @@ def sync_trip(trip: Trip, now=None) -> None:
 
 # --- Черга на точці ----------------------------------------------------------------------------------
 
-def queue_rows(point: Point) -> list[Visit]:
-    """Машини в черзі точки (у черзі й викликані), за черговістю."""
-    return list(Visit.objects.filter(point=point, state__in=Visit.IN_QUEUE)
+def queue_rows(point: Point, side: str) -> list[Visit]:
+    """Машини в черзі потоку точки (у черзі й викликані), за черговістю."""
+    return list(Visit.objects.filter(point=point, side=side, state__in=Visit.IN_QUEUE)
                 .select_related("trip__tractor", "trip__trailer", "trip__driver").order_by("queued_at", "id"))
 
 
-def positions(point: Point, rows: list[Visit] | None = None) -> dict[int, dict]:
-    """Номер у черзі, скільки машин попереду й орієнтовне очікування для кожної машини в черзі.
+def positions(point: Point, side: str, rows: list[Visit] | None = None) -> dict[int, dict]:
+    """Номер у черзі потоку, скільки машин попереду й орієнтовне очікування для кожної машини в черзі.
 
     Викликані вже заїжджають — вони попереду всіх, хто чекає. Очікування = машини попереду ×
-    (60 хв / пропускна здатність). Поки приймання зупинено — очікування невідоме."""
-    rows = queue_rows(point) if rows is None else rows
+    (60 хв / пропускна здатність потоку). Поки приймання в потоці зупинено — очікування невідоме."""
+    rows = queue_rows(point, side) if rows is None else rows
     called = [v for v in rows if v.state == V.CALLED]
     waiting = [v for v in rows if v.state == V.WAITING]
-    paused = point_settings(point).is_paused
-    per_car = 60 / throughput(point)
+    paused = flow(point, side).is_paused
+    per_car = 60 / throughput(point, side)
     result = {}
     for v in called:
         result[v.pk] = {"number": 0, "ahead": 0, "wait_min": 0}
@@ -413,6 +556,10 @@ def positions(point: Point, rows: list[Visit] | None = None) -> dict[int, dict]:
         result[v.pk] = {"number": i + 1, "ahead": ahead,
                         "wait_min": None if paused else int(math.ceil(ahead * per_car))}
     return result
+
+
+def position_of(visit: Visit) -> dict | None:
+    return positions(visit.point, visit.side).get(visit.pk) if visit.state in Visit.IN_QUEUE else None
 
 
 def _require_state(visit: Visit, states, text: str) -> None:
@@ -424,8 +571,8 @@ def _require_state(visit: Visit, states, text: str) -> None:
 def call(visit: Visit, note: str, user=None, now=None) -> Visit:
     """Працівник точки: «Викликати» з вільним текстом, куди заїжджати («ваги 2, ворота Б»)."""
     now = now or timezone.now()
-    if point_settings(visit.point).is_paused:
-        raise ValidationError("Приймання зупинено: спершу відновіть його.")
+    if flow(visit.point, visit.side).is_paused:
+        raise ValidationError(f"{FLOW_TITLES[visit.side]} зупинено: спершу відновіть його.")
     _require_state(visit, [V.WAITING, V.CALLED], "Викликати можна машину, що стоїть у черзі.")
     note = " ".join((note or "").split())[:200]
     visit.state, visit.called_at, visit.called_by, visit.call_note = V.CALLED, now, user, note
@@ -460,40 +607,52 @@ def serve(visit: Visit, user=None, now=None, by_driver: bool = False) -> Visit:
     return visit
 
 
-def active_visits(point: Point):
-    return Visit.objects.filter(point=point, state__in=Visit.OPEN).select_related(
+def active_visits(point: Point, side: str | None = None):
+    qs = Visit.objects.filter(point=point, state__in=Visit.OPEN).select_related(
         "trip__allocation__carrier", "trip__allocation__order__customer", "trip__tractor")
+    return qs.filter(side=side) if side else qs
+
+
+def _check_side(point: Point, side: str) -> None:
+    if side not in (SIDE.LOADING, SIDE.UNLOADING):
+        raise ValidationError("Оберіть потік: приймання чи відвантаження.")
+    if not flow_enabled(point, side):
+        raise ValidationError(f"У точки «{point.name}» немає потоку «{FLOW_TITLES[side]}» (див. призначення точки).")
 
 
 @transaction.atomic
-def pause(point: Point, reason: str, user=None, now=None) -> PointQueueSettings:
-    """Зупинка приймання (поломка ваг, черга на території переповнена). Машини лишаються в черзі."""
+def pause(point: Point, side: str, reason: str, user=None, now=None) -> PointQueueSettings:
+    """Зупинка потоку (поломка ваг, черга на території переповнена). Машини лишаються в черзі.
+    Інший потік точки працює далі: млин може зупинити приймання зерна й далі відвантажувати борошно."""
+    _check_side(point, side)
     reason = " ".join((reason or "").split())[:300]
     if not reason:
         raise ValidationError("Вкажіть причину: її побачать водії й перевізники.")
-    ps = point_settings(point)
+    ps = flow(point, side)
     ps.paused_at, ps.pause_reason, ps.paused_by = now or timezone.now(), reason, user
     ps.save()
     return ps
 
 
 @transaction.atomic
-def resume(point: Point, user=None) -> PointQueueSettings:
-    ps = point_settings(point)
+def resume(point: Point, side: str, user=None) -> PointQueueSettings:
+    _check_side(point, side)
+    ps = flow(point, side)
     ps.paused_at, ps.pause_reason, ps.paused_by = None, "", None
     if ps.pk:
         ps.save()
     return ps
 
 
-def set_tolerance(point: Point, minutes) -> PointQueueSettings:
+def set_tolerance(point: Point, side: str, minutes) -> PointQueueSettings:
+    _check_side(point, side)
     try:
         minutes = int(minutes)
     except (TypeError, ValueError):
         raise ValidationError("Допуск запізнення — ціле число хвилин.")
     if not 0 <= minutes <= 240:
         raise ValidationError("Допуск запізнення — від 0 до 240 хв.")
-    ps = point_settings(point)
+    ps = flow(point, side)
     ps.late_tolerance_min = minutes
     ps.save()
     return ps
@@ -507,11 +666,14 @@ def idle_start(visit: Visit | None, now=None):
     - слоту не було (точка без слотів чи приїхав без запису) — від прибуття;
     - приїхав раніше слоту — від початку слоту; вчасно — від прибуття;
     - точка сама перенесла слот менш ніж за 12 год — від первинного слоту;
-    - запізнився понад допуск — від виклику на заїзд (до виклику простій не йде)."""
-    if visit is None or visit.slot_start is None or visit.arrived_at is None:
+    - запізнився понад допуск або приїхав без запису в потік з обов'язковим записом (idle_from_call) —
+      від виклику на заїзд (до виклику простій не йде)."""
+    if visit is None or visit.arrived_at is None:
         return None
-    if visit.late:
+    if visit.late or visit.idle_from_call:
         return visit.called_at or visit.serving_at or visit.done_at or now or timezone.now()
+    if visit.slot_start is None:
+        return None
     base = visit.original_slot_start or visit.slot_start
     return max(base, visit.arrived_at)
 
@@ -520,11 +682,8 @@ def idle_starts(trip: Trip) -> dict[str, object]:
     """{"loading": час або None, "unloading": …} для trips.services.idle_time. Без прибуття — без запиту."""
     if not (trip.arrived_loading_at or trip.arrived_unloading_at) or not trip.pk:
         return {}
-    # Простій від слоту — лише в точках зі слотами; інакше рахуємо від прибуття й зайвого запиту не робимо
-    # («Фінанси» й звіти рахують простій для тисяч рейсів; точки там уже підтягнуто select_related).
-    if "queue_visits" not in getattr(trip, "_prefetched_objects_cache", {}):
-        if not (is_slots(trip.cur_loading_point) or is_slots(trip.cur_unloading_point)):
-            return {}
+    # Простій від слоту чи від виклику залежить лише від записів черги рейсу. «Фінанси» й звіти підтягують
+    # їх prefetch_related("queue_visits"); інакше — один запит на рейс, що вже прибув.
     visits = visits_of(trip)
     return {side: idle_start(visits.get(side)) for side in (SIDE.LOADING, SIDE.UNLOADING)}
 
@@ -540,7 +699,7 @@ def mark_no_shows(now=None, point: Point | None = None) -> list[Visit]:
         qs = qs.filter(point=point)
     done = []
     for v in qs:
-        if v.slot_end + tolerance(v.point) >= now:
+        if v.slot_end + tolerance(v.point, v.side) >= now:
             continue
         with transaction.atomic():
             v.state, v.no_show_at = V.NO_SHOW, now
@@ -612,14 +771,13 @@ def run_timers(now=None) -> dict:
 def visit_data(visit: Visit, pos: dict | None = None, now=None) -> dict:
     """Стан машини на точці для кабінету й сторінки водія (без грошей)."""
     now = now or timezone.now()
-    ps = point_settings(visit.point)
+    ps = flow(visit.point, visit.side)
     start = idle_start(visit, now) or visit.arrived_at
     end = visit.done_at
     return {
         "id": visit.pk, "side": visit.side, "side_display": visit.get_side_display(),
-        "point": {"id": visit.point_id, "name": visit.point.name, "mode": visit.point.queue_mode,
-                  "mode_display": visit.point.get_queue_mode_display(),
-                  "required": visit.point.queue_required},
+        "point": flow_brief(visit.point, visit.side),
+        "idle_from_call": visit.idle_from_call,
         "state": visit.state, "state_display": visit.get_state_display(),
         "slot_start": visit.slot_start, "slot_end": visit.slot_end, "slot_confirmed": visit.slot_confirmed,
         "original_slot_start": visit.original_slot_start,
@@ -639,8 +797,7 @@ def trip_queue(trip: Trip, now=None) -> dict:
     """Черга рейсу: обидва боки з номером у черзі (картка рейсу, сторінка водія)."""
     result = {}
     for side, v in visits_of(trip).items():
-        pos = positions(v.point).get(v.pk) if v.state in Visit.IN_QUEUE else None
-        result[side] = visit_data(v, pos, now)
+        result[side] = visit_data(v, position_of(v), now)
     return result
 
 
@@ -652,13 +809,10 @@ def driver_queue(trip: Trip, now=None) -> dict | None:
     point = side_point(trip, side)
     v = visit_of(trip, side)
     if v is None:
-        ps = point_settings(point)
-        return {"side": side, "state": None, "point": {"id": point.id, "name": point.name, "mode": point.queue_mode,
-                                                       "mode_display": point.get_queue_mode_display(),
-                                                       "required": point.queue_required},
+        ps = flow(point, side)
+        return {"side": side, "state": None, "point": flow_brief(point, side),
                 "paused": ps.is_paused, "pause_reason": ps.pause_reason}
-    pos = positions(v.point).get(v.pk) if v.state in Visit.IN_QUEUE else None
-    return visit_data(v, pos, now)
+    return visit_data(v, position_of(v), now)
 
 
 def progress_note(trip: Trip, step: str) -> str:
@@ -670,14 +824,15 @@ def progress_note(trip: Trip, step: str) -> str:
             if v is None:
                 return ""
             parts = []
-            if v.point.queue_mode != NO_QUEUE and v.state in Visit.IN_QUEUE:
-                pos = positions(v.point).get(v.pk) or {}
+            if flow(v.point, v.side).queue_mode != NO_QUEUE and v.state in Visit.IN_QUEUE:
+                pos = position_of(v) or {}
                 if pos.get("number"):
                     parts.append(f"У черзі №{pos['number']}, попереду {pos['ahead']}")
             if v.far:
                 parts.append(f"⚠ далеко від точки: {v.distance_m / 1000:.1f} км".replace(".", ","))
             if v.unbooked:
-                parts.append("без запису на слот")
+                parts.append("без запису на слот" + (" — запис обов'язковий, простій від виклику на заїзд"
+                                                     if v.idle_from_call else ""))
             elif v.late:
                 parts.append("запізнилася понад допуск — слот згорів, жива черга")
             return (". " + "; ".join(parts) + ".") if parts else ""

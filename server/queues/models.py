@@ -1,33 +1,60 @@
 """Електронна черга й слоти на точках завантаження й вивантаження (хвиля 2, задачі 2.2–2.5;
 docs/exception-processes.md, розділ 1).
 
-Графік точки, режим черги й пропускна здатність живуть у самій точці (points.Point: schedule, queue_mode,
-throughput_per_hour, queue_required). Тут — те, що відбувається з конкретною машиною на точці:
+Два потоки черги (рішення Сергія 29.12.2026): точка одна (одна адреса — один склад), але черга в неї
+окремо для двох потоків — «Приймання» (машини на вивантаження) і «Відвантаження» (машини під
+завантаження). Млин приймає зерно й відвантажує борошно — це різні черги зі своїм графіком, пропускною
+здатністю, режимом і зупинкою. Котрі потоки в точки є — визначає її призначення (Point.use): порт лише
+приймає, тік лише відвантажує, елеватор і млин — обидва.
 
-- Visit («машина на точці») — один на рейс і бік (завантаження / вивантаження): слот, прибуття, номер у
-  черзі, виклик на заїзд, обслуговування, «не з'явився». Окремого статусу рейсу не треба: усе це —
-  усередині «Заплановано / Завантаження» чи «В дорозі / Розвантаження».
-- PointQueueSettings — налаштування черги точки, яких немає в довіднику: допуск запізнення і зупинка
-  приймання («зламалися ваги»).
+- PointQueueSettings («потік черги точки») — налаштування одного потоку: графік (порожній — як графік
+  роботи точки), машин на годину, режим (без черги / жива / слоти), обов'язковість запису, допуск
+  запізнення, зупинка приймання («зламалися ваги»).
+- Visit («машина на точці») — один на рейс і бік: слот, прибуття, номер у черзі, виклик на заїзд,
+  обслуговування, «не з'явився». Бік рейсу визначає потік точки: завантаження → «Відвантаження»,
+  вивантаження → «Приймання». Слоти, місткість, черговість і таймери рахуються в межах свого потоку.
 
 Стани змінюють лише функції queues/services.py; записи журналу черги (виклик, перенесення, «не з'явився»)
 пишуться ще й у журнал рейсу (TripEvent «Примітка»), щоб докази для простою були в одному місці.
 """
 
 from django.conf import settings
-from django.core.validators import MaxValueValidator
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.db.models import Q
 
-from points.models import Point
+from points.models import Point, schedule_text, validate_schedule
 from trips.models import Trip
 
 DEFAULT_LATE_TOLERANCE_MIN = 30
 
 
 class PointQueueSettings(models.Model):
-    point = models.OneToOneField(Point, on_delete=models.CASCADE, related_name="queue_settings",
-                                 verbose_name="точка")
+    """Потік черги точки: «Приймання» чи «Відвантаження» (два потоки черги)."""
+
+    class Flow(models.TextChoices):
+        # значення — як бік рейсу у Visit.Side: машина на завантаження стає в потік «Відвантаження»
+        LOADING = "loading", "Відвантаження"
+        UNLOADING = "unloading", "Приймання"
+
+    point = models.ForeignKey(Point, on_delete=models.CASCADE, related_name="queue_flows", verbose_name="точка")
+    side = models.CharField("потік", max_length=10, choices=Flow.choices,
+                            help_text="Приймання — машини на вивантаження; відвантаження — машини під завантаження")
+    schedule = models.JSONField(
+        "графік потоку", default=dict, blank=True, validators=[validate_schedule],
+        help_text='Порожньо — як графік роботи точки. Формат той самий: {"mon": [["08:00", "20:00"]], ...}',
+    )
+    throughput_per_hour = models.PositiveSmallIntegerField(
+        "машин на годину", null=True, blank=True, validators=[MinValueValidator(1), MaxValueValidator(200)],
+        help_text="Скільки машин потік обслуговує за годину: місткість слоту й орієнтовне очікування",
+    )
+    queue_mode = models.CharField("режим черги", max_length=8, choices=Point.QueueMode.choices,
+                                  default=Point.QueueMode.NONE)
+    queue_required = models.BooleanField(
+        "запис обов'язковий", default=False,
+        help_text="Для режиму «Запис на час»: рейс без слоту не призначається; машина без запису стає "
+                  "в живу чергу, простій їй — від виклику на заїзд",
+    )
     late_tolerance_min = models.PositiveSmallIntegerField(
         "допуск запізнення, хв", default=DEFAULT_LATE_TOLERANCE_MIN, validators=[MaxValueValidator(240)],
         help_text="Скільки хвилин після кінця слоту машину ще приймають за записом. Пізніше — слот згорає "
@@ -40,15 +67,35 @@ class PointQueueSettings(models.Model):
     updated_at = models.DateTimeField("змінено", auto_now=True)
 
     class Meta:
-        verbose_name = "налаштування черги точки"
-        verbose_name_plural = "налаштування черги точок"
+        verbose_name = "потік черги точки"
+        verbose_name_plural = "потоки черги точок"
+        ordering = ["point", "side"]
+        constraints = [
+            models.UniqueConstraint(fields=["point", "side"], name="queue_flow_one_per_side"),
+        ]
 
     def __str__(self):
-        return f"Черга: {self.point}"
+        return f"{self.point}: {self.get_side_display().lower()}"
 
     @property
     def is_paused(self) -> bool:
         return self.paused_at is not None
+
+    @property
+    def enabled(self) -> bool:
+        """Потік є в точці за її призначенням (порт лише приймає — відвантаження вимкнено)."""
+        return self.point.for_loading if self.side == self.Flow.LOADING else self.point.for_unloading
+
+    @property
+    def effective_schedule(self) -> dict:
+        """Графік потоку; не задано — графік роботи точки; і його немає — цілодобово ({})."""
+        return self.schedule or self.point.schedule or {}
+
+    @property
+    def hours(self) -> str:
+        if self.schedule:
+            return schedule_text(self.schedule)
+        return self.point.hours or schedule_text(self.point.schedule) or "цілодобово"
 
 
 class Visit(models.Model):
@@ -103,6 +150,11 @@ class Visit(models.Model):
     )
     late = models.BooleanField("запізнився понад допуск", default=False)
     unbooked = models.BooleanField("приїхав без запису", default=False)
+    idle_from_call = models.BooleanField(
+        "простій від виклику", default=False,
+        help_text="Запізнився понад допуск або приїхав без запису в потік з обов'язковим записом: простій "
+                  "рахується від виклику на заїзд, а не від прибуття (таблиця 1.5). Ставиться при прибутті",
+    )
     distance_m = models.PositiveIntegerField("відстань від точки при прибутті, м", null=True, blank=True)
     far = models.BooleanField("далеко від точки", default=False,
                               help_text="Водій натиснув «Я на місці» далі ніж за 2 км від точки")

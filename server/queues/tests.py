@@ -56,12 +56,13 @@ class QueueBase(TestCase):
 class SlotTests(QueueBase):
     def test_windows_follow_schedule(self):
         day = datetime.date(2026, 12, 21)
-        self.assertEqual(len(q.windows(self.nyva, day)), 15)  # 06:00–21:00 щодня
-        p = Point(schedule={}, queue_mode=Point.QueueMode.SLOTS)
-        self.assertEqual(len(q.windows(p, day)), 24)  # графік не задано — цілодобово
+        self.assertEqual(len(q.windows(self.nyva, SIDE.LOADING, day)), 15)  # 06:00–21:00 щодня
+        p = Point(schedule={}, use=Point.Use.BOTH)
+        self.assertEqual(len(q.windows(p, SIDE.LOADING, day)), 24)  # графік не задано — цілодобово
         p.schedule = {"mon": [["08:00", "12:30"]]}
-        self.assertEqual([(a.hour, a.minute, b.hour, b.minute) for a, b in q.windows(p, day)][-1], (12, 0, 12, 30))
-        self.assertEqual(q.windows(p, datetime.date(2026, 12, 22)), [])  # вівторок — вихідний
+        self.assertEqual([(a.hour, a.minute, b.hour, b.minute) for a, b in q.windows(p, SIDE.LOADING, day)][-1],
+                         (12, 0, 12, 30))
+        self.assertEqual(q.windows(p, SIDE.LOADING, datetime.date(2026, 12, 22)), [])  # вівторок — вихідний
 
     def test_demo_has_queue(self):
         for t in self.planned():
@@ -79,7 +80,7 @@ class SlotTests(QueueBase):
         self.assertEqual(sorted(v.slot_confirmed for v in in_transit), [False, True])
 
     def test_capacity_and_reschedule(self):
-        Point.objects.filter(pk=self.nyva.pk).update(throughput_per_hour=1)
+        PointQueueSettings.objects.filter(point=self.nyva, side=SIDE.LOADING).update(throughput_per_hour=1)
         planned = list(self.planned())
         t1, t2 = next((a, b) for a, b in zip(planned, planned[1:]) if a.date == b.date)  # два рейси на день
         v2 = q.visit_of(t2, SIDE.LOADING)
@@ -88,7 +89,7 @@ class SlotTests(QueueBase):
             q.book(t2, SIDE.LOADING, taken)
         # точка переносить слот менш ніж за 12 год — первинний слот запам'ятовується
         at = v2.slot_start - 2 * M * 60
-        free = next(s for s in q.free_slots(t2.order.loading_point, t2.date, exclude=v2, now=at)
+        free = next(s for s in q.free_slots(t2.order.loading_point, SIDE.LOADING, t2.date, exclude=v2, now=at)
                     if s["free"] and s["start"] > at and s["start"] != v2.slot_start)
         visit, moved = q.book(t2, SIDE.LOADING, free["start"], by_point=True, now=at)
         self.assertTrue(moved)
@@ -104,7 +105,7 @@ class SlotTests(QueueBase):
 
 class CreateTripTests(QueueBase):
     def test_required_slot_on_assign(self):
-        Point.objects.filter(pk=self.nyva.pk).update(queue_required=True)
+        PointQueueSettings.objects.filter(point=self.nyva, side=SIDE.LOADING).update(queue_required=True)
         t = self.planned().filter(allocation__carrier__code="99000109").last()
         Trip.objects.filter(pk=t.pk).update(status=S.CANCELLED)  # звільнити рейс за договором
         self.login(ZL)
@@ -205,7 +206,7 @@ class SiteQueueTests(QueueBase):
         r = self.client.post(reverse("api:queue-point-action", args=[self.terminal.pk, "pause"]),
                              {"reason": "ремонт ваг"}, content_type="application/json")
         self.assertEqual(r.status_code, 200, r.content)
-        self.assertTrue(PointQueueSettings.objects.get(point=self.terminal).is_paused)
+        self.assertTrue(PointQueueSettings.objects.get(point=self.terminal, side=SIDE.UNLOADING).is_paused)
         r = self.client.post(reverse("api:queue-visit-action", args=[v.pk, "call"]))
         self.assertEqual(r.status_code, 400)
         self.client.post(reverse("api:queue-point-action", args=[self.terminal.pk, "resume"]))
@@ -282,7 +283,7 @@ class TimerTests(QueueBase):
         self.assertTrue(Notification.objects.filter(company=t.allocation.carrier, text__contains="Не з'явився")
                         .exists())
         # нове бронювання після «не з'явився» — той самий запис знову заброньовано
-        free = next(s for s in q.free_slots(self.nyva, t.date, now=v.slot_end + 31 * M) if s["free"])
+        free = next(s for s in q.free_slots(self.nyva, SIDE.LOADING, t.date, now=v.slot_end + 31 * M) if s["free"])
         visit, _ = q.book(t, SIDE.LOADING, free["start"], now=v.slot_end + 31 * M)
         self.assertEqual((visit.pk, visit.state), (v.pk, V.BOOKED))
 
@@ -326,3 +327,153 @@ class DriverQueueTests(QueueBase):
                              content_type="application/json")
         self.assertEqual(r.status_code, 200, r.content)
         self.assertEqual(r.json()["queue"]["state"], V.SERVING)
+
+
+# --- Два потоки черги (рішення 29.12.2026) -----------------------------------------------------------------
+
+KHP = "zmina@prydniprovskyi-khp.example"  # власник Придніпровського КХП: приймання — слоти, відвантаження — жива
+
+
+class TwoFlowsTests(QueueBase):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.khp = Point.objects.get(name__startswith="Придніпровський КХП")
+
+    def fresh(self, point):
+        return Point.objects.get(pk=point.pk)
+
+    def test_demo_flows_differ(self):
+        flows = q.flows_of(self.khp)
+        self.assertEqual((flows[SIDE.UNLOADING].queue_mode, flows[SIDE.UNLOADING].queue_required,
+                          flows[SIDE.UNLOADING].throughput_per_hour), ("slots", True, 6))
+        self.assertEqual((flows[SIDE.LOADING].queue_mode, flows[SIDE.LOADING].throughput_per_hour), ("live", 3))
+        monday, sunday = datetime.date(2026, 12, 21), datetime.date(2026, 12, 27)
+        self.assertEqual(len(q.windows(self.khp, SIDE.UNLOADING, monday)), 15)  # графік точки 07:00–22:00
+        self.assertEqual(len(q.windows(self.khp, SIDE.LOADING, monday)), 10)    # свій графік 08:00–18:00
+        self.assertEqual(q.windows(self.khp, SIDE.LOADING, sunday), [])
+        self.assertEqual(q.enabled_sides(self.terminal), [SIDE.UNLOADING])  # порт лише приймає
+
+    def test_slot_capacity_per_flow(self):
+        PointQueueSettings.objects.filter(point=self.khp).update(queue_mode="slots", throughput_per_hour=1,
+                                                                 schedule={})
+        khp = self.fresh(self.khp)
+        day = datetime.date(2026, 12, 22)
+        start = datetime.datetime.combine(day, datetime.time(10), tzinfo=timezone.get_current_timezone())
+        trip = self.planned().first()  # ще без запису на вивантаження
+        Visit.objects.create(trip=trip, side=SIDE.UNLOADING, point=khp, state=V.BOOKED, slot_start=start,
+                             slot_end=start + 60 * M)
+        at10 = {s["start"]: s for s in q.free_slots(khp, SIDE.UNLOADING, day)}[start]
+        self.assertEqual(at10["free"], 0)
+        at10 = {s["start"]: s for s in q.free_slots(khp, SIDE.LOADING, day)}[start]
+        self.assertEqual(at10["free"], 1)  # відвантаження має свою місткість
+
+    def test_pause_one_flow_as_owner(self):
+        self.login(KHP)
+        url = reverse("api:queue-point-action", args=[self.khp.pk, "pause"])
+        r = self.client.post(url, {"reason": "ремонт ваг"}, content_type="application/json")
+        self.assertEqual(r.status_code, 400)  # два потоки — треба вказати, який
+        r = self.client.post(url, {"reason": "ремонт ваг", "side": "loading"}, content_type="application/json")
+        self.assertEqual(r.status_code, 200, r.content)
+        flows = r.json()["flows"]
+        self.assertTrue(flows["loading"]["paused"])
+        self.assertFalse(flows["unloading"]["paused"])
+        self.assertEqual(r.json()["sides"], ["unloading", "loading"])
+        r = self.client.post(reverse("api:queue-point-action", args=[self.khp.pk, "settings"]),
+                             {"side": "unloading", "late_tolerance_min": 60}, content_type="application/json")
+        self.assertEqual(r.json()["flows"]["unloading"]["late_tolerance_min"], 60)
+        self.assertEqual(q.flow(self.fresh(self.khp), SIDE.LOADING).late_tolerance_min, 30)
+
+    def test_terminal_single_flow_needs_no_side(self):
+        self.login(TERMINAL)
+        r = self.client.post(reverse("api:queue-point-action", args=[self.terminal.pk, "pause"]),
+                             {"reason": "ремонт", "side": "loading"}, content_type="application/json")
+        self.assertEqual(r.status_code, 400)  # у порту немає відвантаження
+
+    def test_edit_flows_in_point_card(self):
+        self.login(KHP)
+        flows = {"unloading": {"queue_mode": "slots", "queue_required": True, "throughput_per_hour": "8"},
+                 "loading": {"queue_mode": "live", "queue_required": True, "throughput_per_hour": "2",
+                             "schedule": {"mon": [["09:00", "17:00"]]}}}
+        r = self.client.post(reverse("api:point-update", args=[self.khp.pk]), {"flows": flows},
+                             content_type="application/json")
+        self.assertEqual(r.status_code, 200, r.content)
+        data = r.json()["flows"]
+        self.assertEqual(data["unloading"]["throughput_per_hour"], 8)
+        self.assertFalse(data["loading"]["queue_required"])  # обов'язковий лише запис на час
+        self.assertEqual(data["loading"]["hours"], "Пн 09:00–17:00; Вт–Нд — вихідний")
+        self.assertTrue(data["loading"]["own_schedule"])
+        bad = self.client.post(reverse("api:point-update", args=[self.khp.pk]),
+                               {"flows": {"loading": {"throughput_per_hour": "0"}}}, content_type="application/json")
+        self.assertEqual(bad.status_code, 400)
+        self.assertIn("flows.loading.throughput_per_hour", bad.json()["errors"])
+        # чужий склад змінювати не можна
+        self.login(TERMINAL)
+        r = self.client.post(reverse("api:point-update", args=[self.khp.pk]), {"flows": flows},
+                             content_type="application/json")
+        self.assertIn(r.status_code, (403, 404))
+
+    def test_queue_screen_shows_both_flows(self):
+        self.login(KHP)
+        points = {p["id"]: p for p in self.client.get(reverse("api:queue-points")).json()}
+        self.assertEqual(set(points[self.khp.pk]["flows"]), {"loading", "unloading"})
+        data = self.client.get(reverse("api:queue-point", args=[self.khp.pk])).json()
+        self.assertEqual(data["point"]["flows"]["loading"]["title"], "Відвантаження")
+        self.assertEqual(data["point"]["flows"]["unloading"]["mode"], "slots")
+        r = self.client.get(reverse("api:report", args=["queue"]), {"point": self.khp.pk, "side": "loading"})
+        self.assertEqual(r.status_code, 200)
+
+
+class OwnerVisibilityTests(QueueBase):
+    """Власник складу бачить усі машини на своїй точці, навіть якщо одержувач у замовленні — інша компанія."""
+
+    def setUp(self):
+        super().setUp()
+        from companies.models import Company
+        from orders.models import Order
+
+        self.mill = Company.objects.get(code="99000106")  # інший одержувач (зерно зберігається на чужому складі)
+        Order.objects.filter(number=1042).update(consignee=self.mill)
+
+    def test_owner_sees_and_calls(self):
+        t = self.trip(S.UNLOADING)
+        v = q.visit_of(t, SIDE.UNLOADING)
+        self.login(TERMINAL)  # власник терміналу, але вже не одержувач у замовленні
+        data = self.client.get(reverse("api:queue-point", args=[self.terminal.pk])).json()
+        self.assertTrue(data["point"]["is_owner"])
+        self.assertEqual([r["ttn_number"] for r in data["tabs"]["queue"]], [t.ttn_number])
+        self.assertTrue(data["tabs"]["coming"])
+        row = data["tabs"]["queue"][0]
+        self.assertFalse([k for k in row if "phone" in k or "rate" in k or "price" in k or "freight" in k])
+        r = self.client.post(reverse("api:queue-visit-action", args=[v.pk, "call"]), {"note": "ваги 1"},
+                             content_type="application/json")
+        self.assertEqual(r.status_code, 200, r.content)
+
+    def test_not_owner_not_consignee_sees_nothing(self):
+        self.login(NYVA)
+        r = self.client.get(reverse("api:queue-point", args=[self.terminal.pk]))
+        self.assertEqual(r.status_code, 404)
+
+
+class UnbookedIdleTests(QueueBase):
+    def test_unbooked_at_required_point_idle_from_call(self):
+        t = next(t for t in Trip.objects.filter(status=S.IN_TRANSIT, allocation__order__number=1042))
+        Visit.objects.filter(trip=t, side=SIDE.UNLOADING).update(state=V.CANCELLED)  # слот не бронювали
+        arrived = self.now - 4 * 60 * M
+        trip_services.arrive_unloading(t, at=arrived)
+        v = q.visit_of(t, SIDE.UNLOADING)
+        self.assertTrue(v.unbooked and v.idle_from_call)
+        self.assertEqual(v.state, V.WAITING)  # жива черга
+        self.assertEqual(q.idle_start(v, self.now), self.now)  # до виклику простій не йде
+        q.call(v, "ваги 2", now=arrived + 3 * 60 * M)
+        t.refresh_from_db()
+        trip_services.deliver(t, t.loaded_t, at=arrived + 7 * 60 * M)
+        idle = trip_services.idle_time(t)["unloading"]
+        self.assertEqual(idle["idle_from"], arrived + 3 * 60 * M)  # від виклику, а не від прибуття
+        self.assertEqual(idle["stay_min"], 240)
+
+    def test_unbooked_at_optional_point_idle_from_arrival(self):
+        v = q.visit_of(self.trip(S.LOADING), SIDE.LOADING)  # тік: слоти, запис не обов'язковий
+        self.assertTrue(v.unbooked)
+        self.assertFalse(v.idle_from_call)
+        self.assertIsNone(q.idle_start(v))

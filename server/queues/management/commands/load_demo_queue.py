@@ -42,9 +42,10 @@ class Command(BaseCommand):
         trips = Trip.objects.filter(allocation__order=order).select_related("allocation__order").order_by("seq")
         booked = 0
         for i, t in enumerate(trips.filter(status=S.PLANNED)):
-            if q.visit_of(t, Visit.Side.LOADING) is not None or not q.is_slots(order.loading_point):
+            if q.visit_of(t, Visit.Side.LOADING) is not None \
+                    or not q.is_slots(order.loading_point, Visit.Side.LOADING):
                 continue
-            wins = [w for w in q.free_slots(order.loading_point, t.date, now=now) if w["free"] > 0]
+            wins = [w for w in q.free_slots(order.loading_point, Visit.Side.LOADING, t.date, now=now) if w["free"] > 0]
             if wins:
                 pick = wins[min(2 + i, len(wins) - 1)]  # 08:00, 09:00 … — не всі на відкриття
                 q.book(t, Visit.Side.LOADING, pick["start"], now=now)

@@ -191,7 +191,7 @@ class PointSerializer(serializers.ModelSerializer):
 
     kind_display = serializers.CharField(source="get_kind_display")
     use_display = serializers.CharField(source="get_use_display")
-    queue_mode_display = serializers.CharField(source="get_queue_mode_display", read_only=True)
+    flows = serializers.SerializerMethodField()  # два потоки черги: «Приймання» й «Відвантаження»
     verification_display = serializers.CharField(source="get_verification_display", read_only=True)
     verified = serializers.BooleanField(source="is_verified", read_only=True)
     settlement_label = serializers.SerializerMethodField()
@@ -211,6 +211,11 @@ class PointSerializer(serializers.ModelSerializer):
         if ids is None:
             ids = self.context["company_ids"] = access.company_ids(_user(self.context))
         return ids
+
+    def get_flows(self, obj):
+        from queues import services as queue_services
+
+        return {side: queue_services.flow_public(obj, side) for side in ("unloading", "loading")}
 
     def get_settlement_label(self, obj):
         return obj.settlement.full_label if obj.settlement_id else ""
@@ -263,9 +268,8 @@ class PointSerializer(serializers.ModelSerializer):
         fields = [
             "id", "company", "owner_name", "added_by", "name", "kind", "kind_display", "use", "use_display",
             "settlement", "settlement_label", "oblast", "street", "building", "address",
-            "lat", "lng", "maps_url", "entrance_note", "hours", "schedule", "throughput_per_hour",
-            "queue_mode", "queue_mode_display", "ramps", "has_scales", "scales_max_t",
-            "contact_name", "contact_phone", "queue_required", "is_active",
+            "lat", "lng", "maps_url", "entrance_note", "hours", "schedule", "flows",
+            "ramps", "has_scales", "scales_max_t", "contact_name", "contact_phone", "is_active",
             "verification", "verification_display", "verified", "verified_at", "title_doc_kind",
             "has_title_doc_scan", "can_edit", "is_owner", "is_mine", "my_link", "my_claim", "open_corrections",
         ]

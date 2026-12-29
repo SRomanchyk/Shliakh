@@ -598,15 +598,13 @@ export type Point = {
   entrance_note: string;
   hours: string;
   schedule: Schedule;
-  throughput_per_hour: number | null;
-  queue_mode: string;
-  queue_mode_display: string;
+  /** Два потоки черги: «Приймання» (unloading) і «Відвантаження» (loading). */
+  flows: Record<QueueSide, PointFlow>;
   ramps: number;
   has_scales: boolean;
   scales_max_t: number | null;
   contact_name: string;
   contact_phone: string;
-  queue_required: boolean;
   is_active: boolean;
   verification: string;
   verification_display: string;
@@ -926,13 +924,25 @@ export type SavedSearch = {
 };
 
 // --- Черга на точках (хвиля 2; api/queue_views.py) -------------------------------------------------
+// два потоки черги: side = бік рейсу; "unloading" — потік «Приймання», "loading" — «Відвантаження»
+export type QueueSide = "loading" | "unloading";
+export type PointFlow = {
+  side: QueueSide; title: string; hint: string; enabled: boolean; schedule: Schedule; own_schedule: boolean;
+  hours: string; throughput_per_hour: number | null; queue_mode: "none" | "live" | "slots";
+  queue_mode_display: string; queue_required: boolean; late_tolerance_min: number; paused: boolean;
+  pause_reason: string;
+};
 export type QueueState = "booked" | "waiting" | "called" | "serving" | "done" | "no_show" | "cancelled";
 export type QueueSlot = { start: string; end: string; free: number; capacity: number };
 export type QueueVisit = {
   id: number;
   side: "loading" | "unloading";
   side_display: string;
-  point: { id: number; name: string; mode: "none" | "live" | "slots"; mode_display: string; required: boolean };
+  point: {
+    id: number; name: string; side?: QueueSide; flow?: string; mode: "none" | "live" | "slots"; mode_display: string;
+    required: boolean; hours?: string; throughput_per_hour?: number;
+  };
+  idle_from_call?: boolean;
   state: QueueState;
   state_display: string;
   slot_start: string | null;
@@ -966,11 +976,18 @@ export type TripQueueSide = {
   suggestion: { start: string; end: string } | null;
 };
 export type TripQueue = { sides: Partial<Record<"loading" | "unloading", TripQueueSide>> };
-export type QueuePointInfo = {
-  id: number; name: string; address: string; use: string; mode: "none" | "live" | "slots"; mode_display: string;
+export type QueueFlowInfo = {
+  side: QueueSide; title: string; hint: string; mode: "none" | "live" | "slots"; mode_display: string;
   required: boolean; throughput_per_hour: number; hours: string; late_tolerance_min: number;
-  paused: boolean; paused_at: string | null; pause_reason: string; can_manage: boolean; can_act: boolean;
-  sides: ("loading" | "unloading")[];
+  paused: boolean; paused_at: string | null; pause_reason: string;
+  coming?: number; in_queue?: number; serving?: number;
+};
+export type QueuePointInfo = {
+  id: number; name: string; address: string; use: string; is_owner: boolean; can_manage: boolean; can_act: boolean;
+  /** Потоки, які я бачу на цій точці (два потоки черги): спершу приймання, потім відвантаження. */
+  sides: QueueSide[];
+  flows: Partial<Record<QueueSide, QueueFlowInfo>>;
+  paused: boolean;
   coming?: number; in_queue?: number; serving?: number;
 };
 export type QueueRow = {
@@ -979,7 +996,7 @@ export type QueueRow = {
   incident: boolean; side: "loading" | "unloading"; side_display: string; visit_id: number | null;
   state: QueueState | null; state_display: string; slot_start: string | null; slot_end: string | null;
   slot_confirmed?: boolean | null; eta?: string | null; arrived_at?: string | null; late?: boolean;
-  unbooked?: boolean; far?: boolean; distance_m?: number | null; called_at?: string | null; call_note?: string;
+  unbooked?: boolean; idle_from_call?: boolean; far?: boolean; distance_m?: number | null; called_at?: string | null; call_note?: string;
   skipped?: number; serving_at?: string | null; done_at?: string | null; number?: number | null;
   ahead?: number | null; wait_min?: number | null; on_site_min?: number | null; can_skip?: boolean;
 };

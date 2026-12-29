@@ -68,7 +68,8 @@ class SharedCatalogTests(TestCase):
         self.assertEqual(mine[0]["maps_url"], f"https://www.google.com/maps/search/?api=1&query={self.tik.lat},{self.tik.lng}")
         self.assertEqual(mine[0]["settlement_label"], "с. Мачухи, Полтавський р-н, Полтавська обл.")
         self.assertEqual(mine[0]["oblast"]["label"], "Полтавська обл.")
-        self.assertEqual(mine[0]["throughput_per_hour"], 4)
+        self.assertEqual(mine[0]["flows"]["loading"]["throughput_per_hour"], 4)
+        self.assertFalse(mine[0]["flows"]["unloading"]["enabled"])  # тік лише відвантажує
         data = self.get("point-catalog").json()
         self.assertEqual(data["count"], 6)
         port = next(p for p in data["results"] if p["id"] == self.port.id)
@@ -122,7 +123,9 @@ class SharedCatalogTests(TestCase):
         self.assertIsNone(p.company)
         self.assertEqual((p.added_by, p.verification), (self.nyva, "unverified"))
         self.assertEqual(p.hours, "Пн–Пт 08:00–18:00; Сб–Нд — вихідний")
-        self.assertEqual((p.throughput_per_hour, p.queue_mode), (5, "live"))
+        # старі плоскі поля черги (без flows) — однаково в обидва потоки
+        self.assertEqual({(f.side, f.throughput_per_hour, f.queue_mode) for f in p.queue_flows.all()},
+                         {("loading", 5, "live"), ("unloading", 5, "live")})
         self.assertTrue(body["can_edit"] and not body["is_owner"])
         self.assertEqual(body["my_link"], "added")
         self.assertIn(p.id, [x["id"] for x in self.get("point-list").json()])
