@@ -115,6 +115,14 @@ class ImportKatottgTests(TestCase):
         self.assertEqual(rows[5][2:], ("B", "UA80000000000000005"))
         self.assertEqual(len(list(katottg.read_official(self.write_csv(",", "cp1251")))), 6)
 
+    def test_read_official_latin_categories(self):
+        """Файл від 07.07.2026 пише категорії латиницею (O, P, H, C) — ті самі записи."""
+        cyr_to_lat = str.maketrans("ОРНСКВ", "OPHCKB")
+        self.ROWS = [[*r[:5], r[5].translate(cyr_to_lat), r[6]] for r in type(self).ROWS]
+        rows = list(katottg.read_official(self.write_csv()))
+        self.assertEqual(len(rows), 6)
+        self.assertEqual(rows[3], ("UA53080370010000004", "Мачухи", "C", "UA53080370000000003"))
+
     def test_import_xlsx_relinks_demo_points(self):
         owner = company("99990201", is_shipper=True)
         p = point(owner, settlement=territory("DEMO53010201"))
