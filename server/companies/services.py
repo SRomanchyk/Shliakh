@@ -85,6 +85,8 @@ def upload_document(company: Company, user, kind: str, file, number: str = "", v
     doc.full_clean()
     doc.save()
     log(user, "document_uploaded", doc, f"Завантажено на перевірку: {doc.get_kind_display()}", company=company)
+    from notifications.events import operator_alert  # черга оператора (розрив 11)
+    operator_alert("company_doc", f"Документ на перевірку: {doc.get_kind_display()} — {company}.", doc)
     return doc
 
 

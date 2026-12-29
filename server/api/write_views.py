@@ -24,6 +24,7 @@ from notifications import events as notify
 from companies import roles as perm
 from companies.models import Company
 from companies.validators import validate_scan
+from fleet import doc_checks
 from fleet.models import Driver, DriverAssignment, Tractor, Trailer, TrailerCoupling
 from trips.models import Trip
 
@@ -183,6 +184,8 @@ def _fleet_save(request, kind: str, pk=None):
         if closed:
             log(request.user, "changed", obj, f"Виведено з роботи — прив'язки: {'; '.join(closed)}.",
                 company=obj.carrier)
+        # Документи ТЗ: новий скан — ШІ-позначки (заглушка) і сповіщення оператору «на перевірку»
+        doc_checks.after_carrier_upload(obj, [f for f in files if request.FILES.get(f)], request.user)
     return _done(serializer, obj, request, created=pk is None)
 
 

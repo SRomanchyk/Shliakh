@@ -401,6 +401,19 @@ CELERY_BEAT_SCHEDULE = {
         'schedule': 5 * 60,
     },
 }
+# --- Документи ТЗ (fleet/doc_checks.py): щоденна перевірка, нагадування, скарги, листи оператору ---------
+FLEET_DOC_CHECK_HOUR = env.int('FLEET_DOC_CHECK_HOUR', default=6)       # щоденна перевірка о 6:30 за Києвом
+FLEET_DOC_WARN_DAYS = env.int('FLEET_DOC_WARN_DAYS', default=30)        # позначка «спливає» — за 30 днів
+FLEET_DOC_REMIND_DAYS = [int(x) for x in env.list('FLEET_DOC_REMIND_DAYS', default=['30', '7'])]  # нагадування
+FLEET_COMPLAINTS_PER_DAY = env.int('FLEET_COMPLAINTS_PER_DAY', default=10)  # скарг від однієї компанії на добу
+# Кому з операторів слати листи (скарги, спори, документи на перевірку). Порожньо — усім операторам (is_staff) з e-mail.
+OPERATOR_EMAILS = env.list('OPERATOR_EMAILS', default=[])
+ADMIN_SITE_URL = env.str('ADMIN_SITE_URL', default='http://127.0.0.1:8000')  # адреса адмінки для посилань у листах
+CELERY_BEAT_SCHEDULE['fleet-doc-checks'] = {
+    'task': 'fleet.tasks.daily_doc_checks',
+    'schedule': crontab(hour=FLEET_DOC_CHECK_HOUR, minute=30),
+}
+
 if BACKUP_SCHEDULE_ENABLED:
     CELERY_BEAT_SCHEDULE['daily-backup'] = {
         'task': 'ops.tasks.daily_backup',

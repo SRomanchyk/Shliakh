@@ -1,0 +1,99 @@
+{% extends "admin/base_site.html" %}
+{% comment %}Черга оператора «потребує уваги» (fleet/doc_admin.py). Лише показує й веде до записів.{% endcomment %}
+
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+  <a href="{% url 'admin:index' %}">Головна</a> &rsaquo; Черга оператора
+</div>
+{% endblock %}
+
+{% block content %}
+<div id="content-main">
+  <p>Усе, що чекає рішення оператора. Рішення ухвалюються на сторінці запису: «підтверджено», «відхилено» чи
+     «заблокувати ТЗ» — з коментарем. {% if alerts_count %}<a href="{{ alerts_url }}">Нові сповіщення оператору: {{ alerts_count }}</a>.{% endif %}</p>
+
+  <h2>Скарги на документи ТЗ ({{ complaints_count }})</h2>
+  {% if complaints %}
+  <table>
+    <thead><tr><th>коли</th><th>запис</th><th>перевізник</th><th>причина</th><th>від кого</th><th>стан</th></tr></thead>
+    <tbody>
+    {% for c, url in complaints %}
+      <tr>
+        <td><a href="{{ url }}">{{ c.created_at|date:"d.m.Y H:i" }}</a></td>
+        <td>{{ c.subject_label }}</td><td>{{ c.carrier }}</td><td>{{ c.get_reason_display }}</td>
+        <td>{{ c.company }} ({{ c.get_role_display|lower }})</td><td>{{ c.get_state_display }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p>Немає.</p>{% endif %}
+
+  <h2>Скарги складів: машина не відповідає ТТН ({{ site_reports_count }})</h2>
+  {% if site_reports %}
+  <table>
+    <thead><tr><th>коли</th><th>рейс</th><th>причина</th><th>від кого</th><th>опис</th></tr></thead>
+    <tbody>
+    {% for r, url in site_reports %}
+      <tr>
+        <td><a href="{{ url }}">{{ r.created_at|date:"d.m.Y H:i" }}</a></td>
+        <td>{{ r.trip.ttn_number }}</td><td>{{ r.get_reason_display }}</td><td>{{ r.company }}</td><td>{{ r.note|truncatechars:80 }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p>Немає.</p>{% endif %}
+
+  <h2>Автоматичні перевірки документів ({{ flags_count }})</h2>
+  {% if flags %}
+  <table>
+    <thead><tr><th>виявлено</th><th>запис</th><th>перевізник</th><th>рівень</th><th>подробиці</th></tr></thead>
+    <tbody>
+    {% for f, url, subject_url in flags %}
+      <tr>
+        <td><a href="{{ url }}">{{ f.created_at|date:"d.m.Y" }}</a></td>
+        <td><a href="{{ subject_url }}">{{ f.subject_label }}</a></td><td>{{ f.carrier }}</td>
+        <td>{{ f.get_level_display }}</td><td>{{ f.text }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p>Немає.</p>{% endif %}
+
+  <h2>Документи ТЗ і водіїв на перевірці</h2>
+  <p class="help">Є скан, але оператор ще не позначив «документи перевірено». {{ ai_status }}</p>
+  {% if pending %}
+  <table>
+    <thead><tr><th>запис</th><th>вид</th><th>перевізник</th></tr></thead>
+    <tbody>
+    {% for o, noun, url in pending %}
+      <tr><td><a href="{{ url }}">{{ o }}</a></td><td>{{ noun }}</td><td>{{ o.carrier }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p>Немає.</p>{% endif %}
+
+  <h2>Документи компаній на перевірці</h2>
+  {% if company_docs %}
+  <table>
+    <thead><tr><th>завантажено</th><th>компанія</th><th>документ</th></tr></thead>
+    <tbody>
+    {% for d, url in company_docs %}
+      <tr><td><a href="{{ url }}">{{ d.uploaded_at|date:"d.m.Y H:i" }}</a></td><td>{{ d.company }}</td><td>{{ d.get_kind_display }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p>Немає.</p>{% endif %}
+
+  <h2>Спори, що чекають оператора</h2>
+  {% if disputes %}
+  <table>
+    <thead><tr><th>рейс</th><th>причина</th><th>стан</th></tr></thead>
+    <tbody>
+    {% for d, url in disputes %}
+      <tr><td><a href="{{ url }}">{{ d.trip.ttn_number }}</a></td><td>{{ d.get_reason_display }}</td><td>{{ d.get_state_display }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p>Немає.</p>{% endif %}
+</div>
+{% endblock %}

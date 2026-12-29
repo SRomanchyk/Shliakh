@@ -715,3 +715,52 @@ export type TripChanges = {
     notice_hours: number;
   } | null;
 };
+
+// --- Документи ТЗ: результат перевірки, позначки, скарги (server/api/fleet_doc_views.py) ---------------
+
+export type FleetDocStatus = { status: "checked" | "not_checked" | "remarks" | "blocked"; label: string };
+export type FleetSubjectKind = "tractor" | "trailer" | "driver";
+
+export type FleetComplaint = {
+  id: number;
+  subject: FleetSubjectKind;
+  subject_label: string;
+  reason: string;
+  reason_display: string;
+  note: string;
+  has_photo: boolean;
+  state: "open" | "answered" | "confirmed" | "rejected" | "blocked";
+  state_display: string;
+  is_active: boolean;
+  created_at: string;
+  carrier_reply: string;
+  replied_at: string | null;
+  decision_note: string;
+  decided_at: string | null;
+  trip: { id: number; ttn_number: string } | null;
+  mine: boolean;
+  /** Лише автору скарги; перевізник автора не бачить. */
+  author: { company: string; role_display: string } | null;
+  can_reply: boolean;
+};
+
+export type TripFleetDocs = {
+  subjects: { subject: FleetSubjectKind; label: string; status: FleetDocStatus }[];
+  can_complain: boolean;
+  reasons: { value: string; label: string }[];
+  complaints: FleetComplaint[];
+};
+
+export type FleetDocReview = FleetDocStatus & {
+  flags: { code: string; label: string; level: "warning" | "problem"; text: string }[];
+  blocked_reason: string;
+  open_complaints: number;
+};
+
+export type CarrierFleetDocs = {
+  tractors: Record<string, FleetDocReview>;
+  trailers: Record<string, FleetDocReview>;
+  drivers: Record<string, FleetDocReview>;
+  complaints: FleetComplaint[];
+  ai_status: string;
+};

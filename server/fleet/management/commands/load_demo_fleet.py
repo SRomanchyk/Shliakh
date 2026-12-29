@@ -9,6 +9,7 @@ import datetime
 from django.core.management import call_command
 from django.core.management.base import BaseCommand
 from django.db import transaction
+from django.utils import timezone
 
 from companies.models import Company
 from fleet.models import Driver, DriverAssignment, Ownership, Tractor, Trailer, TrailerCoupling
@@ -28,6 +29,9 @@ TRACTORS = {
     "t-dk-1": ("dk", "Renault T 480", "AE 5561 OP", "VF611GVA000100039", 2021, "СХЕ 459903", "own", ""),
 }
 OWNERSHIP_UNTIL = {"t-pt-3": datetime.date(2027, 9, 30), "t-zl-2": datetime.date(2027, 12, 31)}
+# Документи ТЗ: в оренди тягача t-zl-2 строк спливає за 20 днів від дня завантаження демо — автоматична позначка
+# «строк права користування спливає» в черзі оператора й у «Автопарку» перевізника, нагадування за 30 днів.
+EXPIRING_SOON = {"t-zl-2": 20}
 
 # ключ: (перевізник, марка й модель, номер, кузов, т, свідоцтво)
 TRAILERS = {
@@ -104,6 +108,8 @@ class Command(BaseCommand):
             t.carrier, t.make_model, t.plate, t.year = carriers[c], model, plate, year
             t.reg_cert_number, t.ownership, t.ownership_doc = cert, own, doc
             t.ownership_valid_to = OWNERSHIP_UNTIL.get(key)
+            if key in EXPIRING_SOON:
+                t.ownership_valid_to = timezone.localdate() + datetime.timedelta(days=EXPIRING_SOON[key])
             tractors[key] = save_clean(t)
 
         trailers = {}
@@ -127,6 +133,12 @@ class Command(BaseCommand):
         TrailerCoupling.objects.filter(tractor__in=tractors.values()).delete()
         for t, tr, start, end in COUPLINGS:
             save_clean(TrailerCoupling(tractor=tractors[t], trailer=trailers[tr], date_from=d(start), date_to=d(end)))
+
+        # Документи ТЗ: демо-записи вважаємо перевіреними оператором (замовники бачать «документи перевірено»)
+        now = timezone.now()
+        for model, items in ((Tractor, tractors), (Trailer, trailers), (Driver, drivers)):
+            model.objects.filter(pk__in=[x.pk for x in items.values()], docs_verified_at__isnull=True) \
+                .update(docs_verified_at=now)
 
         self.stdout.write(self.style.SUCCESS(
             f"Автопарк: {len(tractors)} тягачів, {len(trailers)} причепів, {len(drivers)} водіїв, "
