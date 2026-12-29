@@ -7,6 +7,7 @@ import MarketMap, { type MarketCenter, type MarketRoute } from "@/components/Mar
 import {
   Budget, MyOffers, OfferButton, OfferForm, type MarketOrder, type OfferButtonProps,
 } from "@/components/MarketBits";
+import { RatingBadge } from "@/components/Reviews";
 import { ControlPanel, Empty, LoadMore, Loading } from "@/components/ui";
 import { useApi, useDebounced, usePagedList, withParams } from "@/lib/api";
 import { fmtNum, fmtPeriod } from "@/lib/format";
@@ -43,7 +44,10 @@ function MarketCard(props: OfferButtonProps & { onDone: () => void; onMap: () =>
             <span className="text-[12px] text-quiet">бюджет </span><Budget o={o} />
           </span>
         </div>
-        <div className="text-[12px] text-quiet">{o.customer.title}</div>
+        <div className="flex flex-wrap items-baseline gap-x-2 text-[12px] text-quiet">
+          {o.customer.title}
+          {o.customer_rating && <RatingBadge rating={o.customer_rating} title="Рейтинг замовника: середня оцінка перевізників" />}
+        </div>
         {o.my_offers.length > 0 && (
           <div className="text-[12px]">
             <span className="text-quiet">Моя пропозиція: </span>
@@ -60,14 +64,15 @@ function MarketCard(props: OfferButtonProps & { onDone: () => void; onMap: () =>
   );
 }
 
-/** Параметри для сервера: без порожніх; радіус — лише з центром. */
+/** Параметри для сервера: без порожніх; радіус — лише з центром: явним (lat, lng) або населеним пунктом
+ *  завантаження (сервер бере його центр з OpenStreetMap; без координат — радіус ігнорує). */
 function serverParams(f: MarketFilterParams, q: string): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries({ ...f, q })) if (v) out[k] = v;
-  if (!(out.lat && out.lng && out.radius_km)) {
+  if (!(out.lat && out.lng)) {
     delete out.lat;
     delete out.lng;
-    delete out.radius_km;
+    if (!out.load_area) delete out.radius_km;
   }
   return out;
 }
@@ -114,7 +119,12 @@ export default function MarketView() {
 
   function applySaved(s: SavedSearch) {
     setFilters(s.params);
-    setLabels({ load_area: s.labels.load_area, unload_area: s.labels.unload_area, center: s.params.lat ? "збережений центр" : "" });
+    setLabels({
+      load_area: s.labels.load_area,
+      unload_area: s.labels.unload_area,
+      center: s.params.lat ? "збережений центр" : "",
+      load_area_center: s.center?.from_area ? { lat: s.center.lat, lng: s.center.lng } : null,
+    });
     setRev((r) => r + 1);
   }
 
@@ -134,10 +144,15 @@ export default function MarketView() {
     } : null),
     [d],
   );
-  const center = useMemo<MarketCenter | null>(
-    () => (filters.lat && filters.lng ? { lat: Number(filters.lat), lng: Number(filters.lng), radiusKm: Number(filters.radius_km) || null } : null),
-    [filters.lat, filters.lng, filters.radius_km],
-  );
+  // Коло радіуса: явний центр — одразу; центр населеного пункту — як його зрозумів сервер (map.data.center)
+  const serverCenter = map.data?.center;
+  const center = useMemo<MarketCenter | null>(() => {
+    if (filters.lat && filters.lng) return { lat: Number(filters.lat), lng: Number(filters.lng), radiusKm: Number(filters.radius_km) || null };
+    if (serverCenter?.from_area && filters.load_area && filters.radius_km) {
+      return { lat: serverCenter.lat, lng: serverCenter.lng, radiusKm: serverCenter.radius_km };
+    }
+    return null;
+  }, [filters.lat, filters.lng, filters.radius_km, filters.load_area, serverCenter]);
   const groupPins = useMemo(() => (group ? pins.filter((p) => group.includes(p.id)) : []), [group, pins]);
   const panelOpen = mode === "map" && (selected !== null || groupPins.length > 0);
   const nFilters = activeCount(filters);
@@ -222,7 +237,12 @@ export default function MarketView() {
                             <td className="whitespace-nowrap">{fmtPeriod(o.date_from, o.date_to)}</td>
                             <td className="num">{o.free_trips} з {o.planned_trips}</td>
                             <td className="num whitespace-nowrap"><Budget o={o} /></td>
-                            <td>{o.customer.title}</td>
+                            <td>
+                              {o.customer.title}
+                              {o.customer_rating && (
+                                <div><RatingBadge rating={o.customer_rating} title="Рейтинг замовника: середня оцінка перевізників" /></div>
+                              )}
+                            </td>
                             <td><MyOffers o={o} /></td>
                             <td className="text-right whitespace-nowrap"><OfferButton {...rowProps(o)} /></td>
                           </tr>
@@ -250,7 +270,6 @@ export default function MarketView() {
           <div className="relative min-h-0 flex-1">
             <MarketMap
               pins={pins}
-              money={map.data?.money ?? false}
               selected={selected}
               group={group}
               route={route}
@@ -293,7 +312,7 @@ export default function MarketView() {
                   onChanged={() => { detail.reload(); map.reload(); }}
                 />
               ) : (
-                <MarketGroupList pins={groupPins} money={map.data?.money ?? false} onSelect={(id) => setSelected(id)} onClose={() => setGroup(null)} />
+                <MarketGroupList pins={groupPins} onSelect={(id) => setSelected(id)} onClose={() => setGroup(null)} />
               )}
             </aside>
           )}

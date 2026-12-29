@@ -183,7 +183,8 @@ class TerritorySerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Territory
-        fields = ["id", "code", "name", "category", "level", "label", "full_label", "is_demo"]
+        # карта: координати й відгуки — центр одиниці з OpenStreetMap (радіус на ринку)
+        fields = ["id", "code", "name", "category", "level", "label", "full_label", "is_demo", "lat", "lng"]
 
 
 class PointSerializer(serializers.ModelSerializer):
@@ -797,6 +798,17 @@ class MarketOrderSerializer(OrderListSerializer):
     unloading_idle_rate = serializers.DecimalField(max_digits=8, decimal_places=2, read_only=True)
     free_trips = serializers.SerializerMethodField()
     my_offers = serializers.SerializerMethodField()
+    # карта: координати й відгуки — рейтинг замовника за відгуками перевізників (None — не видно)
+    customer_rating = serializers.SerializerMethodField()
+
+    def get_customer_rating(self, obj):
+        bulk = _bulk(self.context, "customer_ratings")
+        if bulk is not None:
+            return bulk.get(obj.customer_id)
+        from trips.models import customer_rating
+        from .customer_review_views import can_see_customer_reviews
+        user = _user(self.context)
+        return customer_rating(obj.customer_id) if can_see_customer_reviews(user, obj.customer) else None
 
     def get_free_trips(self, obj) -> int:
         return max(obj.planned_trips - self.get_allocated_trips(obj), 0)
@@ -811,4 +823,4 @@ class MarketOrderSerializer(OrderListSerializer):
         return OfferSerializer(offers, many=True, context=self.context).data
 
     class Meta(OrderListSerializer.Meta):
-        fields = OrderListSerializer.Meta.fields + ["free_trips", "my_offers"]
+        fields = OrderListSerializer.Meta.fields + ["free_trips", "my_offers", "customer_rating"]

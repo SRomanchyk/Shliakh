@@ -9,8 +9,12 @@
     body=grain              — тип кузова
     lat, lng, radius_km     — точка завантаження не далі radius_km від центру (по прямій)
 
-Чому центр радіуса задає сам перевізник (натиском на карті, своїм місцем або точкою довідника):
-в офіційному кодифікаторі КАТОТТГ немає координат населених пунктів. Див. питання до Сергія у звіті.
+Центр радіуса:
+- явний (lat, lng) — натиск на карті, моє місце, точка довідника; тоді load_area лишається звичайним
+  фільтром «лежить у»;
+- без lat/lng — центр обраної одиниці load_area (населений пункт, громада, область), якщо для неї є
+  координати з OpenStreetMap (points/osm_coords.py). Тоді load_area — лише центр: «до 50 км від
+  с. Мачухи» включає й сусідні громади. Немає координат — радіус ігнорується, діє «лежить у».
 """
 
 import math
@@ -37,12 +41,34 @@ def _float(params, key) -> float | None:
     return v if math.isfinite(v) else None
 
 
-def center(params) -> tuple[float, float, float] | None:
-    """(широта, довгота, радіус км) або None, якщо радіус не задано чи задано неправильно."""
-    lat, lng, radius = _float(params, "lat"), _float(params, "lng"), _float(params, "radius_km")
-    if lat is None or lng is None or not radius or not (-90 <= lat <= 90 and -180 <= lng <= 180):
+def _explicit_center(params) -> tuple[float, float] | None:
+    lat, lng = _float(params, "lat"), _float(params, "lng")
+    if lat is None or lng is None or not (-90 <= lat <= 90 and -180 <= lng <= 180):
         return None
-    return lat, lng, min(max(radius, 1.0), MAX_RADIUS_KM)
+    return lat, lng
+
+
+def area_center(params) -> Territory | None:
+    """Одиниця load_area з координатами — центр радіуса, коли явного центру немає."""
+    if _explicit_center(params) or not _float(params, "radius_km"):
+        return None
+    if (t := _int(params, "load_area")) is None:
+        return None
+    return Territory.objects.filter(pk=t, lat__isnull=False, lng__isnull=False).first()
+
+
+def center(params) -> tuple[float, float, float] | None:
+    """(широта, довгота, радіус км) або None, якщо радіус не задано чи задано неправильно.
+    Центр — явний (lat, lng) або центр одиниці load_area (див. опис модуля)."""
+    radius = _float(params, "radius_km")
+    if not radius:
+        return None
+    point = _explicit_center(params)
+    if point is None and (t := area_center(params)) is not None:
+        point = (float(t.lat), float(t.lng))
+    if point is None:
+        return None
+    return point[0], point[1], min(max(radius, 1.0), MAX_RADIUS_KM)
 
 
 def area_ids(territory_id: int):
@@ -67,7 +93,7 @@ def points_within(lat: float, lng: float, radius_km: float) -> list[int]:
 
 def apply(qs: QuerySet, params) -> QuerySet:
     """Фільтри ринку, крім q і дат (їх застосовує api.filters.filter_orders)."""
-    if (t := _int(params, "load_area")) is not None:
+    if (t := _int(params, "load_area")) is not None and area_center(params) is None:
         qs = qs.filter(loading_point__settlement_id__in=area_ids(t))
     if (t := _int(params, "unload_area")) is not None:
         qs = qs.filter(unloading_point__settlement_id__in=area_ids(t))
@@ -109,16 +135,29 @@ def labels(params) -> dict:
     return out
 
 
+def center_info(params) -> dict | None:
+    """Центр радіуса для кабінету (коло на карті): {lat, lng, radius_km, from_area, label}."""
+    c = center(params)
+    if c is None:
+        return None
+    t = area_center(params)
+    return {"lat": c[0], "lng": c[1], "radius_km": c[2], "from_area": t is not None,
+            "label": t.label if t is not None else ""}
+
+
 def describe(params) -> str:
     """Опис фільтрів одним рядком: «завантаження: Полтавська обл.; Пшениця; зерновоз; 50 км від центру»."""
     names = labels(params)
     parts = []
-    if "load_area" in names:
+    c = center(params)
+    by_area = c is not None and area_center(params) is not None
+    if "load_area" in names and not by_area:
         parts.append(f"завантаження: {names['load_area']}")
     if "unload_area" in names:
         parts.append(f"вивантаження: {names['unload_area']}")
-    if c := center(params):
-        parts.append(f"до {c[2]:g} км від обраного місця")
+    if c:
+        place = names.get("load_area", "обраного населеного пункту") if by_area else "обраного місця"
+        parts.append(f"до {c[2]:g} км від {place}")
     if "cargo_type" in names:
         parts.append(names["cargo_type"])
     if "body" in names:

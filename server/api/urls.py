@@ -203,3 +203,13 @@ urlpatterns = [
     path("market/searches/<int:pk>/", market_views.market_search, name="market-search"),
     path("market/<int:pk>/", market_views.market_detail, name="market-detail"),
 ] + urlpatterns
+
+# --- карта: координати й відгуки — відгуки перевізників про замовників (хвиля 2) ----------------
+from . import customer_review_views  # noqa: E402 — окремим блоком, щоб не конфліктувати з іншими гілками
+
+urlpatterns += [
+    path("trips/<int:pk>/customer-review/", customer_review_views.trip_customer_review, name="trip-customer-review"),
+    path("companies/<int:pk>/customer-reviews/", customer_review_views.customer_reviews, name="customer-reviews"),
+    path("customer-reviews/<int:pk>/reply/", customer_review_views.customer_review_reply,
+         name="customer-review-reply"),
+]

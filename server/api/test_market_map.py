@@ -20,7 +20,7 @@ from orders.models import CargoType, Order
 from points.models import Territory
 
 ZL_LOGIST = "logist@zernolog.example"     # бачить суми
-ZL_DISPATCH = "dispatch@zernolog.example"  # диспетчер: сум не бачить (у компанії є колеги)
+ZL_DISPATCH = "dispatch@zernolog.example"  # диспетчер: бюджет бачить, суми договорів і фінанси — ні
 PT = "dispatch@pivdentrans.example"        # сам у компанії — може все; має тентовий причіп
 AGRO = "logist@agro-shid.example"          # замовник
 
@@ -60,7 +60,6 @@ class MarketMapTests(TestCase):
     def test_demo_has_several_pins_with_prices(self):
         self.login(ZL_LOGIST)
         data = self.get("api:market-map")
-        self.assertTrue(data["money"])
         self.assertGreaterEqual(data["count"], 8)
         self.assertFalse(data["truncated"])
         p = next(x for x in data["items"] if x["number"] == 1048)
@@ -72,12 +71,17 @@ class MarketMapTests(TestCase):
         # ZL уже подав пропозицію до №1048 — мітка позначена «моя пропозиція»
         self.assertTrue(p["mine"])
 
-    def test_dispatcher_sees_pins_without_sums(self):
+    def test_dispatcher_sees_budget_but_not_finances(self):
+        """Рішення 29.12.2026 (хвиля 2): бюджет замовлення диспетчер бачить у списку, деталях і на мітках —
+        щоб запропонувати ставку; «Фінанси» й рахунки — і далі ні."""
         self.login(ZL_DISPATCH)
         data = self.get("api:market-map")
-        self.assertFalse(data["money"])
-        self.assertTrue(data["items"])
-        self.assertTrue(all(p["price"] is None for p in data["items"]))
+        self.assertIn(1750.0, {p["price"] for p in data["items"]})
+        listed = {o["number"]: o for o in self.get("api:market", limit=100)["results"]}
+        order = Order.objects.filter(number__in=listed, budget_rate__isnull=False).first()
+        self.assertEqual(Decimal(str(listed[order.number]["budget_rate"])), order.budget_rate)
+        self.assertEqual(Decimal(str(self.get("api:market-detail", order.pk)["budget_rate"])), order.budget_rate)
+        self.assertEqual(self.client.get(reverse("api:finance")).status_code, 403)
 
     def test_only_my_bodies(self):
         """Тентові замовлення бачить лише перевізник із тентовим причепом."""
@@ -121,6 +125,33 @@ class MarketMapTests(TestCase):
         # Без центру радіус ігнорується; неправильні значення не ламають запит
         self.assertEqual(len(self.pins(radius_km="10")), len(self.pins()))
         self.assertEqual(len(self.pins(lat="abc", lng="35", radius_km="10")), len(self.pins()))
+
+    def test_radius_from_settlement_without_map_click(self):
+        """Обрав населений пункт і радіус — центр радіуса в центрі пункту (координати з OSM)."""
+        self.login(ZL_LOGIST)
+        dnipro = Territory.objects.get(name="Дніпро", category=Territory.Category.CITY)
+        # Без координат радіус ігнорується: діє «завантаження в межах пункту»
+        only_city = self.pins(load_area=dnipro.pk, radius_km="50")
+        self.assertEqual({Order.objects.get(number=n).loading_point.name for n in only_city}, {"Дніпровський елеватор"})
+        self.assertIsNone(self.get("api:market-map", load_area=dnipro.pk, radius_km="50")["center"])
+        Territory.objects.filter(pk=dnipro.pk).update(lat=Decimal("48.4647"), lng=Decimal("35.0462"),
+                                                      coords_source="osm_place")
+        data = self.get("api:market-map", load_area=dnipro.pk, radius_km="50")
+        names = {Order.objects.get(number=p["number"]).loading_point.name for p in data["items"]}
+        self.assertEqual(names, {"Дніпровський елеватор", "Кам'янський КХП"})  # і сусіднє місто
+        self.assertEqual(data["center"], {"lat": 48.4647, "lng": 35.0462, "radius_km": 50.0, "from_area": True,
+                                          "label": "м. Дніпро"})
+        # Явний центр (карта, моє місце) — load_area знову фільтр «лежить у»
+        self.assertEqual(set(self.pins(load_area=dnipro.pk, radius_km="50", lat="48.5", lng="35.0")), set(only_city))
+        # Збережений пошук описує центр назвою
+        s = self.client.post(reverse("api:market-searches"),
+                             {"params": {"load_area": str(dnipro.pk), "radius_km": "50"}},
+                             content_type="application/json").json()
+        self.assertIn("до 50 км від м. Дніпро", s["summary"])
+        self.assertTrue(s["center"]["from_area"])
+        # Координати віддає й довідник КАТОТТГ — кабінет знає, чи можна брати пункт центром
+        found = self.get("api:territories", q="Дніпро")
+        self.assertEqual(next(t for t in found if t["id"] == dnipro.pk)["lat"], 48.4647)
 
     def test_cargo_and_dates(self):
         self.login(ZL_LOGIST)
@@ -230,12 +261,12 @@ class MarketMapTests(TestCase):
         self.assertIn("бюджет", n.text)
         self.assertEqual(n.link, f"/cabinet/market?order={order.pk}")
 
-    def test_dispatcher_notification_without_sum(self):
+    def test_dispatcher_notification_with_budget(self):
         self.login(ZL_DISPATCH)
         self.save_search({}, name="Усе")
         self.publish_copy()
         n = Notification.objects.get(kind=Notification.Kind.MARKET_MATCH)
-        self.assertNotIn("бюджет", n.text)
+        self.assertIn("бюджет", n.text)
 
     def test_throttle_and_digest(self):
         self.login(ZL_LOGIST)

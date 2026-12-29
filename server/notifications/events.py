@@ -537,6 +537,23 @@ def review_replied(review, actor=None):
            _trip_link(review.trip), exclude=actor)
 
 
+# --- карта: координати й відгуки — відгук перевізника про замовника (хвиля 2) ---------------------
+
+def customer_reviewed(review, actor=None):
+    """Перевізник залишив відгук про замовника → замовнику (керівник і логісти, хто веде замовлення)."""
+    notify(review.customer, K.CUSTOMER_REVIEW,
+           f"Перевізник {review.carrier} залишив відгук про вашу компанію за рейсом {review.trip.ttn_number}: "
+           f"{review.rating} з 5.", _trip_link(review.trip),
+           users=roles.users_with(review.customer, roles.REVIEW), exclude=actor)
+
+
+def customer_review_replied(review, actor=None):
+    """Замовник відповів на відгук перевізника → перевізнику."""
+    notify(review.carrier, K.REVIEW_REPLIED,
+           f"{review.customer} відповів на ваш відгук за рейсом {review.trip.ttn_number}.",
+           _trip_link(review.trip), exclude=actor)
+
+
 def document_rejected(doc):
     notify(doc.company, K.DOCUMENT_REJECTED,
            f"Оператор відхилив документ «{doc.get_kind_display()}»: {doc.review_note}. Завантажте виправлений.",
@@ -643,11 +660,12 @@ def _market_link(order=None) -> str:
 
 
 def market_match(search, order, earlier: int = 0):
-    """Нове замовлення під збережений пошук → лише власнику пошуку. Бюджет — лише посаді, що бачить суми."""
+    """Нове замовлення під збережений пошук → лише власнику пошуку. Бюджет бачить і диспетчер
+    (рішення 29.12.2026, хвиля 2): він подає пропозицію за ставкою."""
     o = order
     text = (f"Нове замовлення за пошуком «{search.name}»: №{o.number}, {o.cargo_name}, "
             f"{o.loading_point.name} → {o.unloading_point.name}, {o.date_from:%d.%m}–{o.date_to:%d.%m}")
-    if o.budget_rate and roles.allowed(search.user.memberships.filter(company=search.company).first(), roles.MONEY):
+    if o.budget_rate:
         text += f", бюджет {num(o.budget_rate)} {o.rate_suffix}"
     if earlier:
         text += f". Ще {earlier} нових за останню годину — у списку"

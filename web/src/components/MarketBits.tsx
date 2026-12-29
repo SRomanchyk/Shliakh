@@ -6,10 +6,15 @@ import { Badge } from "@/components/ui";
 import { fmtNum, fmtUah } from "@/lib/format";
 import { CanDo } from "@/lib/session";
 import { useAction } from "@/lib/useAction";
-import type { Offer, Order } from "@/lib/types";
+import type { CustomerRating, Offer, Order } from "@/lib/types";
 
 /** Відкрите замовлення на ринку: рядок списку або деталі з карти. */
-export type MarketOrder = Order & { free_trips: number; my_offers: Offer[] };
+export type MarketOrder = Order & {
+  free_trips: number;
+  my_offers: Offer[];
+  /** Рейтинг замовника за відгуками перевізників; null — не видно (перевізник не акредитований). */
+  customer_rating?: CustomerRating | null;
+};
 
 export const unitOf = (o: Pick<Order, "rate_unit">) => (o.rate_unit === "per_t" ? "грн/т" : "грн/рейс");
 

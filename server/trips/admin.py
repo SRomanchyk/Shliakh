@@ -509,3 +509,19 @@ class TripRouteProposalAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return False
+
+# --- карта: координати й відгуки — відгуки перевізників про замовників (лише перегляд оператором) -----
+from .models import CustomerReview  # noqa: E402
+
+
+@admin.register(CustomerReview)
+class CustomerReviewAdmin(admin.ModelAdmin):
+    list_display = ["trip", "customer", "carrier", "rating", "payment", "idle", "weight", "created_at", "replied_at"]
+    list_filter = ["rating"]
+    search_fields = ["customer__name", "carrier__name", "trip__ttn_number", "comment"]
+    list_select_related = ["trip", "customer", "carrier"]
+    readonly_fields = ["trip", "customer", "carrier", "author", "rating", "payment", "idle", "weight", "comment",
+                       "created_at", "updated_at", "reply", "replied_at", "reply_author"]
+
+    def has_add_permission(self, request):
+        return False

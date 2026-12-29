@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { TripIdle } from "@/components/IdleTime";
 import MapView, { type MapMarker } from "@/components/MapView";
+import { TripCustomerReview } from "@/components/CustomerReviews";
 import { TripReview } from "@/components/Reviews";
 import ShareTracking from "@/components/ShareTracking";
 import { TripFleetDocsCard } from "@/components/FleetDocs";
@@ -234,6 +235,8 @@ export default function TripView() {
           {/* компенсації (задача 2.7): претензія й акт врегулювання за спором */}
           {seesMoney && <TripCompensations key={`comp-${t.disputes.map((d) => d.state).join()}`} tripId={t.id} />}
           <TripReview key={`rev-${t.status}`} tripId={t.id} carrierTitle={t.carrier.title} />
+          {/* карта: координати й відгуки — відгук перевізника про замовника (хвиля 2) */}
+          <TripCustomerReview key={`crev-${t.status}`} tripId={t.id} />
           <ShareTracking key={`share-${t.status}`} t={t} />
           <section className="sheet">
             <h2 className="mb-2 text-[13px] font-semibold text-plum">Етапи</h2>

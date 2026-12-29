@@ -32,6 +32,7 @@ from orders.models import Allocation, Order
 from trips.models import Trip, carrier_rating
 
 from . import access, bulk, filters
+from .customer_review_views import can_see_customer_reviews  # карта: координати й відгуки
 from .pagination import paginated
 from .review_views import can_see_carrier_reviews
 
@@ -198,6 +199,8 @@ def counterparty(request, pk):
         "platform_roles": company.roles,
         # Відгуки про перевізника — за правилами відгуків (усім замовникам платформи)
         "reviews_visible": company.is_carrier and can_see_carrier_reviews(request.user, company),
+        # карта: координати й відгуки — відгуки перевізників про замовника (акредитованим перевізникам)
+        "customer_reviews_visible": company.is_customer and can_see_customer_reviews(request.user, company),
         "orders": [
             {
                 "id": o["id"], "number": o["number"], "cargo_name": o["cargo_name"], "total_t": o["total_t"],

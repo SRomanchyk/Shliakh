@@ -21,9 +21,8 @@ export type MarketCenter = { lat: number; lng: number; radiusKm: number | null }
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[ch]!);
 
-function pinLabel(p: MarketPin, money: boolean): string {
-  if (p.price != null) return pinPrice(p.price, p.unit);
-  return money ? "запит цін" : `№${p.number}`;
+function pinLabel(p: MarketPin): string {
+  return p.price != null ? pinPrice(p.price, p.unit) : "запит цін";
 }
 
 /** Мітка-«ціна»: прямокутник зі стрілкою вниз, вістря — точно в точці завантаження. */
@@ -59,7 +58,6 @@ function dotIcon(Lf: L, color: string) {
 
 export default function MarketMap({
   pins,
-  money,
   selected,
   group,
   route,
@@ -71,7 +69,6 @@ export default function MarketMap({
   bottomInset = 0,
 }: {
   pins: MarketPin[];
-  money: boolean;
   selected: number | null;
   group: number[] | null;
   route: MarketRoute | null;
@@ -92,10 +89,10 @@ export default function MarketMap({
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const refs = useRef<{ Lf: L; map: L; pins: L; route: L; circle: L } | null>(null);
-  const latest = useRef({ pins, money, selected, group, picking, onPick, onSelect, onGroup, route });
+  const latest = useRef({ pins, selected, group, picking, onPick, onSelect, onGroup, route });
 
   useEffect(() => {
-    latest.current = { pins, money, selected, group, picking, onPick, onSelect, onGroup, route };
+    latest.current = { pins, selected, group, picking, onPick, onSelect, onGroup, route };
   });
 
   /** Перемалювати мітки й групи для поточного масштабу. */
@@ -103,7 +100,7 @@ export default function MarketMap({
     const r = refs.current;
     if (!r) return;
     const { Lf, map } = r;
-    const { pins: all, money: m, selected: sel, group: grp } = latest.current;
+    const { pins: all, selected: sel, group: grp } = latest.current;
     r.pins.clearLayers();
     const zoom = map.getZoom();
     const cells = new Map<string, MarketPin[]>();
@@ -119,7 +116,7 @@ export default function MarketMap({
       if (items.length === 1) {
         const p = items[0];
         Lf.marker([p.lat, p.lng], {
-          icon: priceIcon(Lf, pinLabel(p, m), p.id === sel || inGroup.has(p.id), p.mine),
+          icon: priceIcon(Lf, pinLabel(p), p.id === sel || inGroup.has(p.id), p.mine),
           zIndexOffset: p.id === sel ? 1000 : 0,
           keyboard: true,
           title: `Замовлення №${p.number}: ${p.cargo}`,
@@ -154,7 +151,11 @@ export default function MarketMap({
         if (!alive || !box.current) return;
         map = Lf.map(box.current, { scrollWheelZoom: true, zoomControl: true });
         attach(map, wrap.current); // на телефоні — двома пальцями
-        Lf.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 18, attribution: "© OpenStreetMap" }).addTo(map);
+        Lf.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+          maxZoom: 18,
+          // карта й центри населених пунктів (радіус пошуку) — з OpenStreetMap, ліцензія ODbL
+          attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">учасники OpenStreetMap</a> — карта й центри населених пунктів',
+        }).addTo(map);
         map.setView(UKRAINE, 6);
         refs.current = {
           Lf,
@@ -190,7 +191,7 @@ export default function MarketMap({
   // Вибрана мітка чи група — лише перемалювати
   useEffect(() => {
     if (ready) draw();
-  }, [selected, group, money, ready, draw]);
+  }, [selected, group, ready, draw]);
 
   // Маршрут: лінія від завантаження до вивантаження з відстанню по прямій
   useEffect(() => {

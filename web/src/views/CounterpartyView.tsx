@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
+import { CustomerReviewsList } from "@/components/CustomerReviews";
 import { CarrierReviewsList, RatingBadge } from "@/components/Reviews";
 import { Badge, ControlPanel, Empty, Field, Loading } from "@/components/ui";
 import { useApi } from "@/lib/api";
@@ -59,6 +60,12 @@ export default function CounterpartyView() {
                 <p className="text-[12px] text-quiet">Відгуки про перевізників бачать акредитовані замовники платформи.</p>
               </section>
             )
+          )}
+          {c.customer_reviews_visible && (
+            <section className="sheet">
+              <h2 className="mb-2 text-[13px] font-semibold text-plum">Відгуки перевізників про замовника</h2>
+              <CustomerReviewsList customerId={c.id} limit={5} />
+            </section>
           )}
         </div>
 

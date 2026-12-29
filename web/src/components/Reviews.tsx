@@ -7,21 +7,21 @@ import { CanDo } from "@/lib/session";
 import { useAction } from "@/lib/useAction";
 import type { CarrierRating, CarrierReviews, Review, TripReviewState } from "@/lib/types";
 
-const fmtAvg = (v: number) => v.toLocaleString("uk-UA", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+export const fmtAvg = (v: number) => v.toLocaleString("uk-UA", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
 /** Рейтинг перевізника коротко: «★ 4,5 · 12 відгуків» або «відгуків ще немає». */
-export function RatingBadge({ rating }: { rating: CarrierRating }) {
+export function RatingBadge({ rating, title = "Середня оцінка замовників після рейсів" }: { rating: CarrierRating; title?: string }) {
   if (!rating.count || rating.average == null) return <span className="text-[12px] text-quiet">відгуків ще немає</span>;
   const n = rating.count % 100;
   const word = n % 10 === 1 && n !== 11 ? "відгук" : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n) ? "відгуки" : "відгуків";
   return (
-    <span className="whitespace-nowrap text-[12px]" title="Середня оцінка замовників після рейсів">
+    <span className="whitespace-nowrap text-[12px]" title={title}>
       <span className="text-amber-600">★</span> {fmtAvg(rating.average)} <span className="text-quiet">· {rating.count} {word}</span>
     </span>
   );
 }
 
-function Stars({ value }: { value: number }) {
+export function Stars({ value }: { value: number }) {
   return (
     <span className="text-amber-600" aria-label={`${value} з 5`}>
       {"★".repeat(value)}
@@ -30,8 +30,21 @@ function Stars({ value }: { value: number }) {
   );
 }
 
-/** Відповідь перевізника: один раз на відгук; змінити не можна, тому перед збереженням — попередження. */
-function ReplyForm({ reviewId, onDone }: { reviewId: number; onDone: () => void }) {
+/** Відповідь на відгук (перевізника — на відгук замовника, замовника — на відгук перевізника): один раз;
+ *  змінити не можна, тому перед збереженням — попередження. */
+export function ReplyForm({
+  reviewId,
+  onDone,
+  url = `reviews/${reviewId}/reply`,
+  placeholder = "Ваша відповідь замовникам: що сталося, що зроблено",
+  audience = "Її побачать усі замовники.",
+}: {
+  reviewId: number;
+  onDone: () => void;
+  url?: string;
+  placeholder?: string;
+  audience?: string;
+}) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
   const { run, busy, error } = useAction(onDone);
@@ -47,7 +60,7 @@ function ReplyForm({ reviewId, onDone }: { reviewId: number; onDone: () => void 
       className="mt-1 flex flex-col gap-2 border-l-2 border-teal pl-3"
       onSubmit={async (e) => {
         e.preventDefault();
-        if (await run(`reviews/${reviewId}/reply`, { text })) setOpen(false);
+        if (await run(url, { text })) setOpen(false);
       }}
     >
       <textarea
@@ -55,11 +68,11 @@ function ReplyForm({ reviewId, onDone }: { reviewId: number; onDone: () => void 
         rows={3}
         maxLength={1000}
         required
-        placeholder="Ваша відповідь замовникам: що сталося, що зроблено"
+        placeholder={placeholder}
         value={text}
         onChange={(e) => setText(e.target.value)}
       />
-      <p className="text-[12px] text-quiet">Відповісти можна лише один раз; змінити відповідь потім не вийде. Її побачать усі замовники.</p>
+      <p className="text-[12px] text-quiet">Відповісти можна лише один раз; змінити відповідь потім не вийде. {audience}</p>
       {error && <p role="alert" className="text-[12px] text-red-700">{error}</p>}
       <div className="flex gap-2">
         <button className="btn" disabled={busy || !text.trim()}>Опублікувати відповідь</button>
