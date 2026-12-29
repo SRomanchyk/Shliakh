@@ -1,6 +1,23 @@
 from django.contrib import admin
 
-from .models import Invoice, TripPayment
+from .models import CompanyTariff, Invoice, TripPayment
+
+
+@admin.register(CompanyTariff)
+class CompanyTariffAdmin(admin.ModelAdmin):
+    """Індивідуальна плата платформи для замовника на період: пільги й домовленості з клієнтами.
+    Зарезервовані рейси не перераховуються — ставка фіксується в резерві."""
+    list_display = ("company", "fee_per_t", "valid_from", "valid_to", "welcome", "note", "created_by")
+    list_filter = ("welcome",)
+    search_fields = ("company__name", "company__code")
+    autocomplete_fields = ("company",)
+    readonly_fields = ("welcome", "created_at", "created_by")
+    fields = ("company", "fee_per_t", "valid_from", "valid_to", "note", "welcome", "created_at", "created_by")
+
+    def save_model(self, request, obj, form, change):
+        if not change:
+            obj.created_by = request.user
+        super().save_model(request, obj, form, change)
 
 
 @admin.register(TripPayment)

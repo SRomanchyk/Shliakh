@@ -221,7 +221,8 @@ def _platform_line(a: dict, ttn: str, route: str) -> dict:
         return {"description": (f"Послуги платформи «Шлях» з організації угоди: комісія {num(a['percent'])} % "
                                 f"від фрахту {a['freight']} грн за рейсом {ttn}, маршрут {route}")[:500],
                 "quantity": Decimal(1), "unit": "послуга", "price": a["commission"]}
-    return {"description": f"Послуги платформи «Шлях» з організації угоди за рейсом {ttn}, маршрут {route}"[:500],
+    free = " (пільговий тариф, 0 грн/т)" if not a["fee_per_t"] else ""
+    return {"description": f"Послуги платформи «Шлях» з організації угоди за рейсом {ttn}, маршрут {route}{free}"[:500],
             "quantity": a["weight_t"] or Decimal(0), "unit": "т", "price": a["fee_per_t"]}
 
 

@@ -3,7 +3,9 @@
 Суми не зберігаються, а рахуються з даних рейсу: ставка частини замовлення × вага
 (фактична на вивантаженні, до того — планова) або ставка за рейс. Плату платформи сплачує
 замовник понад фрахт; перевізник отримує фрахт повністю. Плата — грн за тонну ваги рейсу
-(PLATFORM_FEE_PER_T, рішення 29.12.2026), так само й для ставки за рейс. У коді й API вона зветься
+(PLATFORM_FEE_PER_T, рішення 29.12.2026), так само й для ставки за рейс; індивідуальний тариф
+замовника на період (пільговий перший місяць тощо) — billing.tariffs. Ставка береться на сьогодні,
+а з резервом фіксується. У коді й API вона зветься
 commission (історична назва): рейси, зарезервовані до 29.12.2026, рахуються відсотком від фрахту.
 Виплата перевізнику настає, коли гроші в резерві й одержувач підписав приймання.
 Простій понад норму (trips.services.idle_time) у резерв не входить: резерв робиться до рейсу, коли
@@ -16,7 +18,6 @@ commission (історична назва): рейси, зарезервован
 
 from decimal import ROUND_HALF_UP, Decimal
 
-from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
 
@@ -26,6 +27,7 @@ from orders.models import Allocation, Order
 from trips.models import Trip
 from trips.services import idle_time
 
+from . import tariffs
 from .models import TripPayment
 
 CENT = Decimal("0.01")
@@ -35,8 +37,9 @@ def money(v: Decimal) -> Decimal:
     return v.quantize(CENT, rounding=ROUND_HALF_UP)
 
 
-def current_fee_per_t() -> Decimal:
-    return Decimal(str(settings.PLATFORM_FEE_PER_T))
+def current_fee_per_t(company_id=None, cache: dict | None = None) -> Decimal:
+    """Ставка грн/т на сьогодні: тариф компанії-замовника або загальна."""
+    return tariffs.fee_for(company_id, cache=cache)
 
 
 def payment_of(trip: Trip):
@@ -46,11 +49,12 @@ def payment_of(trip: Trip):
         return None
 
 
-def amounts(trip: Trip) -> dict:
+def amounts(trip: Trip, fees: dict | None = None) -> dict:
     """Фрахт, плата платформи (commission) й до сплати (total — те, що резервується); final — чи за
     фактичною вагою. fee_per_t — ставка плати, грн/т; percent — лише в старих резервах з відсотком
     (тоді fee_per_t — None). idle — оплата простою понад норму, відома на зараз (idle_final — обидва
-    простої вже відомі); її сплачують понад total, без плати платформи."""
+    простої вже відомі); її сплачують понад total, без плати платформи.
+    fees — кеш ставок на один запит (для довгих списків)."""
     allocation = trip.allocation
     final = trip.unloaded_t is not None
     weight = trip.unloaded_t if final else trip.planned_t
@@ -65,7 +69,7 @@ def amounts(trip: Trip) -> dict:
         percent = payment.commission_percent  # резерв до 29.12.2026 — за відсотком від фрахту
         commission = money(freight * percent / 100)
     else:
-        fee_per_t = payment.fee_per_t if payment else current_fee_per_t()
+        fee_per_t = payment.fee_per_t if payment else current_fee_per_t(allocation.order.customer_id, fees)
         commission = money(fee_per_t * (weight or Decimal(0)))
     idle = idle_time(trip)
     return {"weight_t": weight, "final": final, "freight": freight, "fee_per_t": fee_per_t, "percent": percent,

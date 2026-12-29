@@ -15,6 +15,7 @@ from rest_framework.response import Response
 from audit.services import log
 from companies import roles as perm
 from billing import services as billing
+from billing import tariffs
 from notifications import events as notify
 from trips.models import Trip
 
@@ -26,8 +27,8 @@ TRIPS = Trip.objects.select_related(
 ).order_by("-date", "-id")
 
 
-def _row(trip: Trip, as_customer: bool) -> dict:
-    a = billing.amounts(trip)
+def _row(trip: Trip, as_customer: bool, fees: dict | None = None) -> dict:
+    a = billing.amounts(trip, fees)
     code, paid_at = billing.status(trip)
     payment = billing.payment_of(trip)
     order = trip.allocation.order
@@ -83,12 +84,13 @@ def _section(request, trips, as_customer: bool):
     що в рахунках, тому підрахунок у Python, а не в базі (тисячі рейсів — десятки мілісекунд).
     """
     params = request.query_params
+    fees = {}  # ставки плати платформи на цей запит: один запит до бази на замовника, а не на рядок
     computed = []  # (рейс, стан оплати, суми)
     for t in filters.filter_trips(trips, params, with_status=False):
         code = billing.status(t)[0]
         if code == billing.NOT_NEEDED:
             continue
-        a = billing.amounts(t)
+        a = billing.amounts(t, fees)
         a["frozen"] = billing.frozen(t)
         if as_customer:
             payment = billing.payment_of(t)
@@ -122,11 +124,20 @@ def _section(request, trips, as_customer: bool):
     wanted = {p for p in (params.get("pay") or "").split(",") if p in PAY_STATUSES}
     rows = [t for t, code, _ in computed if not wanted or code in wanted]
     page, meta = page_of(request, rows)
-    section = {"rows": [_row(t, as_customer) for t in (rows if page is None else page)],
+    section = {"rows": [_row(t, as_customer, fees) for t in (rows if page is None else page)],
                "totals": totals, "counts": counts}
     if meta:
         section |= meta
     return section
+
+
+def _fee_info(ids: set[int]) -> dict:
+    """Ставка плати платформи для компанії користувача на сьогодні; fee_until і fee_note — якщо діє
+    індивідуальний тариф (напр. пільговий перший місяць)."""
+    tariff = tariffs.tariff_on(next(iter(ids))) if len(ids) == 1 else None
+    if not tariff:
+        return {"fee_per_t": tariffs.default_fee_per_t(), "fee_until": None, "fee_note": ""}
+    return {"fee_per_t": tariff.fee_per_t, "fee_until": tariff.valid_to, "fee_note": tariff.note}
 
 
 @api_view(["GET"])
@@ -136,7 +147,7 @@ def finance(request):
     access.require(request.user, perm.MONEY)  # диспетчер «Фінансів» не бачить (рішення 28.12.2026)
     ids = access.company_ids(request.user)
     side = request.query_params.get("side")
-    data = {"fee_per_t": billing.current_fee_per_t(), "customer": None, "carrier": None}
+    data = {**_fee_info(ids), "customer": None, "carrier": None}
     if side in (None, "", "customer"):
         data["customer"] = _section(request, TRIPS.filter(allocation__order__customer_id__in=ids), True)
     if side in (None, "", "carrier"):
