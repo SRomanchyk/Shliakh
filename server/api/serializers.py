@@ -595,7 +595,7 @@ class TripListSerializer(serializers.ModelSerializer):
     def get_order(self, obj):
         o = obj.order
         return {"id": o.id, "number": o.number, "cargo_name": o.cargo_name,
-                "from": o.loading_point.name, "to": o.unloading_point.name}
+                "from": obj.cur_loading_point.name, "to": obj.cur_unloading_point.name}
 
     def get_carrier(self, obj):
         return CompanyBriefSerializer(obj.carrier).data
@@ -736,8 +736,8 @@ class TripDetailSerializer(TripListSerializer):
     def get_route(self, obj):
         o = obj.order
         return {
-            "from": PointBriefSerializer(o.loading_point).data,
-            "to": PointBriefSerializer(o.unloading_point).data,
+            "from": PointBriefSerializer(obj.cur_loading_point).data,  # з урахуванням переїзду й переадресації
+            "to": PointBriefSerializer(obj.cur_unloading_point).data,
             "distance_km": o.distance_km,
         }
 

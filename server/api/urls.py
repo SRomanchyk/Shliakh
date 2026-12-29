@@ -96,6 +96,8 @@ urlpatterns = [
     path("dispute-files/<int:pk>/", dispute_views.dispute_file, name="dispute-file"),
     # Запити на зміну рейсу: заміна машини чи водія, скасування замовником (агент 5, хвиля Д-1)
     path("trips/<int:pk>/changes/", change_views.trip_changes, name="trip-changes"),
+    # переадресація: додаткова угода до договору-заявки (до загального шляху дій — щоб не перехопив slug)
+    path("trip-changes/<int:pk>/addendum/", change_views.addendum, name="trip-change-addendum"),
     path("trip-changes/<int:pk>/<slug:action>/", change_views.change_action, name="trip-change-action"),
     path("trips/<int:pk>/share/", share_views.trip_share, name="trip-share"),
     path("trip-events/<int:pk>/photo/", media_views.trip_event_photo, name="trip-event-photo"),

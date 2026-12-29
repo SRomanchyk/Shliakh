@@ -129,9 +129,9 @@ def trips_report(request) -> Export:
             o = t.allocation.order
             idle = idle_time(t)
             row = [
-                t.ttn_number, t.date, o.number, o.cargo_name, o.loading_point.name, o.unloading_point.name,
+                t.ttn_number, t.date, o.number, o.cargo_name, t.cur_loading_point.name, t.cur_unloading_point.name,
                 t.tractor.plate, t.trailer.plate if t.trailer_id else "", t.driver.full_name if t.driver_id else "",
-                t.allocation.carrier, o.customer, o.shipper, o.consignee,
+                t.allocation.carrier, o.customer, o.shipper, t.cur_consignee,
                 t.planned_t, t.loaded_t, t.unloaded_t, t.shortage_t,
                 idle["loading"]["over_hours"], idle["unloading"]["over_hours"], t.get_status_display(),
                 t.open_disputes, t.incident_since,
@@ -450,6 +450,11 @@ REPORTS = {
     "trips": trips_report, "finance": finance_report, "invoices": invoices_report, "orders": orders_report,
     "fleet": fleet_report, "counterparties": counterparties_report, "points": points_report,
 }
+
+# переадресація: реєстр запитів на зміну рейсу (api/change_report.py)
+from .change_report import changes_report  # noqa: E402
+
+REPORTS["changes"] = changes_report
 
 
 class ReportView(APIView):

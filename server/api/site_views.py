@@ -9,10 +9,10 @@
 """
 
 import datetime
+from decimal import Decimal
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Count, Sum
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -72,7 +72,7 @@ def site_report(request, pk):
         raise ValidationError("Невідома дія.")
     role = _role_for(kind, access.trip_roles(request.user, trip), trip, data.get("role"))
     o = trip.order
-    company = o.shipper if role == R.SHIPPER else o.consignee
+    company = o.shipper if role == R.SHIPPER else trip.cur_consignee
     access.require_not_blocked(company)
     photo = request.FILES.get("photo")
     if photo:
@@ -106,19 +106,20 @@ def trips_forecast(request):
     рейси, що ще не завантажені (заплановані й на завантаженні), на сьогодні й 6 днів наперед."""
     ids = access.company_ids(request.user)
     today = timezone.localdate()
-    rows = (
+    # переадресація: одержувач і точка — поточні (рейсу, якщо їх змінено, інакше замовлення)
+    trips = (
         Trip.objects.filter(
-            allocation__order__consignee_id__in=ids, departed_loading_at__isnull=True,
+            Trip.consignee_q(ids), departed_loading_at__isnull=True,
             status__in=[Trip.Status.PLANNED, Trip.Status.LOADING],
             date__gte=today, date__lt=today + datetime.timedelta(days=FORECAST_DAYS),
         )
-        .values("date", "allocation__order__unloading_point_id", "allocation__order__unloading_point__name")
-        .annotate(trips=Count("id"), planned_t=Sum("planned_t"))
-        .order_by("date", "allocation__order__unloading_point__name")
+        .select_related("allocation__order__unloading_point", "unloading_point_override")
     )
-    return Response([
-        {"date": r["date"], "point": {"id": r["allocation__order__unloading_point_id"],
-                                      "name": r["allocation__order__unloading_point__name"]},
-         "trips": r["trips"], "planned_t": r["planned_t"]}
-        for r in rows
-    ])
+    groups = {}
+    for t in trips:
+        p = t.cur_unloading_point
+        g = groups.setdefault((t.date, p.pk), {"date": t.date, "point": {"id": p.pk, "name": p.name},
+                                               "trips": 0, "planned_t": Decimal(0)})
+        g["trips"] += 1
+        g["planned_t"] += t.planned_t or 0
+    return Response(sorted(groups.values(), key=lambda g: (g["date"], g["point"]["name"])))

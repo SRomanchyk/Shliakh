@@ -95,6 +95,26 @@ class Trip(models.Model):
     )
     incident_note = models.CharField("інцидент: що сталося", max_length=300, blank=True, editable=False)
 
+    # --- переадресація й переїзд (хвиля 2, задача 2.6) ---
+    # Власні точки й одержувач рейсу поверх замовлення: заповнюються лише погодженим запитом на зміну
+    # (trips/change_services.py). Порожньо — як у замовленні. Беріть значення через cur_* нижче.
+    loading_point_override = models.ForeignKey(
+        "points.Point", on_delete=models.PROTECT, null=True, blank=True, related_name="+", editable=False,
+        verbose_name="пункт навантаження (переїзд)",
+    )
+    unloading_point_override = models.ForeignKey(
+        "points.Point", on_delete=models.PROTECT, null=True, blank=True, related_name="+", editable=False,
+        verbose_name="пункт розвантаження (переадресація)",
+    )
+    consignee_override = models.ForeignKey(
+        "companies.Company", on_delete=models.PROTECT, null=True, blank=True, related_name="+", editable=False,
+        verbose_name="вантажоодержувач (переадресація)",
+    )
+    loading_note_override = models.CharField("примітка до нового пункту навантаження", max_length=500,
+                                             blank=True, editable=False)
+    unloading_note_override = models.CharField("примітка до нового пункту розвантаження", max_length=500,
+                                               blank=True, editable=False)
+
     class Meta:
         verbose_name = "рейс (ТТН)"
         verbose_name_plural = "рейси (ТТН)"
@@ -121,6 +141,39 @@ class Trip(models.Model):
     @property
     def carrier(self):
         return self.allocation.carrier
+
+    # --- переадресація: поточні точки й одержувач рейсу (власні поля рейсу поверх замовлення) ---
+    @property
+    def cur_loading_point(self):
+        return self.loading_point_override or self.order.loading_point
+
+    @property
+    def cur_unloading_point(self):
+        return self.unloading_point_override or self.order.unloading_point
+
+    @property
+    def cur_consignee(self):
+        return self.consignee_override or self.order.consignee
+
+    @property
+    def cur_consignee_id(self):
+        return self.consignee_override_id or self.order.consignee_id
+
+    @property
+    def cur_loading_note(self) -> str:
+        return self.loading_note_override if self.loading_point_override_id else self.order.loading_point_note
+
+    @property
+    def cur_unloading_note(self) -> str:
+        return self.unloading_note_override if self.unloading_point_override_id else self.order.unloading_point_note
+
+    @staticmethod
+    def consignee_q(ids, prefix: str = "") -> models.Q:
+        """Рейси, де одержувач (поточний, з урахуванням переадресації) — одна з компаній ids.
+        prefix — шлях до рейсу з іншої моделі, напр. "trip__"."""
+        return (models.Q(**{f"{prefix}consignee_override_id__in": ids})
+                | models.Q(**{f"{prefix}consignee_override__isnull": True,
+                              f"{prefix}allocation__order__consignee_id__in": ids}))
 
     @property
     def has_incident(self) -> bool:
@@ -226,9 +279,9 @@ class Trip(models.Model):
             "driver": {"name": self.driver.full_name, "license": self.driver.license_number},
             "customer": company(o.customer),
             "shipper": company(o.shipper),
-            "consignee": company(o.consignee),
-            "loading_point": o.loading_point.address,
-            "unloading_point": o.unloading_point.address,
+            "consignee": company(self.cur_consignee),  # з урахуванням переадресації до завантаження
+            "loading_point": self.cur_loading_point.address,
+            "unloading_point": self.cur_unloading_point.address,
             "cargo": {
                 "name": o.cargo_name,
                 "unit": "т",
@@ -651,8 +704,10 @@ class TripChangeRequest(models.Model):
     class Kind(models.TextChoices):
         CREW = "crew", "Заміна машини чи водія"
         CANCEL = "cancel", "Скасування рейсу"
-        # Хвиля 2: нова точка вивантаження й/або одержувач — у changes, доплата — окремим полем.
+        # Хвиля 2 (задача 2.6): інший одержувач і його точка вивантаження; доплата — окремими полями.
         REDIRECT = "redirect", "Переадресація"
+        # Переїзд: інша точка того самого відправника (до виїзду із завантаження) або того самого одержувача.
+        RELOCATE = "relocate", "Переїзд"
 
     class State(models.TextChoices):
         PENDING = "pending", "Очікує відповіді"
@@ -666,8 +721,18 @@ class TripChangeRequest(models.Model):
         CUSTOMER = "customer", "Замовник"
         CARRIER = "carrier", "Перевізник"
 
-    # Види, які вже можна подати з кабінету (переадресація — хвиля 2)
-    ENABLED_KINDS = [Kind.CREW, Kind.CANCEL]
+    # Переадресація й переїзд (задача 2.6): що саме змінюється
+    class Stage(models.TextChoices):
+        LOADING = "loading", "Пункт навантаження"
+        UNLOADING = "unloading", "Пункт розвантаження"
+
+    class SurchargeUnit(models.TextChoices):
+        PER_T = "per_t", "За тонну"
+        PER_TRIP = "per_trip", "За рейс"
+
+    # Види, які можна подати з кабінету
+    ENABLED_KINDS = [Kind.CREW, Kind.CANCEL, Kind.REDIRECT, Kind.RELOCATE]
+    ROUTE_KINDS = [Kind.REDIRECT, Kind.RELOCATE]
 
     trip = models.ForeignKey(Trip, on_delete=models.CASCADE, related_name="change_requests", verbose_name="рейс")
     kind = models.CharField("вид зміни", max_length=10, choices=Kind.choices)
@@ -706,6 +771,38 @@ class TripChangeRequest(models.Model):
     compensation_amount = models.DecimalField(
         "компенсація холостої подачі, грн", max_digits=12, decimal_places=2, null=True, blank=True,
     )
+
+    # --- переадресація й переїзд (задача 2.6) ---
+    stage = models.CharField("що змінюється", max_length=10, choices=Stage.choices, blank=True)
+    old_point = models.ForeignKey("points.Point", on_delete=models.PROTECT, null=True, blank=True,
+                                  related_name="+", verbose_name="точка була")
+    new_point = models.ForeignKey("points.Point", on_delete=models.PROTECT, null=True, blank=True,
+                                  related_name="+", verbose_name="точка стала")
+    old_consignee = models.ForeignKey("companies.Company", on_delete=models.PROTECT, null=True, blank=True,
+                                      related_name="+", verbose_name="одержувач був")
+    new_consignee = models.ForeignKey("companies.Company", on_delete=models.PROTECT, null=True, blank=True,
+                                      related_name="+", verbose_name="одержувач став")
+    point_note = models.CharField("примітка до нової точки (ворота, контакт)", max_length=500, blank=True)
+    extra_km = models.PositiveIntegerField("додатковий пробіг, км", null=True, blank=True)
+    # Доплата до фрахту — з ПДВ (рішення 28.12: ставка в договорі з ПДВ). Порожньо або 0 — без доплати.
+    surcharge_unit = models.CharField("доплата", max_length=8, choices=SurchargeUnit.choices, blank=True)
+    surcharge_rate = models.DecimalField("доплата, грн (з ПДВ) за одиницю", max_digits=10, decimal_places=2,
+                                         null=True, blank=True)
+    surcharge_amount = models.DecimalField("доплата за рейс, грн (з ПДВ, план)", max_digits=12, decimal_places=2,
+                                           null=True, blank=True)
+    proposed_rate = models.DecimalField("доплата, яку запропонував замовник", max_digits=10, decimal_places=2,
+                                        null=True, blank=True)
+    countered_at = models.DateTimeField("перевізник запропонував свою доплату", null=True, blank=True)
+    countered_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+                                     related_name="+", verbose_name="хто запропонував свою доплату")
+    idle_hours = models.DecimalField("простій на попередній точці понад норму, год", max_digits=6,
+                                     decimal_places=2, null=True, blank=True)
+    idle_amount = models.DecimalField("простій на попередній точці, грн", max_digits=12, decimal_places=2,
+                                      null=True, blank=True)
+    addendum_number = models.CharField("№ додаткової угоди", max_length=40, blank=True)
+    addendum_customer_signed_at = models.DateTimeField("додаткову угоду підписав замовник", null=True, blank=True)
+    addendum_carrier_signed_at = models.DateTimeField("додаткову угоду підписав перевізник", null=True, blank=True)
+    driver_seen_at = models.DateTimeField("водій відкрив новий маршрут", null=True, blank=True)
 
     trip_status = models.CharField("статус рейсу на момент запиту", max_length=12, choices=Trip.Status.choices)
     after_loading = models.BooleanField(
@@ -747,3 +844,16 @@ class TripChangeRequest(models.Model):
     def summary(self) -> str:
         """Одним рядком: «Тягач: АА1111 → ВВ2222; Водій: Іваненко → Петренко»."""
         return "; ".join(f"{c['label']}: {c['old'] or '—'} → {c['new'] or '—'}" for c in self.changes)
+
+    # --- переадресація й переїзд (задача 2.6) ---
+    @property
+    def is_route_change(self) -> bool:
+        return self.kind in self.ROUTE_KINDS
+
+    @property
+    def has_surcharge(self) -> bool:
+        return bool(self.surcharge_rate) and self.surcharge_rate > 0
+
+    @property
+    def addendum_signed(self) -> bool:
+        return self.addendum_customer_signed_at is not None and self.addendum_carrier_signed_at is not None

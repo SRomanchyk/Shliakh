@@ -400,7 +400,8 @@ class CancelTests(ChangeBase):
         self.assertEqual(badge["1042/09"], 0)
         self.assertEqual(self.client.get(reverse("api:trip-detail", args=[self.planned.id])).json()["pending_changes"], 1)
 
-    def test_redirect_not_enabled_yet(self):
+    def test_redirect_needs_point(self):
+        """Переадресація (задача 2.6) — без нової точки з довідника запит не подається (докладно — test_redirect)."""
         self.login(AGRO)
         r = self.client.post(reverse("api:trip-changes", args=[self.planned.id]), {"kind": "redirect", "reason": "x"},
                              content_type="application/json")

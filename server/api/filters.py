@@ -22,6 +22,7 @@ from django.db.models import Count, F, Q, QuerySet
 from django.utils.dateparse import parse_date
 
 from orders.models import Allocation
+from trips.models import Trip
 
 from . import access
 
@@ -74,7 +75,7 @@ TRIP_ROLE_FIELD = {
     access.CUSTOMER: "allocation__order__customer_id__in",
     access.CARRIER: "allocation__carrier_id__in",
     access.SHIPPER: "allocation__order__shipper_id__in",
-    access.CONSIGNEE: "allocation__order__consignee_id__in",
+    access.CONSIGNEE: None,  # переадресація: поточний одержувач рейсу — Trip.consignee_q
 }
 
 
@@ -94,7 +95,8 @@ def filter_trips(qs: QuerySet, params, user=None, *, with_status: bool = True) -
     if d := _date(params, "date_to"):
         qs = qs.filter(date__lte=d)
     if user is not None and (r := role(params)):
-        qs = qs.filter(**{TRIP_ROLE_FIELD[r]: access.company_ids(user)})
+        ids = access.company_ids(user)
+        qs = qs.filter(Trip.consignee_q(ids)) if r == access.CONSIGNEE else qs.filter(**{TRIP_ROLE_FIELD[r]: ids})
     for w in words(params):
         q = (
             Q(ttn_number__icontains=w)

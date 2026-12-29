@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { Badge } from "./ui";
+import { RouteDetails, RouteForm } from "./TripRouteChange"; // переадресація
 import { useApi } from "@/lib/api";
 import { fmtDateTime, fmtNum, fmtUah } from "@/lib/format";
 import { useAccess } from "@/lib/session";
@@ -44,7 +45,10 @@ export function TtnMarks({ tripId, print = false }: { tripId: number; print?: bo
   );
 }
 
-function ChangeItem({ c, busy, onAct }: { c: TripChange; busy: boolean; onAct: (c: TripChange, action: string, note?: string) => void }) {
+function ChangeItem({ c, tripId, busy, onAct }: {
+  c: TripChange; tripId: number; busy: boolean;
+  onAct: (c: TripChange, action: string, note?: string, body?: Record<string, unknown>) => void;
+}) {
   const [rejecting, setRejecting] = useState(false);
   const [note, setNote] = useState("");
   return (
@@ -65,6 +69,7 @@ function ChangeItem({ c, busy, onAct }: { c: TripChange; busy: boolean; onAct: (
         </ul>
       )}
       <div className="text-[13px]">Причина: {c.reason}</div>
+      <RouteDetails c={c} tripId={tripId} busy={busy} onAct={(x, action, body) => onAct(x, action, "", body)} />
       <div className="text-[12px] text-quiet">
         Запросив: {c.requested_side_display.toLowerCase()} {c.requested_company}{c.requested_by && ` (${c.requested_by})`}
         {" · "}погоджує: {c.approver_side_display.toLowerCase()}
@@ -79,7 +84,9 @@ function ChangeItem({ c, busy, onAct }: { c: TripChange; busy: boolean; onAct: (
       {c.state === "pending" && c.deadline && (
         <div className="text-[12px] text-amber-800">
           Відповісти до {fmtDateTime(c.deadline)}.{" "}
-          {c.kind === "cancel" ? "Без відповіді скасування набуде чинності." : "Без відповіді запит протерміновується, екіпаж лишається."}
+          {c.kind === "cancel" ? "Без відповіді скасування набуде чинності."
+            : c.kind === "redirect" || c.kind === "relocate" ? "Без відповіді запит протерміновується, машина їде за первинним маршрутом."
+              : "Без відповіді запит протерміновується, екіпаж лишається."}
         </div>
       )}
       {c.decided_at && c.state !== "pending" && (
@@ -117,11 +124,12 @@ function ChangeItem({ c, busy, onAct }: { c: TripChange; busy: boolean; onAct: (
   );
 }
 
-/** Блок «Запити на зміну» в картці рейсу (ПС-21): заміна машини чи водія, скасування замовником. */
+/** Блок «Запити на зміну» в картці рейсу (ПС-21): заміна машини чи водія, скасування замовником,
+ *  переадресація й переїзд (задача 2.6). */
 export default function TripChanges({ tripId, onChanged }: { tripId: number; onChanged: () => void }) {
   const { data, reload } = useApi<TripChangesData>(`trips/${tripId}/changes`);
   const { canWrite } = useAccess();
-  const [form, setForm] = useState<"crew" | "cancel" | null>(null);
+  const [form, setForm] = useState<"crew" | "cancel" | "route" | null>(null);
   const done = () => { reload(); onChanged(); setForm(null); };
   const { run, busy, error } = useAction(done);
   const [tractor, setTractor] = useState<string>("");
@@ -131,10 +139,12 @@ export default function TripChanges({ tripId, onChanged }: { tripId: number; onC
 
   if (!data) return null;
   const { items, can_request_crew: canCrew, can_request_cancel: canCancel } = data;
-  if (items.length === 0 && !(canWrite && (canCrew || canCancel))) return null;
+  const canRoute = !!data.can_request_route && !!data.route; // переадресація
+  if (items.length === 0 && !(canWrite && (canCrew || canCancel || canRoute))) return null;
   const pending = items.some((c) => c.state === "pending");
   const preview = data.cancel_preview;
-  const act = (c: TripChange, action: string, note = "") => run(`trip-changes/${c.id}/${action}`, { note });
+  const act = (c: TripChange, action: string, note = "", body: Record<string, unknown> = {}) =>
+    run(`trip-changes/${c.id}/${action}`, { note, ...body });
   const submit = (kind: "crew" | "cancel") =>
     run(`trips/${tripId}/changes`, kind === "crew" ? { kind, tractor: Number(tractor), reason } : { kind, reason });
 
@@ -143,12 +153,13 @@ export default function TripChanges({ tripId, onChanged }: { tripId: number; onC
       <h2 className="mb-2 text-[13px] font-semibold text-plum">Запити на зміну</h2>
       {items.length > 0 && (
         <ul className="mb-2 flex flex-col divide-y divide-line">
-          {items.map((c) => <ChangeItem key={c.id} c={c} busy={busy} onAct={act} />)}
+          {items.map((c) => <ChangeItem key={c.id} c={c} tripId={tripId} busy={busy} onAct={act} />)}
         </ul>
       )}
 
-      {canWrite && form === null && (canCrew || canCancel) && (
+      {canWrite && form === null && (canCrew || canCancel || canRoute) && (
         <div className="flex flex-wrap gap-2">
+          {canRoute && <button className="btn-secondary" onClick={() => setForm("route")}>Змінити маршрут (переадресація, переїзд)</button>}
           {canCrew && <button className="btn-secondary" onClick={() => { setForm("crew"); setReason(""); setTractor(""); }}>Замінити машину чи водія</button>}
           {canCancel && <button className="btn-secondary" onClick={() => { setForm("cancel"); setReason(""); }}>Скасувати рейс</button>}
         </div>
@@ -198,6 +209,10 @@ export default function TripChanges({ tripId, onChanged }: { tripId: number; onC
             <button type="button" className="btn-secondary" onClick={() => setForm(null)}>Назад</button>
           </div>
         </form>
+      )}
+
+      {form === "route" && data.route && (
+        <RouteForm route={data.route} busy={busy} onCancel={() => setForm(null)} onSubmit={(body) => run(`trips/${tripId}/changes`, body)} />
       )}
 
       {form === "cancel" && (

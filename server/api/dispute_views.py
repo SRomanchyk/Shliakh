@@ -59,7 +59,7 @@ def _company_for(trip, role):
     o = trip.order
     return {
         access.CUSTOMER: o.customer, access.SHIPPER: o.shipper,
-        access.CONSIGNEE: o.consignee, access.CARRIER: trip.allocation.carrier,
+        access.CONSIGNEE: trip.cur_consignee, access.CARRIER: trip.allocation.carrier,
     }[role]
 
 

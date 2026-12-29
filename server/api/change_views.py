@@ -8,8 +8,15 @@
 - відкликає компанія-автор тим самим правом, що й подавала.
 Компанія з однієї людини може все (companies/roles.py). Бачать запити всі учасники рейсу;
 суму компенсації — лише ті, хто бачить ціну фрахту.
+
+Переадресація й переїзд (задача 2.6): подає замовник (керівник, логіст — право «приймати рішення»);
+погоджує перевізник: з доплатою — керівник або логіст, без доплати — й диспетчер (ПС-6); свою доплату
+один раз пропонує керівник або логіст перевізника, тоді погоджує замовник. Додаткову угоду підписують
+замовник і перевізник правом «підпис» (логіст — лише з правом підпису). Суми доплати — лише тим, хто
+бачить ціну фрахту; диспетчер бачить запит без сум.
 """
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from rest_framework import status
@@ -18,8 +25,11 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 
 from companies import roles as perm
+from companies.models import Company
 from fleet.models import Tractor
+from points.models import Point
 from trips import change_services as changes
+from trips import redirect_services as redirect
 from trips.models import Trip, TripChangeRequest
 
 from . import access
@@ -27,9 +37,18 @@ from .actions import trip_roles, validation_errors
 
 R = TripChangeRequest
 
-CREATE_PERM = {R.Kind.CREW: perm.TRIPS, R.Kind.CANCEL: perm.TRIP_CANCEL}
-CREATE_SIDE = {R.Kind.CREW: access.CARRIER, R.Kind.CANCEL: access.CUSTOMER}
+CREATE_PERM = {R.Kind.CREW: perm.TRIPS, R.Kind.CANCEL: perm.TRIP_CANCEL,
+               R.Kind.REDIRECT: perm.DECIDE, R.Kind.RELOCATE: perm.DECIDE}  # переадресація
+CREATE_SIDE = {R.Kind.CREW: access.CARRIER, R.Kind.CANCEL: access.CUSTOMER,
+               R.Kind.REDIRECT: access.CUSTOMER, R.Kind.RELOCATE: access.CUSTOMER}
 APPROVE_PERM = {R.Side.CUSTOMER: perm.DECIDE, R.Side.CARRIER: perm.TRIP_CANCEL}
+
+
+def approve_perm(req: TripChangeRequest) -> str:
+    """Переадресацію без доплати перевізник може погодити й диспетчером (ПС-6); з доплатою — керівник чи логіст."""
+    if req.is_route_change and req.approver_side == R.Side.CARRIER and not req.has_surcharge:
+        return perm.TRIPS
+    return APPROVE_PERM[req.approver_side]
 
 
 def _person(u) -> str:
@@ -43,7 +62,59 @@ def _can_approve(user, req: TripChangeRequest, roles: set[str]) -> bool:
         return False
     if req.approver_side not in roles:
         return False
-    return access.can(user, APPROVE_PERM[req.approver_side])
+    return access.can(user, approve_perm(req))
+
+
+def _can_counter(user, req: TripChangeRequest, roles: set[str]) -> bool:
+    return (req.is_pending and req.is_route_change and req.approver_side == R.Side.CARRIER
+            and req.countered_at is None and access.CARRIER in roles
+            and access.can(user, perm.TRIP_CANCEL) and access.sees_money(user))
+
+
+def _addendum(req: TripChangeRequest, user, roles: set[str]) -> dict | None:
+    if not req.addendum_number:
+        return None
+    side = _addendum_side(req, roles)
+    return {"number": req.addendum_number, "customer_signed_at": req.addendum_customer_signed_at,
+            "carrier_signed_at": req.addendum_carrier_signed_at, "signed": req.addendum_signed,
+            "visible": bool(roles & {access.CUSTOMER, access.CARRIER}),
+            "can_sign": side is not None and access.can(user, perm.SIGN) and access.blocked_company(user) is None}
+
+
+def _addendum_side(req: TripChangeRequest, roles: set[str]) -> str | None:
+    """Чия черга підписати додаткову угоду: своя сторона, якщо вона ще не підписала."""
+    if access.CUSTOMER in roles and req.addendum_customer_signed_at is None:
+        return "customer"
+    if access.CARRIER in roles and req.addendum_carrier_signed_at is None:
+        return "carrier"
+    return None
+
+
+def _point_brief(p) -> dict | None:
+    return {"id": p.id, "name": p.name, "address": p.address, "lat": p.lat, "lng": p.lng} if p else None
+
+
+def _route_fields(req: TripChangeRequest, user, roles: set[str], money: bool) -> dict:
+    """Поля переадресації й переїзду. Суми — лише тим, хто бачить ціну фрахту."""
+    if not req.is_route_change:
+        return {}
+    return {
+        "stage": req.stage, "stage_display": req.get_stage_display() if req.stage else "",
+        "new_point": _point_brief(req.new_point), "old_point": _point_brief(req.old_point),
+        "new_consignee": str(req.new_consignee) if req.new_consignee_id else "",
+        "point_note": req.point_note, "extra_km": req.extra_km,
+        "has_surcharge": req.has_surcharge,
+        "surcharge_unit": req.surcharge_unit,
+        "surcharge_unit_display": req.get_surcharge_unit_display() if req.surcharge_unit else "",
+        "surcharge_rate": req.surcharge_rate if money else None,
+        "surcharge_amount": req.surcharge_amount if money else None,
+        "proposed_rate": req.proposed_rate if money else None,
+        "countered_at": req.countered_at, "countered_by": _person(req.countered_by),
+        "idle_hours": req.idle_hours, "idle_amount": req.idle_amount if money else None,
+        "addendum": _addendum(req, user, roles),
+        "driver_seen_at": req.driver_seen_at if access.CARRIER in roles else None,
+        "can_counter": _can_counter(user, req, roles),
+    }
 
 
 def _can_withdraw(user, req: TripChangeRequest) -> bool:
@@ -66,6 +137,7 @@ def serialize(req: TripChangeRequest, user, roles: set[str], money: bool) -> dic
         "compensation_percent": req.compensation_percent,
         "compensation_amount": req.compensation_amount if money else None,
         "can_approve": _can_approve(user, req, roles), "can_withdraw": _can_withdraw(user, req),
+        **_route_fields(req, user, roles, money),  # переадресація
     }
 
 
@@ -91,7 +163,8 @@ def _state(request, trip: Trip) -> dict:
     user = request.user
     roles = trip_roles(user, trip)
     money = access.sees_freight_price(user, trip.order, trip.allocation)
-    reqs = list(trip.change_requests.select_related("requested_company", "requested_by", "decided_by"))
+    reqs = list(trip.change_requests.select_related("requested_company", "requested_by", "decided_by",
+                                                     "new_point", "old_point", "new_consignee", "countered_by"))
     pending = {r.kind for r in reqs if r.is_pending}
     writable = access.blocked_company(user) is None
     can_crew = (writable and access.CARRIER in roles and access.can(user, perm.TRIPS)
@@ -106,11 +179,31 @@ def _state(request, trip: Trip) -> dict:
         "crew_after_loading": trip.ttn_data is not None,
         "order_body_display": trip.order.get_body_display(),
         "cancel_preview": None,
+        **_route_state(user, trip, roles, pending, writable),  # переадресація
     }
     if can_cancel:
         comp = changes.cancel_compensation(trip)
         data["cancel_preview"] = {**comp, "amount": comp["amount"] if money else None}
     return data
+
+
+def _route_state(user, trip: Trip, roles: set[str], pending: set[str], writable: bool) -> dict:
+    """Чи може замовник подати переадресацію чи переїзд і з чого обирати (довідник — catalog/parties)."""
+    can = (writable and access.CUSTOMER in roles and access.can(user, perm.DECIDE)
+           and trip.status in redirect.ROUTE_STATUSES and not (pending & set(R.ROUTE_KINDS)))
+    loading_ok = trip.status in redirect.LOADING_STATUSES and trip.departed_loading_at is None
+    return {
+        "can_request_route": can,
+        "route": {
+            "loading_allowed": loading_ok,
+            "loading_point": _point_brief(trip.cur_loading_point),
+            "unloading_point": _point_brief(trip.cur_unloading_point),
+            "consignee": {"id": trip.cur_consignee_id, "title": str(trip.cur_consignee)},
+            "answer_minutes": int(redirect.answer_window(trip).total_seconds() // 60),
+            "rate_unit": trip.order.rate_unit,
+            "tonnes": redirect.surcharge_tonnes(trip),
+        } if can else None,
+    }
 
 
 def _trip(request, pk) -> Trip:
@@ -134,11 +227,14 @@ def trip_changes(request, pk):
         return Response({"detail": "Цей вид зміни поки недоступний."}, status=status.HTTP_400_BAD_REQUEST)
     roles = trip_roles(request.user, trip)
     if CREATE_SIDE[kind] not in roles:
-        raise PermissionDenied("Заміну машини чи водія подає перевізник рейсу." if kind == R.Kind.CREW
-                               else "Скасувати рейс може лише замовник.")
+        raise PermissionDenied({R.Kind.CREW: "Заміну машини чи водія подає перевізник рейсу.",
+                                R.Kind.CANCEL: "Скасувати рейс може лише замовник."}.get(
+            kind, "Переадресацію чи переїзд подає замовник рейсу: він сторона договору з перевізником."))
     access.require(request.user, CREATE_PERM[kind])
     reason = str(request.data.get("reason") or "")
-    if kind == R.Kind.CREW:
+    if kind in R.ROUTE_KINDS:  # переадресація й переїзд
+        _create_route(request, trip, kind, reason)
+    elif kind == R.Kind.CREW:
         company = trip.allocation.carrier
         tractor = get_object_or_404(access.tractors(request.user), pk=request.data.get("tractor") or 0)
         trailer = driver = None
@@ -165,10 +261,24 @@ def change_action(request, pk, action):
     req.refresh_from_db()
     roles = trip_roles(request.user, trip)
     note = str(request.data.get("note") or "")
-    if action in ("approve", "reject"):
+    if action == "counter":  # переадресація: зустрічна доплата перевізника
+        if req.approver_side != R.Side.CARRIER or access.CARRIER not in roles:
+            raise PermissionDenied("Свою доплату пропонує перевізник рейсу.")
+        access.require(request.user, perm.TRIP_CANCEL)
+        access.require(request.user, perm.MONEY)
+        redirect.counter_offer(req, request.data.get("surcharge_rate"), str(request.data.get("surcharge_unit") or ""),
+                               user=request.user, note=note)
+    elif action == "sign-addendum":  # переадресація: підпис додаткової угоди
+        side = _addendum_side(req, roles)
+        if side is None:
+            raise PermissionDenied("Додаткову угоду підписують замовник і перевізник рейсу — кожен один раз.")
+        access.require(request.user, perm.SIGN)
+        redirect.sign_addendum(req, side, request.user)
+    elif action in ("approve", "reject"):
         if not req.approver_side or req.approver_side not in roles:
             raise PermissionDenied("Відповідає на запит інша сторона рейсу.")
-        access.require(request.user, APPROVE_PERM[req.approver_side])
+        # переадресація без доплати — й диспетчер; з доплатою — керівник чи логіст (ПС-6)
+        access.require(request.user, approve_perm(req))
         if action == "approve":
             changes.approve(req, request.user, note)
         else:
@@ -182,3 +292,68 @@ def change_action(request, pk, action):
         return Response({"detail": "Невідома дія."}, status=status.HTTP_404_NOT_FOUND)
     trip.refresh_from_db()
     return Response(_state(request, trip))
+
+
+# --- Переадресація й переїзд (задача 2.6) ------------------------------------------------------
+
+def _int(value) -> int:
+    return int(value) if str(value or "").isdigit() else 0
+
+
+def _create_route(request, trip: Trip, kind: str, reason: str) -> None:
+    data = request.data
+    point = Point.objects.filter(pk=_int(data.get("point"))).first()
+    if point is None:
+        raise DjangoValidationError("Оберіть нову точку з довідника.")
+    consignee = None
+    if kind == R.Kind.REDIRECT:
+        consignee = Company.objects.filter(pk=_int(data.get("consignee"))).first()
+        if consignee is None:
+            raise DjangoValidationError("Оберіть нового вантажоодержувача.")
+    with transaction.atomic():
+        redirect.request_route_change(
+            trip, trip.order.customer, kind=kind, stage=str(data.get("stage") or ""), point=point, reason=reason,
+            consignee=consignee, surcharge_unit=str(data.get("surcharge_unit") or ""),
+            surcharge_rate=data.get("surcharge_rate"), extra_km=data.get("extra_km"),
+            point_note=str(data.get("point_note") or ""), user=request.user,
+        )
+
+
+@api_view(["GET"])
+def addendum(request, pk):
+    """Додаткова угода до договору-заявки (дані для документа). Бачать лише замовник і перевізник рейсу;
+    суми — лише посади, що бачать суми (диспетчер — без сум, як і договір-заявку)."""
+    req = get_object_or_404(
+        R.objects.filter(trip__in=access.trips(request.user)).exclude(addendum_number="")
+        .select_related("trip__allocation__order__customer", "trip__allocation__carrier", "new_point", "old_point",
+                        "new_consignee", "old_consignee"),
+        pk=pk,
+    )
+    trip = req.trip
+    roles = trip_roles(request.user, trip)
+    if not roles & {access.CUSTOMER, access.CARRIER}:
+        return Response({"detail": "Додаткову угоду бачать лише замовник і перевізник."},
+                        status=status.HTTP_404_NOT_FOUND)
+    a, o = trip.allocation, trip.order
+    money = access.sees_freight_price(request.user, o, a)
+    party = lambda c: {  # noqa: E731
+        "title": str(c), "code": c.code, "address": c.legal_address, "iban": c.iban, "bank": c.bank_name,
+        "vat": c.vat_number if c.is_vat_payer else "", "phone": c.phone, "email": c.email,
+    }
+    return Response({
+        "id": req.id, "trip_id": trip.id, "order_id": o.id, "allocation_id": a.id,
+        "number": req.addendum_number, "contract_number": a.contract_number, "contract_date": a.created_at,
+        "date": req.applied_at, "kind": req.kind, "kind_display": req.get_kind_display(),
+        "stage": req.stage, "ttn_number": trip.ttn_number, "after_loading": req.after_loading,
+        "customer": party(o.customer), "carrier": party(a.carrier), "changes": req.changes, "reason": req.reason,
+        "point_note": req.point_note, "extra_km": req.extra_km,
+        "surcharge_unit": req.surcharge_unit,
+        "surcharge_unit_display": req.get_surcharge_unit_display() if req.surcharge_unit else "",
+        "surcharge_rate": req.surcharge_rate if money else None,
+        "surcharge_amount": req.surcharge_amount if money else None,
+        "tonnes": redirect.surcharge_tonnes(trip),
+        "idle_hours": req.idle_hours, "idle_amount": req.idle_amount if money else None,
+        "sees_money": money,
+        "customer_signed_at": req.addendum_customer_signed_at, "carrier_signed_at": req.addendum_carrier_signed_at,
+        "can_sign": _addendum(req, request.user, roles)["can_sign"],
+    })

@@ -24,6 +24,8 @@ type DTrip = {
   signed_driver_at: string | null; ttn_fixed: boolean;
   /** Заміни екіпажу в рейсі (запити на зміну): лише нові значення */
   crew_changes?: { at: string; text: string; reason: string }[];
+  /** Переадресація й переїзд: нова точка (лише нові значення, без сум) */
+  route_changes?: { at: string; kind: string; kind_display: string; stage: string; text: string; reason: string }[];
 };
 type Home = {
   driver: { name: string; carrier: string; carrier_phone: string };
@@ -334,6 +336,12 @@ export default function DriverView() {
               {(trip.crew_changes ?? []).map((c) => (
                 <div key={c.at} className="mt-2 rounded border border-amber-200 bg-amber-50 p-2 text-[13px] text-amber-900">
                   <b>Екіпаж змінено {fmtDateTime(c.at)}.</b> Тепер: {c.text}. Причина: {c.reason}
+                </div>
+              ))}
+              {(trip.route_changes ?? []).map((c) => (
+                <div key={`route-${c.at}`} className="mt-2 rounded border-2 border-red-300 bg-red-50 p-2 text-[14px] text-red-900">
+                  <b>Маршрут змінено {fmtDateTime(c.at)} ({c.kind_display.toLowerCase()}).</b> {c.text}. Причина: {c.reason}.
+                  {" "}Їдьте за новою адресою нижче.
                 </div>
               ))}
               {trip.eta && trip.status === "in_transit" && (
