@@ -9,6 +9,7 @@ from django.utils import timezone
 from companies import roles
 from orders.models import num
 
+from . import driver as driver_push  # push водію (рішення 29.12.2026)
 from .models import Notification
 from .services import notify, notify_companies
 
@@ -107,6 +108,7 @@ def trip_assigned(trip, actor=None):
                      f"Призначено рейс ТТН {trip.ttn_number} на {trip.date:%d.%m.%Y}: {trip.allocation.carrier}, "
                      f"тягач {trip.tractor.plate}, замовлення №{o.number}",
                      _trip_link(trip), exclude=actor)
+    driver_push.trip_assigned(trip)  # push водію: новий рейс
 
 
 STEP_TEXT = {
@@ -222,6 +224,7 @@ def incident_cleared(trip, actor=None):
     notify_companies([trip.allocation.carrier, trip.order.customer], K.INCIDENT,
                      f"Рейс ТТН {trip.ttn_number} (машина {trip.tractor.plate}) продовжується: інцидент знято.",
                      _trip_link(trip), exclude=actor)
+    driver_push.incident_cleared(trip)  # push водію
 
 
 def site_report(report, actor=None):
@@ -322,7 +325,9 @@ def change_applied(req, actor=None):
         # Відправник і одержувач — щоб не чекали машину; суми їм ні до чого
         parties = [c for c in (o.shipper, o.consignee) if c is not None and c.pk not in {o.customer_id, carrier.pk}]
         notify_companies(parties, K.CHANGE_DECIDED, text, link, exclude=actor)
+        driver_push.trip_cancelled(trip, req.reason)  # push водію: рейс скасовано
         return
+    driver_push.crew_changed(req)  # push водію: заміна водія чи машини
     mark = " (після завантаження — відмітка до ТТН)" if req.after_loading else ""
     text = f"Заміна в рейсі ТТН {trip.ttn_number}{mark}. Причина: {req.reason}. {req.summary()}"
     to = [o.customer, carrier, o.consignee] + ([] if req.after_loading else [o.shipper])

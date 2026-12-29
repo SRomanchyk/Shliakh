@@ -22,6 +22,7 @@ from billing import tariffs
 from companies import roles as perm
 from companies.models import Company
 from fleet.models import BodyType, LicenseCategory, Trailer, catalog_entries
+from notifications import driver as driver_push  # push водію
 from notifications import events as notify
 from orders import services as order_services
 from orders.models import Allocation, CargoType, Offer, Order
@@ -423,6 +424,7 @@ def cancel_trip(request, pk):
         trip_changes.withdraw_pending(trip, "Рейс скасовано перевізником")
         # останній незавершений рейс скасовано, а обсяг уже доставлено — замовлення завершується
         trip_services.complete_order_if_done(trip.order)
+        driver_push.trip_cancelled(trip, "скасовано перевізником")  # push водію
     return Response({"ok": True})
 
 

@@ -409,3 +409,8 @@ if BACKUP_SCHEDULE_ENABLED:
         'task': 'ops.tasks.daily_backup',
         'schedule': crontab(hour=BACKUP_SCHEDULE_HOUR, minute=0),
     }
+
+# --- push водію (рішення 29.12.2026, notifications/webpush.py) ---
+# Контакт сервера для push-сервісів (поле sub у VAPID): mailto:адреса або https-адреса сайту. Порожньо — береться
+# SITE_URL (якщо https) або DEFAULT_FROM_EMAIL. Ключі VAPID створюються самі й лежать у базі, не тут.
+WEB_PUSH_SUBJECT = env.str('WEB_PUSH_SUBJECT', default='')
