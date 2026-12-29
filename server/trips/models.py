@@ -201,10 +201,27 @@ class Trip(models.Model):
                 errors.append(f"Водій {self.driver} не прив'язаний до тягача на {self.date:%d.%m.%Y}.")
             if self.driver.license_valid_to < self.date:
                 errors.append(f"Посвідчення водія {self.driver} прострочене.")
+        errors += self._blocked_fleet()
         if self.unloaded_t and not self.loaded_t:
             errors.append("Спершу внесіть вагу на завантаженні.")
         if errors:
             raise ValidationError(errors)
+
+    def _blocked_fleet(self) -> list[str]:
+        """Документи ТЗ: заблокованого оператором тягача, причіп чи водія не призначають на рейс. Рейс, на який
+        його вже призначено до блокування, не зупиняється (довозить) — перевіряємо лише нове призначення."""
+        from fleet.doc_checks import blocked_problem
+
+        old = None if self._state.adding else \
+            Trip.objects.filter(pk=self.pk).values("tractor_id", "trailer_id", "driver_id").first()
+        errors = []
+        for field in ("tractor", "trailer", "driver"):
+            if old is not None and old[f"{field}_id"] == getattr(self, f"{field}_id"):
+                continue
+            problem = blocked_problem(getattr(self, field))
+            if problem:
+                errors.append(problem + ". Призначте інший.")
+        return errors
 
     # ── ТТН ──
     def build_ttn(self) -> dict:

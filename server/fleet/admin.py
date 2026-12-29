@@ -1,6 +1,7 @@
 from django.contrib import admin
 from django.utils.timezone import localdate
 
+from .doc_admin import DocReviewAdminMixin, doc_inlines
 from .models import (
     BodyType, Driver, DriverAccess, DriverAssignment, LicenseCategory, Tractor, Trailer, TrailerCoupling,
 )
@@ -30,15 +31,17 @@ class TrailerCouplingInline(admin.TabularInline):
 
 
 @admin.register(Tractor)
-class TractorAdmin(admin.ModelAdmin):
-    list_display = ["plate", "make_model", "carrier", "current_driver", "current_trailer", "ownership", "is_active"]
-    list_filter = ["carrier", "ownership", "is_active"]
+class TractorAdmin(DocReviewAdminMixin, admin.ModelAdmin):
+    list_display = ["plate", "make_model", "carrier", "current_driver", "current_trailer", "ownership", "is_active",
+                    "docs_state"]
+    list_filter = ["carrier", "ownership", "is_active", *DocReviewAdminMixin.doc_filters]
     search_fields = ["plate", "vin", "make_model", "reg_cert_number"]
     autocomplete_fields = ["carrier"]
-    inlines = [DriverAssignmentInline, TrailerCouplingInline]
+    inlines = [DriverAssignmentInline, TrailerCouplingInline, *doc_inlines("tractor")]
     fieldsets = [
         (None, {"fields": ["carrier", "make_model", "plate", "vin", "year", "is_active"]}),
         *VEHICLE_FIELDSETS,
+        DocReviewAdminMixin.doc_fieldset,
     ]
 
     @admin.display(description="водій сьогодні")
@@ -51,28 +54,33 @@ class TractorAdmin(admin.ModelAdmin):
 
 
 @admin.register(Trailer)
-class TrailerAdmin(admin.ModelAdmin):
-    list_display = ["plate", "make_model", "body", "capacity_t", "carrier", "ownership", "is_active"]
-    list_filter = ["carrier", "body", "kind", "ownership", "is_active"]
+class TrailerAdmin(DocReviewAdminMixin, admin.ModelAdmin):
+    list_display = ["plate", "make_model", "body", "capacity_t", "carrier", "ownership", "is_active", "docs_state"]
+    list_filter = ["carrier", "body", "kind", "ownership", "is_active", *DocReviewAdminMixin.doc_filters]
     search_fields = ["plate", "make_model", "reg_cert_number"]
     autocomplete_fields = ["carrier"]
+    inlines = doc_inlines("trailer")
     fieldsets = [
         (None, {"fields": ["carrier", "make_model", "plate", "kind", "body",
                            ("capacity_t", "volume_m3"), "vin", "year", "is_active"]}),
         *VEHICLE_FIELDSETS,
+        DocReviewAdminMixin.doc_fieldset,
     ]
 
 
 @admin.register(Driver)
-class DriverAdmin(admin.ModelAdmin):
-    list_display = ["__str__", "carrier", "phone", "license_number", "license_categories", "license_valid_to", "is_active"]
-    list_filter = ["carrier", "is_active"]
+class DriverAdmin(DocReviewAdminMixin, admin.ModelAdmin):
+    list_display = ["__str__", "carrier", "phone", "license_number", "license_categories", "license_valid_to", "is_active",
+                    "docs_state"]
+    list_filter = ["carrier", "is_active", *DocReviewAdminMixin.doc_filters]
     search_fields = ["last_name", "first_name", "phone", "license_number"]
     autocomplete_fields = ["carrier"]
+    inlines = doc_inlines("driver")
     fieldsets = [
         (None, {"fields": ["carrier", ("last_name", "first_name", "middle_name"), "phone", "is_active"]}),
         ("Посвідчення водія", {"fields": ["license_number", "license_categories", "license_valid_to", "license_scan"]}),
         ("Медична довідка", {"fields": ["medical_valid_to"]}),
+        DocReviewAdminMixin.doc_fieldset,
     ]
 
 

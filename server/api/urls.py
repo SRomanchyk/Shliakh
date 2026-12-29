@@ -159,3 +159,14 @@ urlpatterns = [
     path("companies/<int:pk>/edit/", write_views.company_update, name="company-update"),
     path("", include(router.urls)),
 ]
+
+# Документи ТЗ: результат перевірки, скарги «Повідомити про невідповідність», відповідь перевізника
+from . import fleet_doc_views  # noqa: E402
+
+urlpatterns += [
+    path("trips/<int:pk>/fleet-docs/", fleet_doc_views.trip_fleet_docs, name="trip-fleet-docs"),
+    path("trips/<int:pk>/fleet-complaint/", fleet_doc_views.trip_fleet_complaint, name="trip-fleet-complaint"),
+    path("fleet-docs/", fleet_doc_views.carrier_fleet_docs, name="fleet-docs"),
+    path("fleet-complaints/<int:pk>/reply/", fleet_doc_views.reply_fleet_complaint, name="fleet-complaint-reply"),
+    path("fleet-complaints/<int:pk>/photo/", fleet_doc_views.fleet_complaint_photo, name="fleet-complaint-photo"),
+]

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import ExcelLink from "@/components/ExcelLink";
+import { DocReviewNote, FleetComplaintsPanel } from "@/components/FleetDocs";
 import { DriverForm, LinkForm, TractorForm, TrailerForm } from "@/components/FleetForms";
 import { ControlPanel, Empty, Loading } from "@/components/ui";
 import Until from "@/components/Until";
@@ -9,7 +10,7 @@ import { api, ApiError, useApi } from "@/lib/api";
 import { fmtDate, fmtDateTime, fmtNum } from "@/lib/format";
 import { CanDo, useSession } from "@/lib/session";
 import { useAction } from "@/lib/useAction";
-import type { Driver, DriverAssignment, Tractor, Trailer, TrailerCoupling } from "@/lib/types";
+import type { CarrierFleetDocs, Driver, DriverAssignment, Tractor, Trailer, TrailerCoupling } from "@/lib/types";
 
 type Tab = "tractors" | "trailers" | "drivers" | "links";
 
@@ -112,6 +113,7 @@ export default function FleetView() {
   const drivers = useApi<Driver[]>("drivers");
   const assignments = useApi<DriverAssignment[]>("driver-assignments");
   const couplings = useApi<TrailerCoupling[]>("trailer-couplings");
+  const docs = useApi<CarrierFleetDocs>("fleet-docs"); // документи ТЗ: позначки й скарги
 
   const tabs: { key: Tab; label: string; count?: number }[] = [
     { key: "tractors", label: "Тягачі", count: tractors.data?.length },
@@ -125,6 +127,7 @@ export default function FleetView() {
   function saved() {
     const kind = editing?.kind;
     setEditing(null);
+    docs.reload();
     if (kind === "tractors") tractors.reload();
     if (kind === "trailers") trailers.reload();
     if (kind === "drivers") drivers.reload();
@@ -175,6 +178,8 @@ export default function FleetView() {
         ))}
       </div>
 
+      {docs.data && <FleetComplaintsPanel items={docs.data.complaints} onDone={docs.reload} />}
+
       {tab === "tractors" &&
         (tractors.data ? (
           tractors.data.length ? (
@@ -189,7 +194,7 @@ export default function FleetView() {
                 <tbody>
                   {tractors.data.map((v) => (
                     <tr key={v.id}>
-                      <td className="font-semibold whitespace-nowrap">{v.plate}<Inactive on={v.is_active} /></td>
+                      <td className="font-semibold whitespace-nowrap">{v.plate}<Inactive on={v.is_active} /><DocReviewNote r={docs.data?.tractors[v.id]} /></td>
                       <td>{v.make_model}</td>
                       <td>{v.year ?? "—"}</td>
                       <td className="text-[12px] tabular-nums">{v.vin}</td>
@@ -221,7 +226,7 @@ export default function FleetView() {
                 <tbody>
                   {trailers.data.map((v) => (
                     <tr key={v.id}>
-                      <td className="font-semibold whitespace-nowrap">{v.plate}<Inactive on={v.is_active} /></td>
+                      <td className="font-semibold whitespace-nowrap">{v.plate}<Inactive on={v.is_active} /><DocReviewNote r={docs.data?.trailers[v.id]} /></td>
                       <td>{v.make_model}</td>
                       <td>{v.kind_display}</td>
                       <td>{v.body_display}</td>
@@ -252,7 +257,7 @@ export default function FleetView() {
                 <tbody>
                   {drivers.data.map((d) => (
                     <tr key={d.id}>
-                      <td className="font-semibold">{d.full_name}<Inactive on={d.is_active} /></td>
+                      <td className="font-semibold">{d.full_name}<Inactive on={d.is_active} /><DocReviewNote r={docs.data?.drivers[d.id]} /></td>
                       <td className="whitespace-nowrap">{d.phone}</td>
                       <td>{d.license_number}<div className="text-[12px]"><Scan has={d.has_license_scan} /></div></td>
                       <td>{d.categories.join(", ")}</td>

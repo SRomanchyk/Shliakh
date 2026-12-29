@@ -26,6 +26,8 @@ class Notification(models.Model):
         REVIEW_REPLIED = "review_replied", "Відповідь на відгук"
         CHANGE_REQUESTED = "change_requested", "Запит на зміну рейсу"
         CHANGE_DECIDED = "change_decided", "Зміна рейсу: рішення"
+        # документи ТЗ: строки, автоматичні позначки, скарги, рішення оператора
+        FLEET_DOCS = "fleet_docs", "Документи автопарку"
 
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="notifications", verbose_name="кому",
@@ -144,3 +146,36 @@ class VapidKey(models.Model):
 
     def __str__(self):
         return f"VAPID від {self.created_at:%d.%m.%Y}"
+
+
+# --- Документи ТЗ і черга оператора (розрив 11): сповіщення оператору платформи -------------------------
+
+class OperatorAlert(models.Model):
+    """Сповіщення оператору платформи: нова скарга, спір, документ на перевірку, автоматичне зауваження.
+
+    Оператор не належить компанії, тому окремо від Notification. Список — в адмінці; лист — на OPERATOR_EMAILS
+    (або всім операторам з e-mail, якщо список не задано)."""
+
+    class Kind(models.TextChoices):
+        FLEET_COMPLAINT = "fleet_complaint", "Скарга на документи ТЗ"
+        FLEET_REPLY = "fleet_reply", "Відповідь перевізника на скаргу"
+        FLEET_FLAGS = "fleet_flags", "Автоматичні зауваження до документів ТЗ"
+        FLEET_DOCS = "fleet_docs", "Документи ТЗ на перевірку"
+        SITE_REPORT = "site_report", "Скарга складу: машина не відповідає ТТН"
+        DISPUTE = "dispute", "Спір"
+        COMPANY_DOC = "company_doc", "Документ компанії на перевірку"
+
+    kind = models.CharField("вид", max_length=20, choices=Kind.choices)
+    text = models.CharField("текст", max_length=400)
+    link = models.CharField("посилання в адмінці", max_length=200, blank=True)
+    urgent = models.BooleanField("термінове", default=False)
+    created_at = models.DateTimeField("створено", auto_now_add=True)
+    seen_at = models.DateTimeField("опрацьовано", null=True, blank=True)
+
+    class Meta:
+        verbose_name = "сповіщення оператору"
+        verbose_name_plural = "сповіщення оператору"
+        ordering = ["-created_at", "-id"]
+
+    def __str__(self):
+        return self.text[:80]

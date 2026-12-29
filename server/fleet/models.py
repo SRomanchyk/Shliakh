@@ -132,8 +132,51 @@ class Ownership(models.TextChoices):
     RENT = "rent", "Оренда"
 
 
-class Vehicle(models.Model):
+# --- Документи ТЗ: перевірка оператором і блокування (рішення 28.12.2026, «Документи на ТЗ») ---------
+#
+# Поля, зміна яких робить попередню перевірку оператора неактуальною: перевізник вніс новий документ —
+# оператор дивиться ще раз (черга «потребує уваги» → «документи на перевірці»).
+VEHICLE_DOC_FIELDS = ("plate", "reg_cert_number", "reg_cert_scan", "ownership", "ownership_doc",
+                      "ownership_valid_to", "ownership_scan", "vin")
+DRIVER_DOC_FIELDS = ("license_number", "license_categories", "license_valid_to", "license_scan", "medical_valid_to")
+
+
+class DocReview(models.Model):
+    """Перевірка документів оператором і блокування. Спільне для тягача, причепа й водія."""
+
+    doc_fields: tuple[str, ...] = ()
+
+    docs_verified_at = models.DateTimeField(
+        "документи перевірено оператором", null=True, blank=True,
+        help_text="Скидається сам, щойно перевізник змінить документ чи скан",
+    )
+    docs_verified_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+",
+        verbose_name="хто перевірив",
+    )
+    blocked_at = models.DateTimeField(
+        "заблоковано оператором", null=True, blank=True,
+        help_text="Заблокований не призначається на нові рейси; рейси, що вже в дорозі, довозить",
+    )
+    blocked_reason = models.CharField("причина блокування", max_length=300, blank=True)
+
+    class Meta:
+        abstract = True
+
+    def save(self, *args, **kwargs):
+        """Змінився документ чи скан — попередня перевірка оператора вже не про цей документ."""
+        if self.pk and self.docs_verified_at and not kwargs.get("update_fields"):
+            old = type(self).objects.filter(pk=self.pk).values(*self.doc_fields).first()
+            if old and any(str(old[f] or "") != str(getattr(self, f) or "") for f in self.doc_fields):
+                self.docs_verified_at = None
+                self.docs_verified_by = None
+        super().save(*args, **kwargs)
+
+
+class Vehicle(DocReview):
     """Спільне для тягача й причепа: номер, техпаспорт і право власності."""
+
+    doc_fields = VEHICLE_DOC_FIELDS
 
     carrier = models.ForeignKey(
         Company, on_delete=models.PROTECT, limit_choices_to=CARRIERS, verbose_name="перевізник"
@@ -242,8 +285,10 @@ class Trailer(Vehicle):
         return f"{self.plate} {self.get_body_display().lower()} {capacity} т"
 
 
-class Driver(models.Model):
+class Driver(DocReview):
     """Водій перевізника (А-3). Доступ до мобільної сторінки — DriverAccess."""
+
+    doc_fields = DRIVER_DOC_FIELDS
 
     carrier = models.ForeignKey(
         Company, on_delete=models.PROTECT, limit_choices_to=CARRIERS, verbose_name="перевізник"
@@ -525,3 +570,208 @@ class DriverLoginCode(models.Model):
 
     def __str__(self):
         return f"{self.phone} · {self.created_at:%d.%m.%Y %H:%M}"
+
+
+# --- Документи ТЗ: автоматичні позначки, скарги на невідповідність, нагадування про строки ---------------
+#
+# Рішення 28.12.2026 («Документи на ТЗ»): перевірки без ШІ й без реєстрів МВС; скаргу подають замовник,
+# відправник чи одержувач — вона йде оператору; перевізник бачить суть, але не автора. Логіка — fleet/doc_checks.py.
+
+class FleetSubject(models.Model):
+    """Чого стосується запис: рівно одного тягача, причепа або водія."""
+
+    carrier = models.ForeignKey(Company, on_delete=models.CASCADE, related_name="+", verbose_name="перевізник")
+    tractor = models.ForeignKey(Tractor, on_delete=models.CASCADE, null=True, blank=True, related_name="+",
+                                verbose_name="тягач")
+    trailer = models.ForeignKey(Trailer, on_delete=models.CASCADE, null=True, blank=True, related_name="+",
+                                verbose_name="причіп")
+    driver = models.ForeignKey(Driver, on_delete=models.CASCADE, null=True, blank=True, related_name="+",
+                               verbose_name="водій")
+
+    class Meta:
+        abstract = True
+
+    @property
+    def subject(self):
+        return self.tractor or self.trailer or self.driver
+
+    @property
+    def subject_kind(self) -> str:
+        return "tractor" if self.tractor_id else "trailer" if self.trailer_id else "driver"
+
+    @property
+    def subject_label(self) -> str:
+        noun = {"tractor": "тягач", "trailer": "причіп", "driver": "водій"}[self.subject_kind]
+        return f"{noun} {self.subject}"
+
+    def set_subject(self, obj) -> None:
+        self.tractor = obj if isinstance(obj, Tractor) else None
+        self.trailer = obj if isinstance(obj, Trailer) else None
+        self.driver = obj if isinstance(obj, Driver) else None
+        self.carrier_id = obj.carrier_id
+
+
+def _one_subject(name: str) -> models.CheckConstraint:
+    one = lambda f: Q(**{f"{f}__isnull": False}) & Q(**{f"{o}__isnull": True for o in ("tractor", "trailer", "driver") if o != f})  # noqa: E731
+    return models.CheckConstraint(condition=one("tractor") | one("trailer") | one("driver"), name=name)
+
+
+class Decision(models.TextChoices):
+    """Рішення оператора за позначкою чи скаргою."""
+    CONFIRMED = "confirmed", "Підтверджено"
+    REJECTED = "rejected", "Відхилено"
+    BLOCKED = "blocked", "Підтверджено, ТЗ заблоковано"
+
+
+class FleetFlag(FleetSubject):
+    """Автоматична позначка за документами ТЗ чи водія («потребує уваги оператора»).
+
+    Перевірка (fleet/doc_checks.py) запускається при збереженні й щодня. Поки умова діє — позначка відкрита;
+    зникла умова (перевізник виправив) — позначка закривається сама (resolved_at). Рішення оператора
+    «відхилено» (хибна позначка) не дає перевірці створити її знову, доки умова та сама."""
+
+    class Code(models.TextChoices):
+        DUP_VIN = "dup_vin", "Той самий VIN в іншому записі"
+        DUP_PLATE = "dup_plate", "Той самий держномер в іншому записі"
+        DUP_REG_CERT = "dup_reg_cert", "Те саме свідоцтво про реєстрацію в іншому записі"
+        VIN_FORMAT = "vin_format", "VIN має неправильний формат"
+        VIN_CHECK_DIGIT = "vin_check_digit", "Контрольна цифра VIN не збігається"
+        OWNERSHIP_NO_DATE = "ownership_no_date", "Не вказано строк лізингу чи оренди"
+        OWNERSHIP_EXPIRING = "ownership_expiring", "Строк права користування спливає"
+        OWNERSHIP_EXPIRED = "ownership_expired", "Строк права користування сплив"
+        LICENSE_EXPIRING = "license_expiring", "Посвідчення водія спливає"
+        LICENSE_EXPIRED = "license_expired", "Посвідчення водія прострочене"
+        MEDICAL_EXPIRED = "medical_expired", "Медична довідка прострочена"
+        AI_REMARK = "ai_remark", "Зауваження ШІ до скану"
+
+    class Level(models.TextChoices):
+        INFO = "info", "Попередження"        # не в черзі оператора (напр. контрольна цифра європейського VIN)
+        WARNING = "warning", "Потребує уваги"  # спливає строк
+        PROBLEM = "problem", "Проблема"        # сплив, дубль, неправильний формат — «є зауваження» для замовників
+
+    code = models.CharField("перевірка", max_length=20, choices=Code.choices)
+    level = models.CharField("рівень", max_length=8, choices=Level.choices)
+    text = models.CharField("подробиці (для оператора)", max_length=400)
+    carrier_text = models.CharField("що бачить перевізник", max_length=300)
+    created_at = models.DateTimeField("виявлено", auto_now_add=True)
+    checked_at = models.DateTimeField("востаннє підтверджено перевіркою", auto_now=True)
+    resolved_at = models.DateTimeField("знято (умова зникла)", null=True, blank=True)
+    decision = models.CharField("рішення оператора", max_length=10, choices=Decision.choices, blank=True)
+    decision_note = models.CharField("коментар оператора", max_length=300, blank=True)
+    decided_at = models.DateTimeField("коли вирішено", null=True, blank=True)
+    decided_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+                                   related_name="+", verbose_name="хто вирішив")
+
+    class Meta:
+        verbose_name = "позначка документів ТЗ"
+        verbose_name_plural = "документи ТЗ: автоматичні позначки"
+        ordering = ["-created_at"]
+        constraints = [
+            _one_subject("fleetflag_one_subject"),
+            # Одна відкрита позначка певного виду на запис
+            models.UniqueConstraint(fields=["tractor", "code"], condition=Q(resolved_at__isnull=True),
+                                    name="fleetflag_open_tractor"),
+            models.UniqueConstraint(fields=["trailer", "code"], condition=Q(resolved_at__isnull=True),
+                                    name="fleetflag_open_trailer"),
+            models.UniqueConstraint(fields=["driver", "code"], condition=Q(resolved_at__isnull=True),
+                                    name="fleetflag_open_driver"),
+        ]
+
+    def __str__(self):
+        return f"{self.get_code_display()}: {self.subject_label}"
+
+
+class FleetComplaint(FleetSubject):
+    """Скарга «Повідомити про невідповідність» документів ТЗ чи водія.
+
+    Подають замовник, вантажовідправник чи вантажоодержувач рейсу. Скарга йде оператору; перевізник бачить
+    суть і може відповісти чи виправити документ, але не бачить, хто поскаржився. Рішення ухвалює оператор."""
+
+    class Reason(models.TextChoices):
+        PLATE = "plate", "Держномер не збігається з документами"
+        VEHICLE = "vehicle", "Марка, модель чи VIN не збігаються з документами"
+        EXPIRED = "expired", "Документи прострочені"
+        NO_DOCS = "no_docs", "Водій не має документів на ТЗ"
+        OWNERSHIP = "ownership", "Сумнів щодо права власності чи користування"
+        LICENSE = "license", "Посвідчення водія не відповідає"
+        OTHER = "other", "Інше"
+
+    class State(models.TextChoices):
+        OPEN = "open", "Нова"
+        ANSWERED = "answered", "Перевізник відповів"
+        CONFIRMED = "confirmed", "Підтверджено оператором"
+        REJECTED = "rejected", "Відхилено оператором"
+        BLOCKED = "blocked", "Підтверджено, ТЗ заблоковано"
+
+    ACTIVE = (State.OPEN, State.ANSWERED)
+
+    class Role(models.TextChoices):
+        CUSTOMER = "customer", "Замовник"
+        SHIPPER = "shipper", "Вантажовідправник"
+        CONSIGNEE = "consignee", "Вантажоодержувач"
+
+    trip = models.ForeignKey("trips.Trip", on_delete=models.SET_NULL, null=True, blank=True, related_name="+",
+                             verbose_name="рейс")
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name="+", verbose_name="компанія автора")
+    role = models.CharField("роль автора в рейсі", max_length=10, choices=Role.choices)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+                                   related_name="+", verbose_name="хто повідомив")
+    reason = models.CharField("причина", max_length=10, choices=Reason.choices)
+    note = models.TextField("опис", blank=True)
+    photo = models.FileField("фото", upload_to="fleet/complaints/%Y/%m/", blank=True)
+    state = models.CharField("стан", max_length=10, choices=State.choices, default=State.OPEN, db_index=True)
+    created_at = models.DateTimeField("коли", default=timezone.now)
+    carrier_reply = models.TextField("відповідь перевізника", blank=True)
+    replied_at = models.DateTimeField("коли відповів перевізник", null=True, blank=True)
+    replied_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+                                   related_name="+", verbose_name="хто відповів")
+    decision_note = models.CharField("коментар оператора", max_length=300, blank=True)
+    decided_at = models.DateTimeField("коли вирішено", null=True, blank=True)
+    decided_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+                                   related_name="+", verbose_name="хто вирішив")
+
+    class Meta:
+        verbose_name = "скарга на документи ТЗ"
+        verbose_name_plural = "документи ТЗ: скарги на невідповідність"
+        ordering = ["-created_at"]
+        constraints = [
+            _one_subject("fleetcomplaint_one_subject"),
+            # Захист від зловживань: одна відкрита скарга компанії на той самий тягач, причіп чи водія
+            *[models.UniqueConstraint(fields=["company", f], condition=Q(state__in=["open", "answered"]),
+                                      name=f"fleetcomplaint_open_{f}") for f in ("tractor", "trailer", "driver")],
+        ]
+
+    @property
+    def is_active(self) -> bool:
+        return self.state in self.ACTIVE
+
+    def __str__(self):
+        return f"Скарга: {self.subject_label} — {self.get_reason_display().lower()}"
+
+
+class DocReminder(models.Model):
+    """Надіслане перевізнику нагадування «документ спливає за N днів» (розрив 13) — щоб не повторювати.
+
+    Ключ — запис і документ («tractor:5:ownership»); новий строк (документ продовжено) — нові нагадування."""
+
+    key = models.CharField("документ", max_length=40)
+    valid_to = models.DateField("строк документа")
+    days = models.SmallIntegerField("за скільки днів", help_text="0 — документ уже сплив")
+    sent_at = models.DateTimeField("надіслано", auto_now_add=True)
+
+    class Meta:
+        verbose_name = "нагадування про строк документа"
+        verbose_name_plural = "нагадування про строки документів"
+        constraints = [models.UniqueConstraint(fields=["key", "valid_to", "days"], name="docreminder_once")]
+
+    def __str__(self):
+        return f"{self.key} до {self.valid_to:%d.%m.%Y} — за {self.days} дн."
+
+
+class AttentionQueue(FleetFlag):
+    """Сторінка адмінки «Черга оператора: потребує уваги» (fleet/admin.py) — без власної таблиці."""
+
+    class Meta:
+        proxy = True
+        verbose_name = "черга оператора"
+        verbose_name_plural = "⚑ Черга оператора: потребує уваги"

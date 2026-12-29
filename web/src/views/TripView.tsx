@@ -7,6 +7,7 @@ import { TripIdle } from "@/components/IdleTime";
 import MapView, { type MapMarker } from "@/components/MapView";
 import { TripReview } from "@/components/Reviews";
 import ShareTracking from "@/components/ShareTracking";
+import { TripFleetDocsCard } from "@/components/FleetDocs";
 import { SiteReportList } from "@/components/SiteReports";
 import TripActions from "@/components/TripActions";
 import TripDisputes, { IncidentBanner } from "@/components/TripDisputes";
@@ -223,6 +224,8 @@ export default function TripView() {
           <div className="-order-1 empty:hidden xl:order-none">
             <TripChanges key={`chg-${t.status}-${t.tractor.plate}-${t.driver?.name ?? ""}`} tripId={t.id} onChanged={reload} />
           </div>
+          {/* Документи ТЗ: результат перевірки й «Повідомити про невідповідність» */}
+          <TripFleetDocsCard key={`docs-${t.tractor.plate}-${t.driver?.name ?? ""}`} tripId={t.id} />
           {seesMoney && <TripInvoices key={`inv-${t.status}`} tripId={t.id} />}
           <TripReview key={`rev-${t.status}`} tripId={t.id} carrierTitle={t.carrier.title} />
           <ShareTracking key={`share-${t.status}`} t={t} />

@@ -184,6 +184,8 @@ def dispute_opened(dispute, actor=None):
                      f"({dispute.opened_company}). Відповідає {dispute.respondent_company} — до "
                      f"{_date(dispute.response_due_at)}; без відповіді спір перейде до оператора. Рейс триває.",
                      _trip_link(trip), exclude=actor)
+    operator_alert("dispute", f"Відкрито спір за рейсом ТТН {trip.ttn_number}: {dispute.get_reason_display().lower()} "
+                   f"({dispute.opened_company} → {dispute.respondent_company}).", dispute)  # черга оператора
 
 
 def dispute_changed(dispute, actor=None):
@@ -197,6 +199,7 @@ def dispute_changed(dispute, actor=None):
     elif dispute.state == S.ESCALATED:
         text, kind = f"{head} передано оператору платформи: {dispute.get_escalation_reason_display().lower()}.", \
             K.DISPUTE_OPENED
+        operator_alert("dispute", f"{head} чекає рішення оператора.", dispute, urgent=True)  # черга оператора
     elif dispute.state == S.OBJECTED:
         text, kind = (f"{head}: {dispute.objected_company} не прийняла рішення оператора. Спір на платформі "
                       "закрито; далі сторони вирішують самостійно."), K.DISPUTE_DECIDED
@@ -242,6 +245,8 @@ def site_report(report, actor=None):
         where = "на завантаженні" if report.role == "shipper" else "на вивантаженні"
         notify(carrier, K.INCIDENT, f"Скарга {where}: машина не відповідає ТТН — {reason} ({head}).{note} "
                "Перевірте машину й водія; за потреби замініть.", _trip_link(trip), exclude=actor)
+        operator_alert("site_report", f"Скарга складу ({report.company}): машина не відповідає ТТН — {reason} "
+                       f"({head}, перевізник {carrier}).{note}", report)  # документи ТЗ: черга оператора
         notify(o.customer, K.INCIDENT, f"{report.company} ({report.get_role_display().lower()}) повідомляє: машина "
                f"не відповідає ТТН — {reason} ({head}).{note}", _trip_link(trip), exclude=actor)
     elif report.kind == "loading_delay":
@@ -386,3 +391,81 @@ def document_rejected(doc):
     notify(doc.company, K.DOCUMENT_REJECTED,
            f"Оператор відхилив документ «{doc.get_kind_display()}»: {doc.review_note}. Завантажте виправлений.",
            "/cabinet/company")
+
+
+# --- Документи ТЗ (fleet/doc_checks.py): строки, скарги, рішення оператора; сповіщення оператору --------
+
+FLEET_LINK = "/cabinet/fleet"
+
+
+def _fleet_people(carrier):
+    """Хто веде автопарк перевізника (посади з правом «автопарк»)."""
+    return roles.users_with(carrier, roles.FLEET)
+
+
+def _admin_link(obj) -> str:
+    from django.urls import reverse
+    return reverse(f"admin:{obj._meta.app_label}_{obj._meta.model_name}_change", args=[obj.pk])
+
+
+def fleet_doc_expiring(carrier, what: str, valid_to, days_left: int):
+    """Документ спливає за 30 / 7 днів або вже сплив (розрив 13) → тим, хто веде автопарк."""
+    if days_left < 0:
+        text = f"{what}: строк сплив {valid_to:%d.%m.%Y}. Завантажте чинний документ у «Автопарку»."
+    else:
+        text = f"{what}: строк спливає {valid_to:%d.%m.%Y} (через {days_left} дн.). Підготуйте новий документ."
+    notify(carrier, K.FLEET_DOCS, text, FLEET_LINK, users=_fleet_people(carrier), urgent=days_left < 0)
+
+
+def fleet_complaint_created(c, actor=None):
+    """Скарга на документи → оператору (з автором) і перевізнику (суть без автора)."""
+    from .services import notify_operator
+
+    note = f" {c.note}" if c.note else ""
+    notify(c.carrier, K.FLEET_DOCS, f"Скарга на документи: {c.subject_label} — {c.get_reason_display().lower()}."
+           f"{note} Перевірте документи й дайте відповідь у «Автопарку». Рішення ухвалює оператор.",
+           FLEET_LINK, users=_fleet_people(c.carrier))
+    notify_operator("fleet_complaint", f"Скарга на документи ТЗ від {c.company} ({c.get_role_display().lower()}): "
+                    f"{c.subject_label}, перевізник {c.carrier} — {c.get_reason_display().lower()}.{note}",
+                    _admin_link(c))
+
+
+def fleet_complaint_replied(c, actor=None):
+    from .services import notify_operator
+    notify_operator("fleet_reply", f"Перевізник {c.carrier} відповів на скаргу ({c.subject_label}): {c.carrier_reply}",
+                    _admin_link(c))
+
+
+def fleet_complaint_decided(c):
+    """Рішення оператора → перевізнику й автору скарги (автор бачить лише свою скаргу)."""
+    note = f" Коментар оператора: {c.decision_note}" if c.decision_note else ""
+    notify(c.carrier, K.FLEET_DOCS, f"Рішення оператора за скаргою на документи ({c.subject_label}): "
+           f"{c.get_state_display().lower()}.{note}", FLEET_LINK, users=_fleet_people(c.carrier),
+           urgent=c.state == c.State.BLOCKED)
+    link = f"/cabinet/trips/{c.trip_id}" if c.trip_id else ""
+    notify(c.company, K.FLEET_DOCS, f"Оператор розглянув вашу скаргу на документи ({c.subject_label}): "
+           f"{c.get_state_display().lower()}.{note}", link)
+
+
+def fleet_flag_confirmed(flag):
+    """Оператор підтвердив автоматичне зауваження → перевізнику (виправити документ)."""
+    note = f" {flag.decision_note}" if flag.decision_note else ""
+    notify(flag.carrier, K.FLEET_DOCS, f"Оператор підтвердив зауваження до документів ({flag.subject_label}): "
+           f"{flag.carrier_text}{note}", FLEET_LINK, users=_fleet_people(flag.carrier))
+
+
+def fleet_blocked(obj, blocked: bool):
+    """ТЗ чи водія заблоковано / розблоковано оператором → перевізнику (усім: це впливає на рейси)."""
+    noun = {"tractor": "Тягач", "trailer": "Причіп", "driver": "Водія"}[obj._meta.model_name]
+    if blocked:
+        text = (f"{noun} {obj} заблоковано оператором платформи: {obj.blocked_reason}. На нові рейси не "
+                "призначається; рейси, що вже в дорозі, можна довезти. Виправте документи й зверніться до оператора.")
+    else:
+        text = f"{noun} {obj} розблоковано оператором платформи. Можна призначати на рейси."
+    notify(obj.carrier, K.FLEET_DOCS, text, FLEET_LINK, urgent=blocked)
+
+
+def operator_alert(kind: str, text: str, obj=None, urgent: bool = False):
+    """Сповіщення оператору про подію інших модулів (скарга складу, спір, документ компанії)."""
+    from .services import notify_operator
+    return notify_operator(kind, text, _admin_link(obj) if obj is not None else "", urgent=urgent)
