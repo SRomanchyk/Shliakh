@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import ExcelLink from "@/components/ExcelLink";
 import { DriverForm, LinkForm, TractorForm, TrailerForm } from "@/components/FleetForms";
 import { ControlPanel, Empty, Loading } from "@/components/ui";
 import Until from "@/components/Until";
@@ -147,6 +148,8 @@ export default function FleetView() {
   return (
     <>
       <ControlPanel title="Автопарк">
+        {/* Excel — увесь автопарк на п'яти аркушах; CSV — лише відкрита вкладка */}
+        <ExcelLink report="fleet" csvSheet={tab === "links" ? "assignments" : tab} />
         <CanDo action="fleet">
           {tab === "links" ? (
             <>

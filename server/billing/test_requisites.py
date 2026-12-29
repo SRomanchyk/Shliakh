@@ -100,7 +100,7 @@ class InvoiceRequisitesSnapshotTests(TestCase):
         old_name = str(self.carrier)
         Company.objects.filter(pk=self.carrier.pk).update(name="Перейменовані")
         self.client.force_login(get_user_model().objects.get(email=PT))
-        r = self.client.get(reverse("api:report", args=["invoices"]))
+        r = self.client.get(reverse("api:report", args=["invoices"]), {"format": "csv"})
         text = b"".join(r.streaming_content).decode("utf-8-sig")
         row = next(line for line in text.splitlines() if f";{self.trip.ttn_number};" in line)
         self.assertIn(old_name, row)

@@ -162,7 +162,7 @@ class DispatcherMoneyTests(RolesBase):
         self.assertEqual(self.get("trip-invoice", self.trip.id, "freight").status_code, 403)
         self.assertEqual(self.get("report", "finance").status_code, 403)
         self.assertEqual(self.get("report", "invoices").status_code, 403)
-        r = self.get("report", "trips")
+        r = self.get("report", "trips", format="csv")  # вміст як текст — у запасному CSV
         self.assertEqual(r.status_code, 200)
         text = b"".join(r.streaming_content).decode("utf-8")
         self.assertIn("1042/09", text)
@@ -171,7 +171,7 @@ class DispatcherMoneyTests(RolesBase):
         # бухгалтер — бачить
         self.login(self.zl_accountant)
         self.assertEqual(self.get("finance").status_code, 200)
-        text = b"".join(self.get("report", "trips").streaming_content).decode("utf-8")
+        text = b"".join(self.get("report", "trips", format="csv").streaming_content).decode("utf-8")
         self.assertIn("Фрахт, грн", text)
 
     def test_customer_dispatcher_does_not_see_budget(self):

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import ExcelLink from "@/components/ExcelLink";
 import { RatingBadge } from "@/components/Reviews";
 import { ControlPanel, Empty, LoadMore, Loading } from "@/components/ui";
 import { type Page, useDebounced, usePagedList, withParams } from "@/lib/api";
@@ -41,6 +42,7 @@ export default function CounterpartiesView() {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
+        <ExcelLink report="counterparties" params={{ role: filter === "all" ? null : filter, q }} />
       </ControlPanel>
       <div className="flex gap-1 overflow-x-auto border-b border-line bg-white px-2 sm:px-4" role="group" aria-label="Фільтр за роллю">
         {FILTERS.map((f) => (

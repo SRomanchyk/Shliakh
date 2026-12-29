@@ -1,4 +1,4 @@
-"""Звіти CSV (агент 1, хвиля В): доступ, кодування для Excel, суми лише тим, кому можна."""
+"""Звіти у запасному форматі CSV (?format=csv): доступ, кодування для Excel, суми лише тим, кому можна."""
 
 import csv
 import io
@@ -43,6 +43,7 @@ class ReportTests(TestCase):
         self.client.force_login(m.user)
 
     def get(self, report, **params):
+        params.setdefault("format", "csv")  # тут — запасний формат CSV; Excel (.xlsx) — test_excel.py
         return self.client.get(reverse("api:report", args=[report]), params)
 
     def table(self, report, **params):

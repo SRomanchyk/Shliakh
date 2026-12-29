@@ -256,7 +256,7 @@ class IdleTripTests(TestCase):
 
     def test_trips_report_idle_per_point(self):
         self.login(AGRO)
-        r = self.client.get(reverse("api:report", args=["trips"]))
+        r = self.client.get(reverse("api:report", args=["trips"]), {"format": "csv"})
         self.assertEqual(r.status_code, 200)
         text = b"".join(r.streaming_content).decode("utf-8-sig")
         header = text.splitlines()[0].split(";")

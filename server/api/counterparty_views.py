@@ -132,6 +132,18 @@ def _brief(company: Company, link: Link, rating=None) -> dict:
     }
 
 
+def filtered(user, params):
+    """Контрагенти за пошуком (?q=) і роллю (?role=) — спільне для списку й вивантаження в Excel.
+    Повертає (links, усі за пошуком — для лічильників вкладок, відфільтровані за роллю й впорядковані)."""
+    links, _, _ = _links(user)
+    base = Company.objects.filter(id__in=links)
+    for w in filters.words(params):
+        base = base.filter(Q(name__icontains=w) | Q(code__icontains=w) | Q(phone__icontains=w))
+    role = filters.role(params)
+    qs = base.filter(id__in=[i for i, link in links.items() if role in link.roles]) if role else base
+    return links, base, qs.order_by("name", "id")
+
+
 @api_view(["GET"])
 def counterparties(request):
     """Список контрагентів моєї компанії.
@@ -139,14 +151,7 @@ def counterparties(request):
     ?role=customer|carrier|shipper|consignee — ким компанія була щодо нас; ?q= — назва, код, телефон.
     Без ?limit= — масив (як раніше); з ?limit=&offset= — сторінка з count і role_counts (для вкладок).
     """
-    links, _, _ = _links(request.user)
-    params = request.query_params
-    base = Company.objects.filter(id__in=links)
-    for w in filters.words(params):
-        base = base.filter(Q(name__icontains=w) | Q(code__icontains=w) | Q(phone__icontains=w))
-    role = filters.role(params)
-    qs = base.filter(id__in=[i for i, link in links.items() if role in link.roles]) if role else base
-    qs = qs.order_by("name", "id")
+    links, base, qs = filtered(request.user, request.query_params)
 
     def serialize(rows):
         rated = bulk.ratings(c.id for c in rows if c.is_carrier)
