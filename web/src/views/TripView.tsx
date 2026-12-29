@@ -10,6 +10,7 @@ import ShareTracking from "@/components/ShareTracking";
 import { SiteReportList } from "@/components/SiteReports";
 import TripActions from "@/components/TripActions";
 import TripDisputes, { IncidentBanner } from "@/components/TripDisputes";
+import TripChanges, { TtnMarks } from "@/components/TripChanges";
 import TripInvoices from "@/components/TripInvoices";
 import { Badge, ControlPanel, Field, Loading } from "@/components/ui";
 import { useApi } from "@/lib/api";
@@ -69,6 +70,7 @@ export default function TripView() {
       <ControlPanel crumbs={[{ label: "Рейси", href: "/cabinet/trips" }]} title={`ТТН ${t.ttn_number}`}>
         <Badge code={t.status}>{t.status_display}</Badge>
         {t.disputes_open > 0 && <Badge code="dispute">{t.disputes_open > 1 ? `Спорів: ${t.disputes_open}` : "Спір"}</Badge>}
+        {!!t.pending_changes && <span className="badge bg-amber-100 text-amber-900">запит на зміну</span>}
         <Link className="btn-secondary" href={`/cabinet/trips/${t.id}/ttn`}>ТТН для друку</Link>
         {t.status === "delivered" && <Link className="btn-secondary" href={`/cabinet/trips/${t.id}/act`}>Акт приймання</Link>}
         {t.status === "planned" && me.memberships.some((m) => m.company.id === t.carrier.id) && (
@@ -186,6 +188,7 @@ export default function TripView() {
                 <div className="whitespace-pre-line">{t.damage_note}</div>
               </div>
             )}
+            <TtnMarks key={`marks-${t.tractor.plate}-${t.driver?.name ?? ""}`} tripId={t.id} />
             <div className="mt-3 flex flex-wrap gap-x-6 gap-y-1 border-t border-line pt-2 text-[12px]">
               <span className="label">Підписи е-ТТН:</span>
               {([
@@ -216,6 +219,10 @@ export default function TripView() {
               <SiteReportList items={t.site_reports} />
             </div>
           )}
+          {/* Запити на зміну рейсу: заміна машини чи водія, скасування замовником (ПС-21) */}
+          <div className="-order-1 empty:hidden xl:order-none">
+            <TripChanges key={`chg-${t.status}-${t.tractor.plate}-${t.driver?.name ?? ""}`} tripId={t.id} onChanged={reload} />
+          </div>
           {seesMoney && <TripInvoices key={`inv-${t.status}`} tripId={t.id} />}
           <TripReview key={`rev-${t.status}`} tripId={t.id} carrierTitle={t.carrier.title} />
           <ShareTracking key={`share-${t.status}`} t={t} />

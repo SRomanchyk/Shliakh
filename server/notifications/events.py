@@ -262,6 +262,89 @@ def payment_reserved(trip, payment, freight, actor=None):
            "/cabinet/finance", users=roles.users_with(carrier, roles.MONEY), exclude=actor)
 
 
+# --- Запити на зміну рейсу (ПС-21) ------------------------------------------------------------
+
+def _money_split(company, kind: str, text_money: str, text_plain: str, link: str, actor=None):
+    """Сума — лише посадам, що бачать суми (керівник, логіст, бухгалтер); решті — той самий текст без суми."""
+    if text_money == text_plain:
+        return notify(company, kind, text_plain, link, exclude=actor)
+    money = roles.users_with(company, roles.MONEY)
+    notify(company, kind, text_money, link, users=money, exclude=actor)
+    money_ids = {u.pk for u in money}
+    others = [u for u in roles.working(company).values_list("user", flat=True) if u not in money_ids]
+    return notify(company, kind, text_plain, link, users=others, exclude=actor) if others else []
+
+
+def _has_driver_link(driver) -> bool:
+    from fleet.models import DriverAccess  # автопарк не залежить від сповіщень
+
+    return DriverAccess.objects.filter(driver=driver, is_active=True).exists()
+
+
+def _compensation(req) -> str:
+    if req.compensation_amount:
+        return (f" Компенсація холостої подачі: {num(req.compensation_percent)} % фрахту = "
+                f"{num(req.compensation_amount)} грн.")
+    return ""
+
+
+def change_requested(req, actor=None):
+    """Запит чекає відповіді → стороні, що має погодити (усім її працівникам), і колегам автора
+    (керівник перевізника знає про кожну заміну)."""
+    trip = req.trip
+    o, carrier = trip.order, trip.allocation.carrier
+    link = _trip_link(trip)
+    deadline = f" Відповісти до {req.deadline:%d.%m %H:%M}." if req.deadline else ""
+    if req.kind == req.Kind.CANCEL:
+        head = (f"Запит замовника {o.customer} скасувати рейс ТТН {trip.ttn_number} ({trip.date:%d.%m.%Y}, "
+                f"тягач {trip.tractor.plate}). Причина: {req.reason}.")
+        tail = f"{deadline} Без відповіді скасування набуде чинності."
+        _money_split(carrier, K.CHANGE_REQUESTED, head + _compensation(req) + tail, head + tail, link, actor)
+        notify(o.customer, K.CHANGE_REQUESTED, head + deadline, link, exclude=actor)
+        return
+    # Головне — на початку: текст сповіщення обрізається до 300 знаків
+    text = (f"заміна в рейсі ТТН {trip.ttn_number} від {carrier}, тип кузова інший, ніж у замовленні.{deadline} "
+            f"Причина: {req.reason}. {req.summary()}")
+    notify(o.customer, K.CHANGE_REQUESTED, f"Потрібна ваша згода: {text}", link, exclude=actor)
+    notify(carrier, K.CHANGE_REQUESTED, f"Чекає згоди замовника: {text}", link, exclude=actor)
+
+
+def change_applied(req, actor=None):
+    """Зміну виконано в рейсі → усім учасникам рейсу, яких вона стосується."""
+    trip = req.trip
+    o, carrier = trip.order, trip.allocation.carrier
+    link = _trip_link(trip)
+    if req.kind == req.Kind.CANCEL:
+        text = f"Рейс ТТН {trip.ttn_number} ({trip.date:%d.%m.%Y}) скасовано замовником {o.customer}: {req.reason}."
+        _money_split(carrier, K.CHANGE_DECIDED, text + _compensation(req), text, link, actor)
+        if o.customer_id != carrier.pk:
+            _money_split(o.customer, K.CHANGE_DECIDED, text + _compensation(req), text, link, actor)
+        # Відправник і одержувач — щоб не чекали машину; суми їм ні до чого
+        parties = [c for c in (o.shipper, o.consignee) if c is not None and c.pk not in {o.customer_id, carrier.pk}]
+        notify_companies(parties, K.CHANGE_DECIDED, text, link, exclude=actor)
+        return
+    mark = " (після завантаження — відмітка до ТТН)" if req.after_loading else ""
+    text = f"Заміна в рейсі ТТН {trip.ttn_number}{mark}. Причина: {req.reason}. {req.summary()}"
+    to = [o.customer, carrier, o.consignee] + ([] if req.after_loading else [o.shipper])
+    notify_companies(to, K.CHANGE_DECIDED, text, link, exclude=actor)
+    driver = req.new_driver
+    if driver is not None and req.old_driver_id != driver.pk and not _has_driver_link(driver):
+        notify(carrier, K.CHANGE_DECIDED,
+               f"У водія {driver.full_name} немає діючого посилання на сторінку водія: надішліть його в "
+               f"«Автопарку», щоб він бачив рейс ТТН {trip.ttn_number}.", "/cabinet/fleet")
+
+
+def change_decided(req, actor=None):
+    """Запит відхилено, відкликано або протерміновано → автору й стороні, що мала погодити."""
+    trip = req.trip
+    o, carrier = trip.order, trip.allocation.carrier
+    verdict = {req.State.REJECTED: "відхилено", req.State.WITHDRAWN: "відкликано",
+               req.State.EXPIRED: "протерміновано (немає відповіді)"}.get(req.state, req.get_state_display().lower())
+    note = f": {req.decision_note}" if req.state == req.State.REJECTED and req.decision_note else ""
+    text = f"Запит «{req.get_kind_display().lower()}» за рейсом ТТН {trip.ttn_number} {verdict}{note}."
+    notify_companies([o.customer, carrier], K.CHANGE_DECIDED, text, _trip_link(trip), exclude=actor)
+
+
 # --- Компанія ------------------------------------------------------------------------------
 
 def accreditation_changed(company, old: int, new: int):

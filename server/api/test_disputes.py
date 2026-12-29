@@ -451,8 +451,9 @@ class DisputeTests(TestCase):
         r = self.client.get(reverse("api:trip-list") + "?limit=50").json()
         self.assertEqual(r["flag_counts"]["dispute"], 1)
         self.assertNotIn("dispute", r["status_counts"])
-        csv = b"".join(self.client.get("/api/reports/trips/?dispute=1").streaming_content).decode("utf-8-sig")
-        self.assertIn("Відкритих спорів", csv.splitlines()[0])
+        resp = self.client.get("/api/reports/trips/?dispute=1&format=csv")
+        csv = b"".join(resp.streaming_content if resp.streaming else [resp.content]).decode("utf-8-sig")
+        self.assertIn("Відкриті спори", csv.splitlines()[0])
         self.assertEqual(len(csv.strip().splitlines()), 2)
 
 

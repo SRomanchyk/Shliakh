@@ -118,6 +118,8 @@ export type IdleTerms = {
   loading_idle_rate: number | null;
   unloading_free_hours: number;
   unloading_idle_rate: number | null;
+  /** Компенсація холостої подачі при скасуванні рейсу замовником менш ніж за 12 год, % фрахту */
+  idle_run_percent?: number | null;
 };
 
 export type Allocation = {
@@ -187,6 +189,8 @@ export type Trip = {
   disputes_open: number;
   /** Позначка «Інцидент» (ДТП, поломка) — з якого часу й що сталося. */
   incident: { since: string; note: string } | null;
+  /** Запити на зміну рейсу, що чекають відповіді */
+  pending_changes?: number;
 };
 
 export type TripEvent = {
@@ -580,4 +584,63 @@ export type PublicTracking = {
   eta: string | null;
   remaining_km: number | null;
   events: { at: string; text: string }[];
+};
+
+/** Запит на зміну рейсу (server/trips/models.py → TripChangeRequest; api/change_views.py). */
+export type ChangeRow = { field: string; label: string; old: string; new: string };
+
+export type TripChange = {
+  id: number;
+  kind: "crew" | "cancel" | "redirect";
+  kind_display: string;
+  state: "pending" | "approved" | "rejected" | "withdrawn" | "expired";
+  state_display: string;
+  requested_side: string;
+  requested_side_display: string;
+  requested_company: string;
+  requested_by: string;
+  approver_side: string;
+  approver_side_display: string;
+  reason: string;
+  changes: ChangeRow[];
+  summary: string;
+  trip_status_display: string;
+  after_loading: boolean;
+  lat: number | null;
+  lng: number | null;
+  deadline: string | null;
+  created_at: string;
+  decided_at: string | null;
+  decided_by: string;
+  decision_note: string;
+  applied_at: string | null;
+  compensation_percent: number | null;
+  compensation_amount: number | null;
+  can_approve: boolean;
+  can_withdraw: boolean;
+};
+
+export type CrewOption = {
+  id: number;
+  plate: string;
+  make_model: string;
+  current: boolean;
+  trailer: { id: number; plate: string; body: string; body_display: string; body_matches: boolean; current: boolean } | null;
+  driver: { id: number; name: string; license_ok: boolean; current: boolean } | null;
+};
+
+export type TripChanges = {
+  items: TripChange[];
+  can_request_crew: boolean;
+  can_request_cancel: boolean;
+  crew_options: CrewOption[];
+  crew_after_loading: boolean;
+  order_body_display: string;
+  cancel_preview: {
+    percent: number | null;
+    due: boolean;
+    amount: number | null;
+    loading_start: string;
+    notice_hours: number;
+  } | null;
 };

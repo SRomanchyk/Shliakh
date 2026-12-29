@@ -82,9 +82,12 @@ class ReportTests(TestCase):
         self.assertFalse((self.all_1042 - self.zl_trips) & ttns)
         self.assertTrue(all(x["Фрахт, грн"] for x in rows))
 
-        self.login(NYVA)  # відправник: рейси бачить, сум немає зовсім
+        self.login(NYVA)  # відправник: як на екрані — машини до нього, виїхалі — у «Відвантажено»; сум немає
         header, rows = self.table("trips")
-        self.assertTrue(self.all_1042 <= {x["ТТН"] for x in rows})
+        _, shipped = self.table("trips", scope="shipped")
+        working, history = {x["ТТН"] for x in rows}, {x["ТТН"] for x in shipped}
+        self.assertFalse(working & history)
+        self.assertTrue(self.all_1042 <= working | history)
         self.assertNotIn("Фрахт, грн", header)
         self.assertNotIn("Ставка, грн", header)
 

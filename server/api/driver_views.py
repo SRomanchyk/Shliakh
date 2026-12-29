@@ -145,6 +145,13 @@ def _trip(t: Trip) -> dict:
         "customer": str(o.customer), "consignee": str(o.consignee),
         "signed_driver_at": t.signed_driver_at, "ttn_fixed": t.ttn_data is not None,
         "incident_since": t.incident_since,
+        # Заміни екіпажу в рейсі (запити на зміну, хвиля Д-1): новий водій бачить, що змінилося
+        "crew_changes": [
+            # лише нові значення: дані попереднього водія (посвідчення) новому не показуємо
+            {"at": r.applied_at, "text": "; ".join(f"{c['label']}: {c['new']}" for c in r.changes),
+             "reason": r.reason}
+            for r in t.change_requests.filter(kind="crew", applied_at__isnull=False).order_by("applied_at")
+        ],
     }
 
 

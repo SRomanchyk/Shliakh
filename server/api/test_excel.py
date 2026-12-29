@@ -15,6 +15,7 @@ from fleet.models import Driver, Tractor
 from orders.models import Order
 from points.models import Point
 from trips.models import Dispute, Trip
+from trips.services import refresh_dispute_flag
 
 from .export import TEXT, XLSX_TYPE, _xlsx_value
 
@@ -134,7 +135,8 @@ class ExcelTests(TestCase):
     def test_open_disputes_column(self):
         trip = Trip.objects.filter(allocation__order__number=1042, status="delivered").order_by("ttn_number").first()
         Dispute.objects.create(trip=trip, opened_company=self.agro, opened_role="customer", reason="shortage",
-                               description="Недостача", previous_status=trip.status)
+                               description="Недостача")
+        refresh_dispute_flag(trip.pk)  # позначка рейсу (агент 1): лічильник відкритих спорів
         self.login(AGRO)
         _, rows, _ = self.sheet("trips", q=trip.ttn_number)
         self.assertEqual(rows[0]["Відкриті спори"], 1)
