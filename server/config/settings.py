@@ -24,6 +24,12 @@ env = environ.Env(DEBUG=(bool, False))
 # SHLIAKH_ENV_FILE — шлях до .env для копій коду (агенти в окремих git worktree); файл не копіюється.
 environ.Env.read_env(env.str('SHLIAKH_ENV_FILE', default=str(BASE_DIR.parent / '.env')))
 
+# Windows: якщо захист системи блокує вбудовану бібліотеку psycopg — libpq з установленого PostgreSQL
+# (див. config/libpq_windows.py; папку можна задати LIBPQ_DIR у .env).
+from config.libpq_windows import add_libpq_to_path  # noqa: E402
+
+add_libpq_to_path()
+
 SECRET_KEY = env.str('DJANGO_SECRET_KEY')
 
 DEBUG = env.bool('DJANGO_DEBUG', default=True)
