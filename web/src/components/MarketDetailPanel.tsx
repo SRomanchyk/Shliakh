@@ -1,0 +1,147 @@
+"use client";
+
+import { useState } from "react";
+import { idleTerms } from "@/components/IdleTime";
+import { MapsLink, VerifiedBadge } from "@/components/PointBits";
+import { Field, Loading } from "@/components/ui";
+import { fmtDate, fmtNum, fmtPeriod } from "@/lib/format";
+import { useAction } from "@/lib/useAction";
+import type { MarketDetail, MarketPin, PointBrief } from "@/lib/types";
+import { Budget, MyOffers, OfferButton, OfferForm, pinPrice } from "./MarketBits";
+import type { MarketPointInfo } from "@/lib/types";
+
+function PointBlock({ title, p, info, note }: { title: string; p: PointBrief; info: MarketPointInfo; note: string }) {
+  return (
+    <div className="flex flex-col gap-0.5">
+      <span className="label">{title}</span>
+      <span className="font-semibold">
+        {p.name} <VerifiedBadge verified={p.verified} />
+      </span>
+      <span className="text-[12px] text-quiet">
+        {info.kind_display}{info.settlement && ` · ${info.settlement}`}
+      </span>
+      <span className="text-[12px] text-quiet">{p.address}</span>
+      {p.hours && <span className="text-[12px]">Години роботи (вікно): {p.hours}</span>}
+      {info.entrance_note && <span className="text-[12px]">Для водіїв: {info.entrance_note}</span>}
+      {note && <span className="text-[12px]">Примітка до замовлення: {note}</span>}
+      <MapsLink lat={p.lat} lng={p.lng} />
+    </div>
+  );
+}
+
+/** Панель угоди з карти: усе, щоб вирішити «підходить чи ні», і подача пропозиції (наявний процес). */
+export function MarketDetailPanel({
+  detail,
+  error,
+  loading,
+  onClose,
+  onChanged,
+}: {
+  detail: MarketDetail | null;
+  error: { message: string } | null;
+  loading: boolean;
+  onClose: () => void;
+  onChanged: () => void;
+}) {
+  const [formOpen, setFormOpen] = useState(false);
+  const withdraw = useAction(onChanged);
+  const o = detail;
+  return (
+    <section className="flex flex-col gap-3 p-3 text-[13px]" aria-label="Деталі замовлення">
+      <div className="flex items-start gap-2">
+        <h2 className="min-w-0 flex-1 text-[15px] font-semibold">
+          {o ? <>№{o.number} · {o.cargo_name}</> : "Замовлення"}
+        </h2>
+        <button type="button" className="btn-secondary" aria-label="Закрити" onClick={onClose}>✕</button>
+      </div>
+      <Loading error={error} loading={loading && !o} />
+      {o && (
+        <>
+          <PointBlock title="Завантаження" p={o.loading_point} info={o.loading_info} note={o.loading_point_note} />
+          <PointBlock title="Вивантаження" p={o.unloading_point} info={o.unloading_info} note={o.unloading_point_note} />
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span>
+              <b>{fmtNum(o.straight_km, 0)} км</b> по прямій
+              {o.distance_km && <span className="text-quiet"> · дорогою ≈ {o.distance_km} км (за замовником)</span>}
+            </span>
+            <a href={o.route_url} target="_blank" rel="noreferrer" className="btn-secondary">Маршрут у Google Maps ↗</a>
+          </div>
+          <dl className="border-t border-line pt-2">
+            <Field label="Вантаж">{o.cargo_type}{o.cargo_name !== o.cargo_type && `: ${o.cargo_name}`}, {o.packaging.toLowerCase()}</Field>
+            <Field label="Обсяг">
+              {fmtNum(o.total_t, 2)} т · рейс {fmtNum(o.trip_t, 2)} т · рейсів {o.planned_trips}, вільно <b>{o.free_trips}</b>
+            </Field>
+            <Field label="Дати завантаження">{fmtPeriod(o.date_from, o.date_to)}</Field>
+            <Field label="Кузов">{o.body_display}{o.temperature && `, ${o.temperature}`}</Field>
+            <Field label="Ставка"><Budget o={o} /> <span className="text-quiet">({o.rate_unit_display.toLowerCase()}, з ПДВ)</span></Field>
+            <Field label="Простій">{idleTerms(o)}</Field>
+            {o.accompanying_docs && <Field label="Документи">{o.accompanying_docs}</Field>}
+            <Field label="Відправник">{o.shipper.title}</Field>
+            <Field label="Одержувач">{o.consignee.title}</Field>
+            <Field label="Замовник">
+              <span className="font-semibold">{o.customer.title}</span>
+              <span className="block text-[12px] text-quiet">
+                {o.customer_info.accreditation_display}
+                {o.customer_info.since && ` · на платформі з ${fmtDate(o.customer_info.since)}`}
+              </span>
+              <span className="block text-[12px]">
+                Виконаних замовлень: {o.customer_info.orders_completed} · доставлених рейсів: {o.customer_info.trips_delivered}
+              </span>
+              <span className="block text-[12px] text-quiet">
+                {o.customer_info.rating?.average != null
+                  ? `Рейтинг ${fmtNum(o.customer_info.rating.average, 1)} з 5 (${o.customer_info.rating.count})`
+                  : "Рейтингу замовників поки немає: відгуки платформа збирає лише про перевізників."}
+              </span>
+            </Field>
+            {o.notes && <Field label="Примітки">{o.notes}</Field>}
+            {o.my_offers.length > 0 && <Field label="Моя пропозиція"><MyOffers o={o} /></Field>}
+          </dl>
+          {withdraw.error && <p role="alert" className="text-[12px] text-red-700">{withdraw.error}</p>}
+          <div className="flex justify-end">
+            <OfferButton o={o} isOpen={formOpen} onToggle={() => setFormOpen((v) => !v)}
+              onWithdraw={(id) => withdraw.run(`offers/${id}/withdraw`)} busy={withdraw.busy} />
+          </div>
+          {formOpen && !o.my_offers.some((f) => f.status === "pending") && (
+            <div className="-mx-3"><OfferForm order={o} onDone={() => { setFormOpen(false); onChanged(); }} /></div>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+/** Кілька замовлень з однієї точки: вибрати одне. */
+export function MarketGroupList({
+  pins,
+  money,
+  onSelect,
+  onClose,
+}: {
+  pins: MarketPin[];
+  money: boolean;
+  onSelect: (id: number) => void;
+  onClose: () => void;
+}) {
+  return (
+    <section className="flex flex-col gap-2 p-3 text-[13px]" aria-label="Замовлення з цієї точки">
+      <div className="flex items-center gap-2">
+        <h2 className="flex-1 text-[15px] font-semibold">Замовлень тут: {pins.length}</h2>
+        <button type="button" className="btn-secondary" aria-label="Закрити" onClick={onClose}>✕</button>
+      </div>
+      <ul className="divide-y divide-line">
+        {pins.map((p) => (
+          <li key={p.id}>
+            <button type="button" className="flex w-full items-baseline gap-2 py-2 text-left hover:bg-neutral-50" onClick={() => onSelect(p.id)}>
+              <span className="font-semibold">№{p.number}</span>
+              <span className="min-w-0 flex-1 truncate">{p.cargo}</span>
+              <span className="text-[12px] whitespace-nowrap text-quiet">{fmtPeriod(p.date_from, p.date_to)}</span>
+              <span className="whitespace-nowrap">
+                {p.price != null ? pinPrice(p.price, p.unit) : money ? <span className="text-quiet">запит цін</span> : ""}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}

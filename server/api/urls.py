@@ -152,3 +152,13 @@ urlpatterns = [
     path("companies/<int:pk>/edit/", write_views.company_update, name="company-update"),
     path("", include(router.urls)),
 ]
+
+# --- Карта замовлень (як на DimRia): мітки, деталі угоди, збережені пошуки перевізника ---------
+from . import market_views  # noqa: E402 — окремим блоком, щоб не конфліктувати з іншими гілками
+
+urlpatterns = [
+    path("market/map/", market_views.market_map, name="market-map"),
+    path("market/searches/", market_views.market_searches, name="market-searches"),
+    path("market/searches/<int:pk>/", market_views.market_search, name="market-search"),
+    path("market/<int:pk>/", market_views.market_detail, name="market-detail"),
+] + urlpatterns

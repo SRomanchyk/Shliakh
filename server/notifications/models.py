@@ -26,6 +26,8 @@ class Notification(models.Model):
         REVIEW_REPLIED = "review_replied", "Відповідь на відгук"
         CHANGE_REQUESTED = "change_requested", "Запит на зміну рейсу"
         CHANGE_DECIDED = "change_decided", "Зміна рейсу: рішення"
+        # карта замовлень: нове замовлення за збереженим пошуком перевізника (market/services.py)
+        MARKET_MATCH = "market_match", "Нове замовлення за пошуком"
 
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="notifications", verbose_name="кому",
