@@ -9,6 +9,7 @@ from . import (
 )
 from . import notification_views  # сповіщення (С-4) — окремим рядком, щоб не конфліктувати з іншими гілками
 from . import counterparty_views  # контрагенти (С-5)
+from . import driver_push_views  # push водію (рішення 29.12.2026)
 from tracking import views as tracking_views  # П-6: дані публічної сторінки трекінгу
 from . import registry_views  # автозаповнення з ЄДР (агент 6) — окремим рядком
 from . import report_views  # звіти CSV (агент 1, хвиля В) — окремим рядком
@@ -107,6 +108,12 @@ urlpatterns = [
     path("driver-login/verify/", driver_views.driver_login_verify, name="driver-login-verify"),
     path("driver/<str:token>/", driver_views.driver_home, name="driver-home"),
     path("driver/<str:token>/logout/", driver_views.driver_logout, name="driver-logout"),
+    # push водію: сповіщення на сторінці водія й підписка на push (рішення 29.12.2026)
+    path("driver/<str:token>/notices/", driver_push_views.driver_notices, name="driver-notices"),
+    path("driver/<str:token>/notices/read/", driver_push_views.driver_notices_read, name="driver-notices-read"),
+    path("driver/<str:token>/push/subscribe/", driver_push_views.driver_push_subscribe, name="driver-push-subscribe"),
+    path("driver/<str:token>/push/unsubscribe/", driver_push_views.driver_push_unsubscribe,
+         name="driver-push-unsubscribe"),
     path("driver/<str:token>/trips/<int:pk>/<slug:step>/", driver_views.driver_step, name="driver-step"),
     # Колеги компанії (С-2) і прийняття запрошення за посиланням
     path("team/", team_views.team, name="team"),

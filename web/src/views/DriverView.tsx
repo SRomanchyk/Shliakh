@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import Logo from "@/components/Logo";
 import DriverIncidentForm, { type IncidentInput } from "@/components/DriverIncidentForm";
+import DriverNotices from "@/components/DriverNotices";
 import { Badge } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { forgetHome, loadHome, saveHome, useDriverQueue, type QueuedAction } from "@/lib/driverOffline";
@@ -281,6 +282,8 @@ export default function DriverView() {
       </header>
 
       <div className="flex flex-col gap-3 p-3">
+        {/* Сповіщення водію: банер, звук, push на телефон (рішення 29.12.2026) */}
+        <DriverNotices token={token} onNew={reload} />
         {(!queue.online || savedAt || waiting.length > 0) && (
           <div role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-amber-950">
             <div className="font-semibold">{queue.online && !savedAt ? "Надсилаємо…" : "Немає зв’язку"}</div>

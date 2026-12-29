@@ -70,3 +70,77 @@ class NotificationSettings(models.Model):
     def wants_email(user) -> bool:
         s = NotificationSettings.objects.filter(user=user).first()
         return s.email if s else True
+
+
+# --- Push водію (рішення 29.12.2026): сповіщення на сторінці водія й web push на телефон ----------------
+
+class DriverNotice(models.Model):
+    """Сповіщення водію: банер на сторінці водія і push на телефон (notifications/driver.py → notify_driver).
+
+    Водій — не користувач кабінету, тож це окрема модель, а не Notification. Вид — вільний рядок: його дають
+    модулі, що надсилають сповіщення (рейс призначено, скасовано, заміна екіпажу, «заїжджайте» з черги…)."""
+
+    driver = models.ForeignKey("fleet.Driver", on_delete=models.CASCADE, related_name="notices", verbose_name="водій")
+    trip = models.ForeignKey("trips.Trip", on_delete=models.CASCADE, null=True, blank=True, related_name="driver_notices",
+                             verbose_name="рейс")
+    kind = models.CharField("вид", max_length=30)
+    text = models.CharField("текст", max_length=300)
+    url = models.CharField("сторінка водія", max_length=200, blank=True,
+                           help_text="Адреса в межах сторінок водія /d/…; порожньо — головна сторінка водія")
+    sound = models.BooleanField("зі звуком", default=False, help_text="Терміново: звуковий сигнал і вібрація")
+    created_at = models.DateTimeField("створено", auto_now_add=True)
+    read_at = models.DateTimeField("прочитано", null=True, blank=True)
+    pushed = models.PositiveSmallIntegerField("доставлено push на пристроїв", default=0)
+
+    class Meta:
+        verbose_name = "сповіщення водію"
+        verbose_name_plural = "сповіщення водіям"
+        ordering = ["-created_at", "-id"]
+        indexes = [models.Index(fields=["driver", "read_at"], name="drv_notice_unread")]
+
+    def __str__(self):
+        return f"{self.driver}: {self.text[:60]}"
+
+
+class DriverPushSubscription(models.Model):
+    """Підписка браузера водія на web push (сторінка водія, додана на головний екран).
+
+    Діє, лише доки діє той самий вхід водія: access_hash — відбиток посилання на момент підписки. Новий вхід
+    (нове посилання чи код з SMS) змінює відбиток у DriverAccess — підписки старого телефона вимикаються."""
+
+    access = models.ForeignKey("fleet.DriverAccess", on_delete=models.CASCADE, related_name="push_subscriptions",
+                               verbose_name="доступ водія")
+    access_hash = models.CharField("відбиток входу", max_length=64, editable=False)
+    endpoint = models.URLField("адреса push-сервісу", max_length=600, unique=True)
+    p256dh = models.CharField("ключ браузера", max_length=120)
+    auth = models.CharField("секрет браузера", max_length=40)
+    user_agent = models.CharField("браузер", max_length=200, blank=True)
+    is_active = models.BooleanField("діє", default=True)
+    disabled_reason = models.CharField("чому вимкнено", max_length=100, blank=True)
+    failures = models.PositiveSmallIntegerField("збоїв поспіль", default=0)
+    created_at = models.DateTimeField("створено", auto_now_add=True)
+    last_success_at = models.DateTimeField("востаннє доставлено", null=True, blank=True)
+
+    class Meta:
+        verbose_name = "push-підписка водія"
+        verbose_name_plural = "push-підписки водіїв"
+
+    def __str__(self):
+        return f"{self.access.driver} — {'діє' if self.is_active else 'вимкнено'}"
+
+
+class VapidKey(models.Model):
+    """Ключі VAPID (RFC 8292) для web push — один запис на всю платформу. Створюється сам при першому
+    використанні (notifications/webpush.py). Приватний ключ не показується ні в адмінці, ні в журналі.
+    Заміна ключа вимикає всі наявні підписки (браузери прив'язані до публічного ключа)."""
+
+    private_pem = models.TextField("приватний ключ (PEM)", editable=False)
+    public_key = models.CharField("публічний ключ (base64url)", max_length=100, editable=False)
+    created_at = models.DateTimeField("створено", auto_now_add=True)
+
+    class Meta:
+        verbose_name = "ключ VAPID"
+        verbose_name_plural = "ключі VAPID"
+
+    def __str__(self):
+        return f"VAPID від {self.created_at:%d.%m.%Y}"
