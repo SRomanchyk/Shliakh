@@ -46,13 +46,25 @@ TAB_TITLES = {"coming": "Їдуть до мене", "queue": "У черзі", "s
 
 # --- Хто що бачить і робить на точці -------------------------------------------------------------------
 
+def _loading_at(point, prefix: str = "") -> Q:
+    """Рейси, що вантажаться в цій точці (поточна точка рейсу, з урахуванням переїзду)."""
+    return (Q(**{f"{prefix}loading_point_override": point})
+            | Q(**{f"{prefix}loading_point_override__isnull": True, f"{prefix}allocation__order__loading_point": point}))
+
+
+def _unloading_at(point, prefix: str = "") -> Q:
+    """Рейси, що вивантажуються в цій точці (поточна точка рейсу, з урахуванням переадресації)."""
+    return (Q(**{f"{prefix}unloading_point_override": point})
+            | Q(**{f"{prefix}unloading_point_override__isnull": True, f"{prefix}allocation__order__unloading_point": point}))
+
+
 def _site_trips(user, point: Point):
     """Рейси цієї точки, у яких моя компанія — склад: відправник (завантаження) чи одержувач (вивантаження,
     лише завантажені машини)."""
     ids = access.company_ids(user)
     return Trip.objects.filter(
-        Q(allocation__order__loading_point=point, allocation__order__shipper_id__in=ids)
-        | (Q(allocation__order__unloading_point=point, allocation__order__consignee_id__in=ids) & access.LOADED)
+        (_loading_at(point) & Q(allocation__order__shipper_id__in=ids))
+        | (_unloading_at(point) & Trip.consignee_q(ids) & access.LOADED)
     )
 
 
@@ -89,7 +101,7 @@ def _site_visit(user, pk) -> Visit:
     visit = get_object_or_404(
         Visit.objects.select_related("point", "trip__allocation__order", "trip__tractor", "trip__allocation__carrier"),
         Q(side=SIDE.LOADING, trip__allocation__order__shipper_id__in=ids)
-        | Q(side=SIDE.UNLOADING, trip__allocation__order__consignee_id__in=ids),
+        | (Q(side=SIDE.UNLOADING) & Trip.consignee_q(ids, "trip__")),
         pk=pk,
     )
     return visit
@@ -123,8 +135,8 @@ def _rows(user, point: Point, tab: str, day: datetime.date, now=None) -> list[di
         "allocation__order", "allocation__carrier", "tractor", "trailer", "driver")
     if tab == "coming":
         coming = list(trips.filter(
-            Q(allocation__order__loading_point=point, status=Trip.Status.PLANNED, date=day)
-            | Q(allocation__order__unloading_point=point, status=Trip.Status.IN_TRANSIT)
+            (_loading_at(point) & Q(status=Trip.Status.PLANNED, date=day))
+            | (_unloading_at(point) & Q(status=Trip.Status.IN_TRANSIT))
         ))
         visits = {(v.trip_id, v.side): v for v in Visit.objects.filter(
             trip__in=[t.id for t in coming], point=point).exclude(state=V.CANCELLED)}
@@ -202,8 +214,8 @@ def queue_points(request):
         ids = list(trips.values_list("id", flat=True))
         result.append({
             **_point_info(request.user, p),
-            "coming": trips.filter(Q(allocation__order__loading_point=p, status=Trip.Status.PLANNED, date=today)
-                                   | Q(allocation__order__unloading_point=p, status=Trip.Status.IN_TRANSIT)).count(),
+            "coming": trips.filter((_loading_at(p) & Q(status=Trip.Status.PLANNED, date=today))
+                                   | (_unloading_at(p) & Q(status=Trip.Status.IN_TRANSIT))).count(),
             "in_queue": Visit.objects.filter(point=p, trip_id__in=ids, state__in=Visit.IN_QUEUE).count(),
             "serving": Visit.objects.filter(point=p, trip_id__in=ids, state=V.SERVING).count(),
         })

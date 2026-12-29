@@ -78,8 +78,8 @@ def is_slots(point: Point) -> bool:
 
 
 def side_point(trip: Trip, side: str) -> Point:
-    o = trip.order
-    return o.loading_point if side == SIDE.LOADING else o.unloading_point
+    # поточні точки рейсу: після переадресації — нова точка (trips.Trip.cur_*)
+    return trip.cur_loading_point if side == SIDE.LOADING else trip.cur_unloading_point
 
 
 def current_side(trip: Trip) -> str | None:
@@ -275,7 +275,7 @@ def book(trip: Trip, side: str, start, user=None, *, by_point: bool = False, con
 def check_booking_on_create(trip: Trip, slot, user=None, now=None) -> Visit | None:
     """Призначення рейсу (Р-2): у точці зі слотами слот можна обрати одразу; у точці з обов'язковим
     записом без слоту рейс не призначається (розділ 1.4)."""
-    point = trip.order.loading_point
+    point = trip.cur_loading_point
     if not is_slots(point):
         return None
     if not slot:
@@ -350,12 +350,12 @@ def sync_trip(trip: Trip, now=None) -> None:
     order = trip.order
     # Завантаження
     lv = visits.get(SIDE.LOADING)
-    if lv is not None and lv.point_id != order.loading_point_id and lv.arrived_at is None:
+    if lv is not None and lv.point_id != trip.cur_loading_point.pk and lv.arrived_at is None:
         _cancel(lv)
         lv = None
     if trip.arrived_loading_at:
         if lv is None:
-            lv = Visit(trip=trip, side=SIDE.LOADING, point=order.loading_point)
+            lv = Visit(trip=trip, side=SIDE.LOADING, point=trip.cur_loading_point)
         if lv.arrived_at is None:
             register_arrival(lv, trip.arrived_loading_at, now)
         if trip.departed_loading_at and lv.state != V.DONE:
@@ -364,10 +364,10 @@ def sync_trip(trip: Trip, now=None) -> None:
     if not trip.departed_loading_at:
         return
     uv = visits.get(SIDE.UNLOADING)
-    if uv is not None and uv.point_id != order.unloading_point_id and uv.arrived_at is None:
+    if uv is not None and uv.point_id != trip.cur_unloading_point.pk and uv.arrived_at is None:
         _cancel(uv)  # точку вивантаження змінено (переадресація) — старий слот звільняється
         uv = None
-    up = order.unloading_point
+    up = trip.cur_unloading_point
     if uv is None and not trip.arrived_unloading_at and is_slots(up):
         eta = estimated_arrival(trip)
         # Вікно, що містить ETA, підходить, навіть якщо ETA вже минув (машина ось-ось буде; журнал минулих днів)
@@ -523,8 +523,7 @@ def idle_starts(trip: Trip) -> dict[str, object]:
     # Простій від слоту — лише в точках зі слотами; інакше рахуємо від прибуття й зайвого запиту не робимо
     # («Фінанси» й звіти рахують простій для тисяч рейсів; точки там уже підтягнуто select_related).
     if "queue_visits" not in getattr(trip, "_prefetched_objects_cache", {}):
-        o = trip.order
-        if not (is_slots(o.loading_point) or is_slots(o.unloading_point)):
+        if not (is_slots(trip.cur_loading_point) or is_slots(trip.cur_unloading_point)):
             return {}
     visits = visits_of(trip)
     return {side: idle_start(visits.get(side)) for side in (SIDE.LOADING, SIDE.UNLOADING)}
