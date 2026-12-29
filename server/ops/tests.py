@@ -40,7 +40,7 @@ class HealthTests(TestCase):
         self.assertEqual(body['status'], 'ok')
         self.assertIs(body['db'], True)
         self.assertIn('time', body)
-        self.assertEqual(set(body), {'status', 'db', 'time'})  # без версій і подробиць
+        self.assertEqual(set(body), {'status', 'db', 'broker', 'time'})  # без версій і подробиць
         self.assertIn('no-cache', response['Cache-Control'])
 
     def test_db_down_gives_503(self):
