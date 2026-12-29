@@ -32,6 +32,7 @@ from django.utils import timezone
 from audit.services import log
 from companies.models import Company
 from notifications import events as notify
+from notifications.driver import notify_driver
 from orders.models import num
 from points.models import Point, PointLink
 
@@ -300,21 +301,21 @@ def apply_route(req: TripChangeRequest, trip: Trip, user, now) -> None:
 
 
 def _notify_driver(req: TripChangeRequest, trip: Trip) -> None:
-    """Водію — нова адреса одразу після погодження (розділ 2.5). Push — модуль notifications.driver
-    (робить інший агент); якщо його ще немає — лише запис у журнал сервера, а сторінка водія однаково
-    показує нову адресу й позначку «Маршрут змінено»."""
-    try:
-        from notifications.driver import notify_driver
-    except ImportError:
-        notify_driver = None
+    """Водію — нова адреса одразу після погодження (розділ 2.5): банер на сторінці водія й push на телефон
+    (notifications.driver). Звук — лише якщо змінюється маршрут чи час (рішення 29.12.2026, хвиля 2): тут змінюється
+    точка, тож звук є; сама примітка чи одержувач без нової точки звуку не дали б. Сторінка водія однаково показує
+    нову адресу й позначку «Маршрут змінено»."""
+    if trip.driver_id is None:
+        return
     point = req.new_point
     where = "завантаження" if req.stage == R.Stage.LOADING else "вивантаження"
     text = f"Маршрут змінено (ТТН {trip.ttn_number}): нова точка {where} — {point.name}, {point.address}."
-    if notify_driver is None or trip.driver_id is None:
-        logger.info("Водію рейсу %s: %s (push недоступний)", trip.ttn_number, text)
-        return
+    if req.new_consignee_id:
+        text += f" Новий одержувач: {req.new_consignee}."
+    if req.point_note:
+        text += f" Примітка: {req.point_note}"
     try:
-        notify_driver(trip, "route_changed", text, sound=True)
+        notify_driver(trip, "route_changed", text, sound=req.new_point_id != req.old_point_id)
     except Exception:  # noqa: BLE001 — сповіщення водію не має зривати погодження
         logger.exception("Не вдалося сповістити водія рейсу %s про зміну маршруту", trip.ttn_number)
 

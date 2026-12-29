@@ -88,6 +88,7 @@ class VehicleFields(serializers.ModelSerializer):
         "id", "carrier", "make_model", "plate", "year", "reg_cert_number", "has_reg_cert_scan",
         "ownership", "ownership_display", "ownership_doc", "ownership_valid_to", "has_ownership_scan",
         "is_active",
+        "archived_at",  # автопарк і водій: оператор архівував після продажу (fleet/transfer.py)
     ]
 
 

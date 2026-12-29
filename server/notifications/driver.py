@@ -168,6 +168,22 @@ def crew_changed(req) -> None:
                       f"Причина: {req.reason}.", sound=True)
 
 
+def loading_delayed(report) -> None:
+    """Відправник зафіксував затримку відвантаження: вантаж буде готовий пізніше — фактично нове вікно завантаження
+    (рішення 29.12.2026, хвиля 2). Звук — лише якщо час справді змінився (повторне повідомлення з тим самим часом —
+    без звуку)."""
+    trip = report.trip
+    if report.ready_at is None:
+        return
+    before = (trip.site_reports.filter(kind=report.kind, ready_at__isnull=False).exclude(pk=report.pk)
+              .order_by("-created_at").values_list("ready_at", flat=True).first())
+    ready = timezone.localtime(report.ready_at)
+    notify_driver(trip, "loading_window",
+                  f"Завантаження зсунуто (ТТН {trip.ttn_number}, {trip.cur_loading_point.name}): вантаж буде готовий "
+                  f"{ready:%d.%m о %H:%M} — {report.get_reason_display().lower()}. Простій з цього часу — з вини "
+                  "відправника; питання — до диспетчера.", sound=before != report.ready_at)
+
+
 def incident_cleared(trip) -> None:
     notify_driver(trip, "incident_cleared",
                   f"Інцидент у рейсі ТТН {trip.ttn_number} знято диспетчером: рейс продовжується.")

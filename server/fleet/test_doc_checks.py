@@ -335,4 +335,5 @@ class DemoTests(TestCase):
         call_command("load_demo_fleet", stdout=io.StringIO())
         t = Tractor.objects.get(vin="YS2R4X20005100052")
         self.assertIn(C.OWNERSHIP_EXPIRING, codes(t))
-        self.assertEqual(Trailer.objects.filter(docs_verified_at__isnull=True).count(), 0)
+        # хвиля 2: демо — «не перевірено», крім показового причепа (fleet/test_transfer.py)
+        self.assertEqual(Trailer.objects.filter(docs_verified_at__isnull=False).count(), 1)

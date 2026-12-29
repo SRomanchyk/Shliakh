@@ -502,6 +502,7 @@ type VehicleBase = {
   ownership_valid_to: string | null;
   has_ownership_scan: boolean;
   is_active: boolean;
+  archived_at: string | null; // автопарк і водій: архівовано оператором після продажу
 };
 
 export type Tractor = VehicleBase & {

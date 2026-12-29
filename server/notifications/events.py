@@ -256,6 +256,8 @@ def site_report(report, actor=None):
         notify_companies([carrier, o.customer], K.INCIDENT,
                          f"Затримка відвантаження на «{trip.cur_loading_point.name}»: {reason}, готовність — {ready} ({head}). "
                          f"Простій з цього часу — з вини відправника.{note}", _trip_link(trip), exclude=actor)
+        from . import driver as driver_notices  # автопарк і водій: нове вікно завантаження — водію
+        driver_notices.loading_delayed(report)
     else:
         notify_companies([carrier, o.customer], K.INCIDENT,
                          f"{report.company} відмовив у прийманні: {reason} ({head}).{note} Рейс не скасовано — "
@@ -557,6 +559,22 @@ def fleet_blocked(obj, blocked: bool):
     else:
         text = f"{noun} {obj} розблоковано оператором платформи. Можна призначати на рейси."
     notify(obj.carrier, K.FLEET_DOCS, text, FLEET_LINK, urgent=blocked)
+
+
+# --- автопарк і водій: продаж машини (рішення 29.12.2026, хвиля 2; fleet/transfer.py) ---------------
+
+def fleet_archived(obj, new=None):
+    """Оператор архівував тягач чи причіп (продано) → старому перевізнику; переданий запис → новому.
+    Назву іншого перевізника жоден із них не бачить."""
+    noun = {"tractor": "Тягач", "trailer": "Причіп"}[obj._meta.model_name]
+    reason = f" Причина: {obj.archived_reason}." if obj.archived_reason else ""
+    notify(obj.carrier, K.FLEET_DOCS, f"{noun} {obj.plate} архівовано оператором платформи (машину продано чи "
+           f"передано).{reason} Історія рейсів лишається; на нові рейси запис не призначається.", FLEET_LINK,
+           users=_fleet_people(obj.carrier))
+    if new is not None:
+        notify(new.carrier, K.FLEET_DOCS, f"Оператор платформи вніс у ваш автопарк {noun.lower()} {new.plate} "
+               "(переданий від попереднього власника). Перевірте дані, внесіть свідоцтво про реєстрацію й "
+               "документ права власності чи користування.", FLEET_LINK, users=_fleet_people(new.carrier))
 
 
 def operator_alert(kind: str, text: str, obj=None, urgent: bool = False):

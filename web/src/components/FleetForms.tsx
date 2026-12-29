@@ -102,7 +102,7 @@ export function TractorForm({ item, carrierId, onClose, onSaved }: Props<Tractor
   return (
     <Dialog title={item ? `Тягач ${item.plate}` : "Новий тягач"} onClose={onClose}
       footer={<Footer f={f} onSave={() => run()} onClose={onClose}
-        activeToggle={item && { active: item.is_active, name: `тягач ${item.plate}`, run: () => run({ is_active: !item.is_active }) }} />}>
+        activeToggle={item && !item.archived_at ? { active: item.is_active, name: `тягач ${item.plate}`, run: () => run({ is_active: !item.is_active }) } : undefined} />}>
       <Problem text={f.problem} />
       <Row label="Марка й модель" error={f.err("make_model")}><Text f={f} name="make_model" maxLength={100} placeholder="DAF XF 480" /></Row>
       <Row label="Держномер" error={f.err("plate")} hint="Кирилицею чи латиницею, напр. ВН 2731 ЕК"><Text f={f} name="plate" maxLength={12} /></Row>
@@ -125,7 +125,7 @@ export function TrailerForm({ item, carrierId, onClose, onSaved }: Props<Trailer
   return (
     <Dialog title={item ? `Причіп ${item.plate}` : "Новий причіп"} onClose={onClose}
       footer={<Footer f={f} onSave={() => run()} onClose={onClose}
-        activeToggle={item && { active: item.is_active, name: `причіп ${item.plate}`, run: () => run({ is_active: !item.is_active }) }} />}>
+        activeToggle={item && !item.archived_at ? { active: item.is_active, name: `причіп ${item.plate}`, run: () => run({ is_active: !item.is_active }) } : undefined} />}>
       <Problem text={f.problem} />
       <Row label="Марка й модель" error={f.err("make_model")}><Text f={f} name="make_model" maxLength={100} placeholder="Schmitz S.KI" /></Row>
       <Row label="Держномер" error={f.err("plate")}><Text f={f} name="plate" maxLength={12} /></Row>

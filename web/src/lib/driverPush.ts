@@ -117,6 +117,7 @@ export function beep() {
   } catch {
     /* не всі телефони вміють вібрацію зі сторінки */
   }
+  if (!audio) unlockSound(); // спроба без дотику: деякі браузери дозволяють, якщо сторінку вже торкалися раніше
   if (!audio || audio.state !== "running") return;
   const t0 = audio.currentTime;
   for (let i = 0; i < 3; i++) {
@@ -131,4 +132,70 @@ export function beep() {
     osc.start(t0 + i * 0.5);
     osc.stop(t0 + i * 0.5 + 0.4);
   }
+}
+
+// --- Виклик «Заїжджайте!»: сигнал безперервно, доки водій не відповість (рішення 29.12.2026, хвиля 2) -------
+//
+// Термінові сповіщення (скасування, заміна, зміна маршруту) нагадують звуком 10 хв — це в DriverNotices. Виклик
+// з черги звучить без зупину, доки водій не натисне «Прочитано» на сповіщенні або «Заїжджаю» в картці черги.
+// Вид сповіщення виклику — queue_called (server/queues/alerts.py).
+
+export const CALL_KIND = "queue_called";
+const ALARM_EVERY_MS = 4_000; // три сигнали тривають ~1,5 с — далі пауза
+const ACK_KEY = "shliakh-driver-call-ack";
+const ACK_EVENT = "shliakh-call-ack";
+
+const alarms = new Set<string>();
+let alarmTimer: number | null = null;
+
+/** Увімкнути безперервний сигнал (key — хто просить: картка черги чи банер сповіщення). */
+export function startAlarm(key: string) {
+  alarms.add(key);
+  if (alarmTimer !== null) return;
+  beep();
+  alarmTimer = window.setInterval(() => {
+    if (alarms.size) beep();
+  }, ALARM_EVERY_MS);
+}
+
+export function stopAlarm(key: string) {
+  alarms.delete(key);
+  if (alarms.size || alarmTimer === null) return;
+  window.clearInterval(alarmTimer);
+  alarmTimer = null;
+}
+
+/** Час (за сервером, мс) останнього виклику, на який водій уже відповів. */
+function ackedUntil(): number {
+  try {
+    return Number(localStorage.getItem(ACK_KEY) || 0);
+  } catch {
+    return 0;
+  }
+}
+
+/** Водій відповів на виклик («Прочитано» чи «Заїжджаю»). serverTime — час виклику чи сповіщення за сервером:
+ *  годиннику телефона не довіряємо, щоб наступний виклик не «загубився». */
+export function ackCall(serverTime: string | null | undefined) {
+  const t = serverTime ? Date.parse(serverTime) : NaN;
+  if (Number.isNaN(t)) return;
+  try {
+    if (t > ackedUntil()) localStorage.setItem(ACK_KEY, String(t));
+  } catch {
+    /* приватний режим — підтвердження діє до перезавантаження сторінки через подію нижче */
+  }
+  window.dispatchEvent(new CustomEvent(ACK_EVENT, { detail: t }));
+}
+
+/** Чи вже відповів водій на виклик, зроблений о calledAt. */
+export function callAcked(calledAt: string | null | undefined, extraAck = 0): boolean {
+  const t = calledAt ? Date.parse(calledAt) : NaN;
+  return !Number.isNaN(t) && t <= Math.max(ackedUntil(), extraAck);
+}
+
+/** Підписка на «водій відповів на виклик» (з іншої частини сторінки). Повертає відписку. */
+export function onCallAck(listener: (serverTime: number) => void): () => void {
+  const handler = (e: Event) => listener(Number((e as CustomEvent).detail) || 0);
+  window.addEventListener(ACK_EVENT, handler);
+  return () => window.removeEventListener(ACK_EVENT, handler);
 }

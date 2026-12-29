@@ -183,8 +183,9 @@ class Vehicle(DocReview):
     )
     make_model = models.CharField("марка й модель", max_length=100)
     plate = models.CharField(
-        "держномер", max_length=12, unique=True, validators=[validate_plate],
-        help_text="Можна вводити кирилицею чи латиницею, з пробілами чи без",
+        "держномер", max_length=12, validators=[validate_plate],
+        help_text="Можна вводити кирилицею чи латиницею, з пробілами чи без. Унікальний серед записів, "
+                  "що не архівовано (продана машина звільняє номер)",
     )
     year = models.PositiveSmallIntegerField(
         "рік випуску", null=True, blank=True,
@@ -207,10 +208,31 @@ class Vehicle(DocReview):
     )
     is_active = models.BooleanField("в роботі", default=True)
     created_at = models.DateTimeField("додано", auto_now_add=True)
+    # Продаж машини (рішення 29.12.2026, хвиля 2): оператор архівує старий запис — він виводиться з роботи,
+    # історія рейсів лишається, а держномер і VIN звільняються для нового власника (fleet/transfer.py).
+    archived_at = models.DateTimeField(
+        "архівовано оператором", null=True, blank=True, editable=False,
+        help_text="Машину продано чи передано: запис лише для історії, номер і VIN вільні",
+    )
+    archived_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+",
+        editable=False, verbose_name="хто архівував",
+    )
+    archived_reason = models.CharField("причина архівування", max_length=300, blank=True, editable=False)
+    transferred_to = models.ForeignKey(
+        "self", on_delete=models.SET_NULL, null=True, blank=True, related_name="+", editable=False,
+        verbose_name="передано в запис",
+    )
+
+    noun = "машина"
 
     class Meta:
         abstract = True
         ordering = ["carrier__name", "plate"]
+        constraints = [
+            models.UniqueConstraint(fields=["plate"], condition=Q(archived_at__isnull=True),
+                                    name="%(app_label)s_%(class)s_plate_live"),
+        ]
 
     def clean(self):
         super().clean()
@@ -219,6 +241,33 @@ class Vehicle(DocReview):
             raise ValidationError(
                 {"ownership_doc": "Для лізингу чи оренди вкажіть договір."}
             )
+        if self.archived_at and self.is_active:
+            raise ValidationError({"is_active": "Запис архівовано оператором (машину продано чи передано): "
+                                                "повернути його в роботу не можна."})
+        errors = {f: [m] for f, label in self.live_unique if (m := self.taken_message(f, label))}
+        if errors:
+            raise ValidationError(errors)
+
+    # Поля, унікальні серед живих (не архівованих) записів: (поле, як назвати в повідомленні)
+    live_unique: tuple[tuple[str, str], ...] = (("plate", "держномером"),)
+
+    def taken_message(self, field: str, label: str) -> str | None:
+        """Номер чи VIN уже має інший живий запис. Перевізник бачить зрозуміле повідомлення без назви іншого
+        перевізника; помилка в полі вимикає однотипну перевірку унікальності Django (без дубля повідомлення)."""
+        value = getattr(self, field)
+        if self.archived_at or not value:
+            return None
+        qs = type(self).objects.filter(**{field: value}, archived_at__isnull=True)
+        if self.pk:
+            qs = qs.exclude(pk=self.pk)
+        other = qs.only("carrier_id").first()
+        if other is None:
+            return None
+        if self.carrier_id and other.carrier_id == self.carrier_id:
+            return f"У вашому автопарку вже є {self.noun} з {label} {value}."
+        return (f"{self.noun.capitalize()} з {label} {value} уже зареєстровано на іншого перевізника. "
+                "Якщо ви купили чи взяли цю машину в оренду — зверніться до оператора платформи: він передасть "
+                "або архівує старий запис.")
 
     def __str__(self):
         return f"{self.plate} {self.make_model}"
@@ -227,15 +276,24 @@ class Vehicle(DocReview):
 class Tractor(Vehicle):
     """Тягач (А-1). Тип кузова визначає причіп, а не тягач."""
 
-    vin = models.CharField("VIN", max_length=17, unique=True, validators=[validate_vin])
+    vin = models.CharField("VIN", max_length=17, validators=[validate_vin],
+                           help_text="Унікальний серед записів, що не архівовано")
+
+    noun = "тягач"
+    live_unique = (("plate", "держномером"), ("vin", "VIN"))
 
     class Meta(Vehicle.Meta):
         verbose_name = "тягач"
         verbose_name_plural = "тягачі"
+        constraints = [
+            *Vehicle.Meta.constraints,
+            models.UniqueConstraint(fields=["vin"], condition=Q(archived_at__isnull=True),
+                                    name="fleet_tractor_vin_live"),
+        ]
 
     def clean(self):
-        super().clean()
         self.vin = (self.vin or "").upper()
+        super().clean()
 
     def driver_on(self, day: datetime.date):
         a = self.driver_assignments.filter(active_on(day)).select_related("driver").first()
@@ -270,6 +328,8 @@ class Trailer(Vehicle):
     )
     volume_m3 = models.DecimalField("об'єм, м³", max_digits=5, decimal_places=1, null=True, blank=True)
     vin = models.CharField("VIN / заводський номер", max_length=30, blank=True)
+
+    noun = "причіп"
 
     class Meta(Vehicle.Meta):
         verbose_name = "причіп"

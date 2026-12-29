@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useState } from "react";
+import { ackCall, callAcked, onCallAck, startAlarm, stopAlarm } from "@/lib/driverPush";
 import { fmtDateTime } from "@/lib/format";
 import type { QueueVisit } from "@/lib/types";
 
@@ -18,28 +19,6 @@ const POLL_MS = 30_000;
 
 const slot = (q: DriverQueue) =>
   q.slot_start && q.slot_end ? `${fmtDateTime(q.slot_start)}–${fmtDateTime(q.slot_end).slice(-5)}` : null;
-
-/** Короткий сигнал і вібрація, коли водія викликали (сторінка має бути відкрита). */
-function beep() {
-  try {
-    const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (Ctx) {
-      const ctx = new Ctx();
-      [0, 0.35, 0.7].forEach((t) => {
-        const o = ctx.createOscillator();
-        const g = ctx.createGain();
-        o.frequency.value = 880;
-        g.gain.value = 0.3;
-        o.connect(g).connect(ctx.destination);
-        o.start(ctx.currentTime + t);
-        o.stop(ctx.currentTime + t + 0.25);
-      });
-    }
-    navigator.vibrate?.([300, 150, 300, 150, 300]);
-  } catch {
-    /* звук — лише підказка; банер видно й без нього */
-  }
-}
 
 /** Поки машина в черзі — оновлювати сторінку кожні 30 с, щоб виклик з'явився сам. */
 export function useQueuePolling(q: DriverQueue | null | undefined, reload: () => void) {
@@ -64,11 +43,15 @@ export function arrivalCoords(): Promise<Record<string, number>> {
 }
 
 export default function DriverQueueCard({ q, busy, onEnter }: { q?: DriverQueue | null; busy: boolean; onEnter: () => void }) {
-  const prev = useRef<string | null | undefined>(q?.state);
+  // Виклик звучить безперервно, доки водій не натисне «Заїжджаю» тут або «Прочитано» на сповіщенні (хвиля 2)
+  const [acked, setAcked] = useState(0);
+  useEffect(() => onCallAck(setAcked), []);
+  const ringing = q?.state === "called" && !callAcked(q.called_at, acked);
   useEffect(() => {
-    if (q?.state === "called" && prev.current !== "called") beep();
-    prev.current = q?.state;
-  }, [q?.state, q?.called_at]);
+    if (!ringing) return;
+    startAlarm("queue");
+    return () => stopAlarm("queue");
+  }, [ringing]);
 
   if (!q || (q.point.mode === "none" && !q.state)) return null;
   const s = slot(q);
@@ -79,7 +62,12 @@ export default function DriverQueueCard({ q, busy, onEnter }: { q?: DriverQueue 
         <div className="text-[22px] font-bold text-emerald-900">Заїжджайте!</div>
         {q.call_note && <div className="mt-1 text-[20px] font-semibold">{q.call_note}</div>}
         <div className="mt-1 text-[13px] text-emerald-900">Викликано о {fmtDateTime(q.called_at!).slice(-5)} · {q.point.name}</div>
-        <button className="mt-3 h-12 w-full rounded-lg bg-emerald-700 text-[17px] font-semibold text-white disabled:opacity-50" disabled={busy} onClick={onEnter}>
+        {ringing && <div className="mt-1 text-[12px] text-emerald-900">Сигнал звучить, доки ви не натиснете «Заїжджаю».</div>}
+        <button className="mt-3 h-12 w-full rounded-lg bg-emerald-700 text-[17px] font-semibold text-white disabled:opacity-50" disabled={busy}
+          onClick={() => {
+            ackCall(q.called_at);
+            onEnter();
+          }}>
           Заїжджаю
         </button>
         <div className="mt-1 text-[12px] text-quiet">Не заїхали за 15 хв — склад може пропустити вас у кінець черги.</div>

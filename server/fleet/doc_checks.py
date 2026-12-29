@@ -92,13 +92,15 @@ class Ref:
 
 
 class Index:
-    """Держномери, свідоцтва й VIN усіх тягачів і причепів (і виведених з роботи: старий запис проданої
-    машини в іншого перевізника — саме той випадок, який треба побачити)."""
+    """Держномери, свідоцтва й VIN усіх тягачів і причепів, і виведених з роботи теж: машина, яку старий
+    власник лише вивів з роботи, а новий уже вносить, — саме той випадок, який треба побачити. Не враховуємо
+    лише записи, архівовані оператором після продажу (fleet/transfer.py): їхні номери вільні."""
 
     def __init__(self):
         self.by = {"plate": defaultdict(list), "reg_cert": defaultdict(list), "vin": defaultdict(list)}
         for model in (Tractor, Trailer):
-            rows = model.objects.values_list("pk", "carrier_id", "carrier__name", "plate", "reg_cert_number", "vin")
+            rows = model.objects.filter(archived_at__isnull=True) \
+                .values_list("pk", "carrier_id", "carrier__name", "plate", "reg_cert_number", "vin")
             for pk, carrier_id, carrier, plate, cert, vin in rows:
                 ref = Ref(model, pk, carrier_id, carrier, plate)
                 for key, value in (("plate", plate), ("reg_cert", cert), ("vin", vin)):
