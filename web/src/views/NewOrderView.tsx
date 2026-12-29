@@ -33,7 +33,15 @@ const EMPTY: Form = {
   loading_point_note: "", unloading_point_note: "",
   loading_free_hours: "3", loading_idle_rate: "0", unloading_free_hours: "3", unloading_idle_rate: "0",
   idle_run_percent: "",
+  // компенсації недовозу (задача 2.7): норма убутку, похибка ваг, вага для фрахту
+  natural_loss_percent: "", scale_tolerance_percent: "0", freight_weight: "min",
 };
+
+const FREIGHT_WEIGHTS = [
+  ["min", "за меншою з двох ваг"],
+  ["unloaded", "за вагою на вивантаженні"],
+  ["loaded", "за вагою на завантаженні"],
+] as const;
 
 /** Пункти для вибору: спершу точки компанії, далі — решта довідника (з позначкою «не перевірено»). */
 function PointOptions({ own, all }: { own: PointBrief[]; all: PointBrief[] }) {
@@ -153,7 +161,7 @@ export default function NewOrderView() {
             <Row label="Найменування для ТТН" error={err("cargo_name")} hint="Напр. «Кукурудза 3 клас, урожай 2026»">
               <input className="field" value={f.cargo_name} onChange={(e) => set("cargo_name", e.target.value)} />
             </Row>
-            <Row label="Ціна вантажу, грн/т" error={err("cargo_price_per_t")} hint="Для ТТН і страхування">
+            <Row label="Ціна вантажу, грн/т" error={err("cargo_price_per_t")} hint="Для ТТН, страхування й компенсації недостачі; для зерна й олійних — обов’язкова">
               <input className="field" inputMode="decimal" value={f.cargo_price_per_t} onChange={(e) => set("cargo_price_per_t", e.target.value)} />
             </Row>
             <Row label="Пакування" error={err("packaging")}>
@@ -174,6 +182,28 @@ export default function NewOrderView() {
                 {cat.bodies.map((b) => <option key={b.value} value={b.value}>{b.label}</option>)}
               </select>
             </Row>
+            {/* Компенсації недовозу (задача 2.7): недостача понад норму убутку й похибку ваг — за ціною вантажу */}
+            <Row
+              label="Норма убутку"
+              error={err("natural_loss_percent") || err("scale_tolerance_percent")}
+              hint="Недостача в межах норми природного убутку й похибки ваг не компенсується. Порожня норма — з довідника вантажів (0,5 %)"
+            >
+              <span className="flex flex-wrap items-center gap-2 text-[13px]">
+                <input className="field w-20 text-right" inputMode="decimal" placeholder="0,5" aria-label="Норма природного убутку, %"
+                  value={f.natural_loss_percent} onChange={(e) => set("natural_loss_percent", e.target.value)} />
+                <span>% і похибка ваг</span>
+                <input className="field w-20 text-right" inputMode="decimal" aria-label="Допустима похибка ваг, %"
+                  value={f.scale_tolerance_percent} onChange={(e) => set("scale_tolerance_percent", e.target.value)} />
+                <span>%</span>
+              </span>
+            </Row>
+            {f.rate_unit === "per_t" && (
+              <Row label="Фрахт за тонну" error={err("freight_weight")} hint="За якою вагою рахувати фрахт після приймання">
+                <select className="field" value={f.freight_weight} onChange={(e) => set("freight_weight", e.target.value)}>
+                  {FREIGHT_WEIGHTS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+                </select>
+              </Row>
+            )}
             {(f.body === "reefer" || cargo?.needs_temperature) && (
               <Row label="Температурний режим" error={err("temperature")}>
                 <input className="field" placeholder="+2…+6 °C" value={f.temperature} onChange={(e) => set("temperature", e.target.value)} />

@@ -8,8 +8,8 @@ from django.utils.timezone import localtime
 
 from orders.models import num
 
-from . import services
-from .models import Dispute, SiteReport, Trip, TripChangeRequest, TripEvent
+from . import compensation, services
+from .models import Compensation, Dispute, SiteReport, Trip, TripChangeRequest, TripEvent
 
 TTN_ROWS = [
     ("Реквізити", lambda t: f"№ {t['number']} від {t['date'][8:10]}.{t['date'][5:7]}.{t['date'][:4]}"),
@@ -379,8 +379,9 @@ class DisputeAdmin(admin.ModelAdmin):
         f = lambda x: f"{num(x)} т" if x is not None else "—"  # noqa: E731
         shortage = t.shortage_t
         norm = ""
-        if shortage is not None and t.loaded_t and shortage > t.loaded_t * services.SHORTAGE_NORM:
-            norm = " — понад норму 0,5 %"
+        if shortage is not None and t.loaded_t and compensation.shortage_over_norm(t):
+            # норма убутку й похибка ваг — із замовлення (компенсації, ПС-11)
+            norm = f" — понад норму {num(t.order.loss_norm_percent + t.order.scale_tolerance_percent)} %"
         return format_html("План {} · завантажено {} (талон {}) · вивантажено {} (талон {}) · недостача {}{}",
                            f(t.planned_t), f(t.loaded_t), t.loading_ticket or "—", f(t.unloaded_t),
                            t.unloading_ticket or "—", f(shortage), norm)
@@ -471,4 +472,22 @@ class TripChangeRequestAdmin(admin.ModelAdmin):
         return False
 
     def has_delete_permission(self, request, obj=None):
+        return False
+
+
+# --- Компенсації (задача 2.7): оператор бачить претензії й акти; формуються вони зі спорів ---
+
+@admin.register(Compensation)
+class CompensationAdmin(admin.ModelAdmin):
+    list_display = ("number", "kind", "state", "trip", "claimed_amount", "amount", "method", "withheld_amount",
+                    "customer_signed_at", "carrier_signed_at")
+    list_filter = ("state", "kind", "method")
+    search_fields = ("number", "trip__ttn_number")
+    readonly_fields = [f.name for f in Compensation._meta.fields]
+    list_select_related = ("trip",)
+
+    def has_add_permission(self, request):
+        return False  # компенсація народжується зі спору (trips/compensation.py)
+
+    def has_change_permission(self, request, obj=None):
         return False

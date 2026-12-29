@@ -17,6 +17,7 @@ from . import site_views  # склади: скарги, затримка, від
 from . import change_views  # запити на зміну рейсу (агент 5, хвиля Д-1) — окремим рядком
 from . import point_views  # спільний довідник точок і КАТОТТГ (агент 6, Д-1) — окремим рядком
 from . import queue_views  # черга: електронна черга й слоти на точках (хвиля 2) — окремим рядком
+from . import compensation_views  # компенсації недовозів і пошкоджень (задача 2.7) — окремим рядком
 
 app_name = "api"
 
@@ -168,6 +169,12 @@ urlpatterns = [
     path("queue/visits/<int:pk>/<slug:action>/", queue_views.visit_action, name="queue-visit-action"),
     path("trips/<int:pk>/queue/", queue_views.trip_queue, name="trip-queue"),
     path("trips/<int:pk>/queue/book/", queue_views.trip_queue_book, name="trip-queue-book"),
+    # Компенсації: претензія, акт врегулювання, коригування простою (задача 2.7)
+    path("trips/<int:pk>/compensations/", compensation_views.trip_compensations, name="trip-compensations"),
+    path("disputes/<int:pk>/claim/", compensation_views.form_claim, name="dispute-claim"),
+    path("compensations/<int:pk>/", compensation_views.compensation_document, name="compensation"),
+    path("compensations/<int:pk>/sign/", compensation_views.sign_settlement, name="compensation-sign"),
+    path("compensations/<int:pk>/method/", compensation_views.set_method, name="compensation-method"),
     path("", include(router.urls)),
 ]
 

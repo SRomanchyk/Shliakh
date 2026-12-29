@@ -24,6 +24,7 @@ from django.db import transaction
 from integrations.bank import get_gateway
 from integrations.base import IntegrationError
 from orders.models import Allocation, Order
+from trips.compensation import freight_weight  # компенсації: вага для фрахту (ПС-14)
 from trips.models import Trip
 from trips.services import idle_time
 
@@ -58,8 +59,11 @@ def amounts(trip: Trip, fees: dict | None = None) -> dict:
     allocation = trip.allocation
     final = trip.unloaded_t is not None
     weight = trip.unloaded_t if final else trip.planned_t
+    # компенсації (ПС-14): фрахт за тонну — за вагою, обраною в замовленні (типово — менша з двох);
+    # плата платформи — як і досі, за вагою на вивантаженні (weight)
+    freight_weight_t = freight_weight(trip) if final else weight
     if allocation.order.rate_unit == Order.RateUnit.PER_T:
-        freight = money(allocation.rate * (weight or Decimal(0)))
+        freight = money(allocation.rate * (freight_weight_t or Decimal(0)))
     else:
         freight = money(allocation.rate)
         final = trip.status == Trip.Status.DELIVERED
@@ -73,6 +77,7 @@ def amounts(trip: Trip, fees: dict | None = None) -> dict:
         commission = money(fee_per_t * (weight or Decimal(0)))
     idle = idle_time(trip)
     return {"weight_t": weight, "final": final, "freight": freight, "fee_per_t": fee_per_t, "percent": percent,
+            "freight_weight_t": freight_weight_t,  # компенсації (ПС-14)
             "commission": commission, "total": freight + commission,
             "idle_hours": idle["over_hours"], "idle": idle["amount"], "idle_final": idle["final"]}
 

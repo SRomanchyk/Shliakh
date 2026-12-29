@@ -874,3 +874,6 @@ class TripChangeRequest(models.Model):
     @property
     def addendum_signed(self) -> bool:
         return self.addendum_customer_signed_at is not None and self.addendum_carrier_signed_at is not None
+
+# Компенсації недовозів і пошкоджень (задача 2.7) — модель в окремому файлі
+from .compensation_models import Compensation  # noqa: E402,F401

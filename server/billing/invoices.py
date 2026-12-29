@@ -193,7 +193,8 @@ def issue_invoices(trip: Trip) -> list[Invoice]:
         idle = idle_lines(trip)
         idle_sum = idle["idle_total"] + idle["unloading_idle_total"]
         if order.rate_unit == Order.RateUnit.PER_T:
-            quantity, unit, price = a["weight_t"], "т", trip.allocation.rate
+            # компенсації (ПС-14): кількість — вага, за якою рахується фрахт
+            quantity, unit, price = a["freight_weight_t"], "т", trip.allocation.rate
         else:
             quantity, unit, price = Decimal(1), "рейс", trip.allocation.rate
         existing[Invoice.Kind.FREIGHT] = _create(

@@ -8,6 +8,7 @@ import { Badge, ControlPanel, DateRange, Empty, LoadMore, Loading } from "@/comp
 import { useDebounced, usePagedList, withParams } from "@/lib/api";
 import { fmtDate, fmtDateTime, fmtNum, fmtUah } from "@/lib/format";
 import { CanDo, ROLE_HINTS, useAccess, useSession } from "@/lib/session";
+import type { CompensationFinance } from "@/lib/types"; // компенсації (задача 2.7)
 import { useAction } from "@/lib/useAction";
 
 type Row = {
@@ -41,6 +42,8 @@ type Row = {
   total?: number;
   reserved_amount?: number | null;
   can_reserve?: boolean;
+  /** Компенсації (задача 2.7): утримано / до виплати — лише показ. */
+  compensation?: CompensationFinance | null;
 };
 /** Розділ однієї сторони. totals і counts — по всіх рейсах фільтра (дати, пошук), а не лише по сторінці. */
 type Section = { rows: Row[]; totals: Record<string, number>; counts: Record<string, number>; count: number };
@@ -127,6 +130,8 @@ export default function FinanceView() {
         {/* Реєстри для бухгалтерії в Excel — з тими самими фільтрами, що на екрані: стан оплати, пошук, період */}
         <ExcelLink report="finance" params={{ payment: PAY[filter]?.join(","), q, date_from: range.from, date_to: range.to }} />
         <ExcelLink report="invoices" label="Рахунки в Excel" params={{ q, date_from: range.from, date_to: range.to }} />
+        {/* компенсації (задача 2.7): реєстр претензій і актів */}
+        <ExcelLink report="compensations" label="Компенсації в Excel" params={{ q, date_from: range.from, date_to: range.to }} />
       </ControlPanel>
       {action.error && <p role="alert" className="border-b border-red-200 bg-red-50 px-4 py-2 text-red-800">{action.error}</p>}
 
@@ -211,6 +216,22 @@ export default function FinanceView() {
                       <Badge code={r.status}>{r.status_display}</Badge>
                       {(r.paid_at || r.reserved_at) && (
                         <div className="text-[11px] text-quiet">{fmtDateTime(r.paid_at ?? r.reserved_at)}</div>
+                      )}
+                      {/* компенсації (задача 2.7): лише показ, реального утримання до банку немає */}
+                      {r.compensation && (Number(r.compensation.refund) > 0 || Number(r.compensation.idle_correction) !== 0) && (
+                        <div className="text-[11px]" title="Компенсація за актом врегулювання; рух грошей — після підключення банку">
+                          {Number(r.compensation.refund) > 0 && (
+                            <>
+                              <div className="text-red-800">
+                                {r.compensation.final ? "утримано" : "до утримання (акт не підписано)"} {fmtUah(r.compensation.refund)}
+                              </div>
+                              <div>до виплати {fmtUah(r.compensation.payout)}</div>
+                            </>
+                          )}
+                          {Number(r.compensation.idle_correction) !== 0 && (
+                            <div>коригування простою {Number(r.compensation.idle_correction) > 0 ? "+" : "−"}{fmtUah(Math.abs(Number(r.compensation.idle_correction)))}</div>
+                          )}
+                        </div>
                       )}
                     </td>
                     <td className="whitespace-nowrap">

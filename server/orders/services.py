@@ -15,6 +15,11 @@ def publish(order: Order) -> Order:
     if order.status != Order.Status.DRAFT:
         raise ValidationError(f"Опублікувати можна лише чернетку, а замовлення №{order.number} — «{order.get_status_display()}».")
     order.full_clean()
+    # ПС-13 (компенсації): для зерна й олійних без ціни вантажу недостачу не порахувати
+    if order.cargo_type.price_required and not order.cargo_price_per_t:
+        raise ValidationError({"cargo_price_per_t": [
+            f"Для вантажу «{order.cargo_type}» вкажіть ціну вантажу за тонну: без неї не порахувати "
+            "компенсацію недостачі."]})
     order.status = Order.Status.PUBLISHED
     order.save(update_fields=["status", "updated_at"])
     return order

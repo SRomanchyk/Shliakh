@@ -461,6 +461,11 @@ from .change_report import changes_report  # noqa: E402
 
 REPORTS["changes"] = changes_report
 
+# компенсації (задача 2.7): реєстр претензій і актів — у api/compensation_views.py
+from .compensation_views import compensations_report  # noqa: E402
+
+REPORTS["compensations"] = compensations_report
+
 
 class ReportView(APIView):
     """GET /api/reports/<вид>/ — файл .xlsx (типово) або .csv (?format=csv).

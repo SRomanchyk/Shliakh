@@ -157,6 +157,8 @@ ORDER_FIELDS = [
     "idle_run_percent",
     # примітки до точок саме в цьому замовленні (Д-1)
     "loading_point_note", "unloading_point_note",
+    # компенсації недовозу (задача 2.7, ПС-11, ПС-14)
+    "natural_loss_percent", "scale_tolerance_percent", "freight_weight",
 ]
 ORDER_FKS = ["shipper", "consignee", "loading_point", "unloading_point", "cargo_type"]
 

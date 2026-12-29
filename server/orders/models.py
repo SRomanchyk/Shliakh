@@ -32,6 +32,17 @@ class CargoType(models.Model):
     default_body = models.CharField(
         "типовий кузов", max_length=10, choices=body_choices, default=Trailer.Body.GRAIN
     )
+    # Компенсації (задача 2.7): норма убутку за замовчуванням для нових замовлень (ПС-11) і чи
+    # обов'язкова ціна вантажу (ПС-13 — для зерна й олійних, без неї компенсацію недостачі не порахувати).
+    # 0,5 % — налаштування платформи, а не юридична норма (питання юристу 68, страховику 19).
+    natural_loss_percent = models.DecimalField(
+        "норма природного убутку за замовчуванням, %", max_digits=5, decimal_places=3, default=Decimal("0.5"),
+        validators=[MinValueValidator(Decimal("0")), MaxValueValidator(Decimal("5"))],
+    )
+    price_required = models.BooleanField(
+        "ціна вантажу обов'язкова", default=False,
+        help_text="Без ціни вантажу замовлення не опублікувати: потрібна для компенсації недостачі",
+    )
 
     class Meta:
         verbose_name = "вид вантажу"
@@ -152,6 +163,28 @@ class Order(models.Model):
         help_text="Якщо замовник скасує рейс менш ніж за 12 год до початку завантаження; порожньо — без компенсації",
     )
 
+    # Компенсації недовозу (задача 2.7, docs/exception-processes.md 4.2): норма природного убутку й
+    # похибка ваг (ПС-11) — допуск, понад який недостача компенсується за ціною вантажу; і за якою вагою
+    # рахується фрахт при ставці за тонну (ПС-14, за замовчуванням — за меншою з двох ваг).
+    class FreightWeight(models.TextChoices):
+        MIN = "min", "за меншою з двох ваг (завантаження чи вивантаження)"
+        UNLOADED = "unloaded", "за вагою на вивантаженні"
+        LOADED = "loaded", "за вагою на завантаженні"
+
+    natural_loss_percent = models.DecimalField(
+        "норма природного убутку, %", max_digits=5, decimal_places=3, null=True, blank=True,
+        validators=[MinValueValidator(Decimal("0")), MaxValueValidator(Decimal("5"))],
+        help_text="Порожньо — норма з довідника вантажів",
+    )
+    scale_tolerance_percent = models.DecimalField(
+        "допустима похибка ваг, %", max_digits=5, decimal_places=3, default=Decimal("0"),
+        validators=[MinValueValidator(Decimal("0")), MaxValueValidator(Decimal("2"))],
+        help_text="Додається до норми убутку: недостача в межах суми не компенсується",
+    )
+    freight_weight = models.CharField(
+        "фрахт за тонну — за вагою", max_length=8, choices=FreightWeight.choices, default=FreightWeight.MIN,
+    )
+
     # Страхування вантажу (розділ 8). Поки заповнює замовник вручну; згодом — поліс через
     # integrations.insurance. Один поліс на весь обсяг замовлення діє для кожного його рейсу.
     insured = models.BooleanField("вантаж застраховано", default=False)
@@ -242,6 +275,13 @@ class Order(models.Model):
     @property
     def rate_suffix(self) -> str:
         return "грн/т" if self.rate_unit == self.RateUnit.PER_T else "грн/рейс"
+
+    @property
+    def loss_norm_percent(self) -> Decimal:
+        """Норма природного убутку цього замовлення, %: задана замовником або з довідника вантажів."""
+        if self.natural_loss_percent is not None:
+            return self.natural_loss_percent
+        return self.cargo_type.natural_loss_percent if self.cargo_type_id else Decimal("0.5")
 
 
 class Offer(models.Model):

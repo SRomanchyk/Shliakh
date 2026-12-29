@@ -198,7 +198,7 @@ class DealActionTests(RolesBase):
         return self.post("order-create", {
             "shipper": nyva.company_id, "consignee": terminal.company_id, "loading_point": nyva.id,
             "unloading_point": terminal.id, "cargo_type": CargoType.objects.get(name="Кукурудза").id,
-            "cargo_name": "Кукурудза 3 клас", "total_t": "100", "trip_t": "25", "body": "grain",
+            "cargo_name": "Кукурудза 3 клас", "cargo_price_per_t": "8500", "total_t": "100", "trip_t": "25", "body": "grain",
             "date_from": "2026-12-28", "date_to": "2027-01-05", "rate_unit": "per_t", "budget_rate": "1800",
             "distance_km": "480", "publish": True,
         })

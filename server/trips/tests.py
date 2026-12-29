@@ -88,7 +88,7 @@ class TripTests(TestCase):
         order = order_services.publish(Order.objects.create(
             customer=self.order.customer, shipper=self.order.shipper, consignee=self.order.consignee,
             loading_point=self.order.loading_point, unloading_point=self.order.unloading_point,
-            cargo_type=self.order.cargo_type, cargo_name="Кукурудза", total_t=Decimal(50),
+            cargo_type=self.order.cargo_type, cargo_name="Кукурудза", cargo_price_per_t=Decimal(8000), total_t=Decimal(50),
             body="grain", date_from=D(2026, 12, 16), date_to=D(2026, 12, 23),
         ))
         offer = Offer.objects.create(order=order, carrier=self.pt.carrier, rate=1900, trips=2)

@@ -17,6 +17,7 @@ from companies import roles as perm
 from billing import services as billing
 from billing import tariffs
 from notifications import events as notify
+from trips import compensation  # компенсації (задача 2.7)
 from trips.models import Trip
 
 from . import access, filters
@@ -24,7 +25,10 @@ from .pagination import page_of
 
 TRIPS = Trip.objects.select_related(
     "allocation__order__customer", "allocation__carrier", "payment",
-).prefetch_related("queue_visits").order_by("-date", "-id")  # черга: простій від слоту без запиту на рейс
+).prefetch_related(
+    "queue_visits",  # черга: простій від слоту без запиту на рейс
+    "compensations",  # компенсації — одним запитом
+).order_by("-date", "-id")
 
 
 def _row(trip: Trip, as_customer: bool, fees: dict | None = None) -> dict:
@@ -54,6 +58,8 @@ def _row(trip: Trip, as_customer: bool, fees: dict | None = None) -> dict:
         "disputes_open": trip.open_disputes,
         "reserved_at": payment.reserved_at if payment else None,
         "paid_at": paid_at,
+        # компенсації (задача 2.7): утримано / до виплати / повернення — лише показ, без руху грошей
+        "compensation": compensation.finance_info(trip),
     }
     if as_customer:  # плату платформи сплачує замовник; перевізнику вона ні до чого
         row |= {

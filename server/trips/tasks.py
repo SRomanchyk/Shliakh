@@ -26,4 +26,8 @@ def accept_overdue_decisions() -> int:
 @shared_task(name="trips.tasks.expire_disputes")
 def expire_disputes() -> dict:
     """Вхідна задача розкладу (beat, кожні 15 хв): обидві перевірки строків спорів разом."""
-    return services.run_dispute_deadlines()
+    result = services.run_dispute_deadlines()
+    # компенсації (задача 2.7): акт за рішенням оператора, не підписаний у строк, — прийнято мовчанням
+    from .compensation import accept_overdue_settlements
+    accept_overdue_settlements()
+    return result
