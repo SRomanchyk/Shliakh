@@ -3,12 +3,13 @@ import Logo from "@/components/Logo";
 import { LEGAL_PAGES } from "./LegalPage";
 import MobileMenu from "./MobileMenu";
 
-/** Публічна частина (П-1 … П-3, П-7): спільна шапка й підвал. Без входу, без запитів до сервера. */
+/** Публічна частина (П-1 … П-3, П-7, П-8): спільна шапка й підвал. Без входу, без запитів до сервера. */
 
 const NAV = [
   { href: "/carriers", label: "Для перевізників" },
   { href: "/shippers", label: "Для вантажовласників" },
   { href: "/#how", label: "Як це працює" },
+  { href: "/pricing", label: "Тарифи" },
 ];
 
 function PublicHeader() {
@@ -55,6 +56,7 @@ function PublicFooter() {
             <li><Link href="/carriers" className="pub-footer-link">Для перевізників</Link></li>
             <li><Link href="/shippers" className="pub-footer-link">Для вантажовласників</Link></li>
             <li><Link href="/#how" className="pub-footer-link">Як це працює</Link></li>
+            <li><Link href="/pricing" className="pub-footer-link">Тарифи</Link></li>
           </ul>
         </div>
         <div>

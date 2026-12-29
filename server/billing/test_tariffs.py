@@ -2,9 +2,12 @@
 
 import datetime
 import io
+import re
 from decimal import Decimal
+from pathlib import Path
 
 from django.contrib.auth import get_user_model
+from django.conf import settings
 from django.core.management import call_command
 from django.test import TestCase, override_settings
 from django.urls import reverse
@@ -110,3 +113,20 @@ class TariffTests(TestCase):
         inv = Invoice.objects.get(trip=trip, kind=Invoice.Kind.COMMISSION)
         self.assertEqual((inv.total, inv.price, inv.unit), (Decimal("0.00"), Decimal("0.00"), "т"))
         self.assertIn("пільговий тариф", inv.description)
+
+
+class PublicPricingInSyncTests(TestCase):
+    """Сторінка «Тарифи» (web/src/lib/tariff.ts) показує ті самі цифри, що й налаштування сервера
+    за замовчуванням: інакше сайт обіцятиме одне, а рахунок покаже інше."""
+
+    def test_public_pricing_matches_server_defaults(self):
+        path = Path(settings.BASE_DIR).parent / "web" / "src" / "lib" / "tariff.ts"
+        if not path.exists():  # напр. у контейнері сервера без папки кабінетів
+            self.skipTest("немає web/src/lib/tariff.ts")
+        source = path.read_text(encoding="utf-8")
+        page = {k: Decimal(v) for k, v in re.findall(r"export const (\w+) = ([\d.]+);", source)}
+        config = (Path(settings.BASE_DIR) / "config" / "settings.py").read_text(encoding="utf-8")
+        fee = re.search(r"'PLATFORM_FEE_PER_T', default='([\d.]+)'", config).group(1)
+        months = re.search(r"'PLATFORM_WELCOME_FREE_MONTHS', default=(\d+)", config).group(1)
+        self.assertEqual(page["FEE_PER_T"], Decimal(fee))
+        self.assertEqual(page["WELCOME_FREE_MONTHS"], Decimal(months))
