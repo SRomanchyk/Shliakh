@@ -346,3 +346,57 @@ X_FRAME_OPTIONS = 'DENY'
 # Попередження check --deploy, які свідомо не вмикаємо за замовчуванням (пояснення — docs/docker.md):
 #   security.W021 — HSTS preload (див. вище).
 SILENCED_SYSTEM_CHECKS = env.list('DJANGO_SILENCED_SYSTEM_CHECKS', default=['security.W021'])
+
+
+# --- Фонові задачі (Celery + Redis) — config/celery.py, docs/celery.md --------------------------
+# Адреса черги, напр. redis://localhost:6379/0 (на Windows Redis — це Memurai). Порожньо — черги немає:
+# задачі виконуються одразу в процесі сервера, розклад (beat) не працює. Так працюють тести й ноутбук без Redis.
+from celery.schedules import crontab  # noqa: E402
+
+CELERY_BROKER_URL = env.str('CELERY_BROKER_URL', default='')
+CELERY_TASK_ALWAYS_EAGER = not CELERY_BROKER_URL
+CELERY_TASK_EAGER_PROPAGATES = True       # без черги помилка задачі видна одразу (як звичайний код)
+CELERY_TASK_IGNORE_RESULT = True          # результати задач не зберігаємо — окремого сховища немає
+CELERY_TIMEZONE = TIME_ZONE
+CELERY_ENABLE_UTC = True
+CELERY_TASK_ACKS_LATE = True              # задача вважається виконаною лише після завершення (не губиться при падінні)
+CELERY_WORKER_PREFETCH_MULTIPLIER = 1
+CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
+# Недоступний Redis не повинен довго тримати запит: коротке очікування з'єднання й одна повторна спроба.
+CELERY_BROKER_CONNECTION_TIMEOUT = 2
+CELERY_BROKER_TRANSPORT_OPTIONS = {'socket_connect_timeout': 2, 'socket_timeout': 5}
+CELERY_TASK_PUBLISH_RETRY_POLICY = {'max_retries': 1, 'interval_start': 0, 'interval_step': 0.5, 'interval_max': 0.5}
+# Розклад: пункти з відсутніми задачами пропускаються (config.celery.SafeScheduler); файл стану — у server/logs/.
+CELERY_BEAT_SCHEDULER = 'config.celery:SafeScheduler'
+CELERY_BEAT_SCHEDULE_FILENAME = str(env.path('CELERY_BEAT_SCHEDULE_FILE', default=BASE_DIR / 'logs' / 'celerybeat-schedule'))
+
+# Тривога «немає GPS»: рейс «в дорозі», а нових точок немає довше за стільки годин → перевізнику й замовнику.
+TRACKING_NO_GPS_HOURS = env.int('TRACKING_NO_GPS_HOURS', default=3)
+TRACKING_NO_GPS_CHECK_MINUTES = env.int('TRACKING_NO_GPS_CHECK_MINUTES', default=15)
+
+# Щоденна копія як задача розкладу — вимкнено: на ноутбуці її запускає Планувальник Windows (docs/backup.md).
+# На сервері Linux без Планувальника — BACKUP_SCHEDULE_ENABLED=True (о BACKUP_SCHEDULE_HOUR:00 за Києвом).
+BACKUP_SCHEDULE_ENABLED = env.bool('BACKUP_SCHEDULE_ENABLED', default=False)
+BACKUP_SCHEDULE_HOUR = env.int('BACKUP_SCHEDULE_HOUR', default=13)
+
+CELERY_BEAT_SCHEDULE = {
+    'tracking-no-gps': {
+        'task': 'tracking.tasks.check_no_gps',
+        'schedule': TRACKING_NO_GPS_CHECK_MINUTES * 60,
+    },
+    # Задачі інших модулів (агенти 1 і 5). Поки задачі немає, пункт пропускається з попередженням у журналі.
+    # Після злиття — звірити назву задачі з @shared_task(name=...) і, за потреби, періодичність.
+    'trips-dispute-timeouts': {
+        'task': 'trips.tasks.expire_disputes',
+        'schedule': 15 * 60,
+    },
+    'trips-change-request-timeouts': {
+        'task': 'trips.tasks_changes.expire_change_requests',
+        'schedule': 5 * 60,
+    },
+}
+if BACKUP_SCHEDULE_ENABLED:
+    CELERY_BEAT_SCHEDULE['daily-backup'] = {
+        'task': 'ops.tasks.daily_backup',
+        'schedule': crontab(hour=BACKUP_SCHEDULE_HOUR, minute=0),
+    }
