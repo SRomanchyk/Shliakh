@@ -55,7 +55,8 @@ export type DemoUser = {
   roles: string[];
 };
 
-export type PointBrief = { id: number; name: string; address: string; lat: number; lng: number; hours: string };
+/** Точка коротко (у замовленні, на ринку). verified — перевірена оператором; інакше показуємо «не перевірено». */
+export type PointBrief = { id: number; name: string; address: string; lat: number; lng: number; hours: string; verified: boolean };
 
 export type Progress = {
   delivered_t: number;
@@ -88,6 +89,9 @@ export type Order = {
   consignee: CompanyBrief;
   loading_point: PointBrief;
   unloading_point: PointBrief;
+  /** Примітки до точок саме в цьому замовленні (ворота, контакт на це замовлення). */
+  loading_point_note: string;
+  unloading_point_note: string;
   cargo_type: string;
   cargo_name: string;
   cargo_price_per_t: number | null;
@@ -437,19 +441,47 @@ export type TrailerCoupling = {
   note: string;
 };
 
+/** Графік роботи точки: день тижня → проміжки «з — по» ("08:00"); день без проміжків — вихідний. */
+export type Schedule = Partial<Record<"mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun", [string, string][]>>;
+
+/** Одиниця КАТОТТГ: область, район, громада, населений пункт. */
+export type Territory = {
+  id: number;
+  code: string;
+  name: string;
+  category: string;
+  level: number;
+  label: string;
+  full_label: string;
+  is_demo: boolean;
+};
+
+/** Точка спільного довідника (Д-1). company — власник складу (може бути порожнім). */
 export type Point = {
   id: number;
-  company: number;
+  company: number | null;
+  owner_name: string;
+  added_by: number | null;
   name: string;
   kind: string;
   kind_display: string;
   use: string;
   use_display: string;
+  settlement: number | null;
+  settlement_label: string;
+  oblast: { id: number; label: string } | null;
+  street: string;
+  building: string;
   address: string;
   lat: number;
   lng: number;
+  maps_url: string;
   entrance_note: string;
   hours: string;
+  schedule: Schedule;
+  throughput_per_hour: number | null;
+  queue_mode: string;
+  queue_mode_display: string;
   ramps: number;
   has_scales: boolean;
   scales_max_t: number | null;
@@ -457,6 +489,45 @@ export type Point = {
   contact_phone: string;
   queue_required: boolean;
   is_active: boolean;
+  verification: string;
+  verification_display: string;
+  verified: boolean;
+  verified_at: string | null;
+  title_doc_kind: string;
+  /** null — не власник (скан бачить лише власник). */
+  has_title_doc_scan: boolean | null;
+  can_edit: boolean;
+  is_owner: boolean;
+  is_mine: boolean;
+  /** Як компанія пов'язана з точкою: added — додала, order — через замовлення, manual — додала до своїх, owner. */
+  my_link: string | null;
+  my_claim: { status: string; status_display: string; decision_note: string } | null;
+  /** Нових пропозицій виправлення (лише для того, хто може змінювати). */
+  open_corrections: number | null;
+};
+
+export type PointDuplicate = {
+  id: number;
+  name: string;
+  address: string;
+  lat: number;
+  lng: number;
+  verified: boolean;
+  owner_name: string;
+  reason: "address" | "near";
+  reason_display: string;
+};
+
+export type PointCorrection = {
+  id: number;
+  point: number;
+  company_name: string;
+  text: string;
+  status: string;
+  status_display: string;
+  reply: string;
+  created_at: string;
+  resolved_at: string | null;
 };
 
 /** Публічне посилання на трекінг рейсу для стороннього складу (П-6). */

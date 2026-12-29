@@ -1,7 +1,10 @@
-from django.contrib import admin
+from django.contrib import admin, messages
+from django.core.exceptions import ValidationError
 from django.urls import reverse
+from django.utils import timezone
 
-from .models import Point
+from . import services
+from .models import Point, PointClaim, PointCorrection, PointLink, Territory
 
 LEAFLET = "https://unpkg.com/leaflet@1.9.4/dist/"
 
@@ -29,24 +32,89 @@ LEAFLET_CSS = _Asset(
 LEAFLET_JS = _Asset(f'<script src="{LEAFLET}leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="anonymous"></script>')
 
 
+class PointLinkInline(admin.TabularInline):
+    model = PointLink
+    extra = 0
+    autocomplete_fields = ["company"]
+    fields = ["company", "source", "created_at"]
+    readonly_fields = ["created_at"]
+
+
+class PointClaimInline(admin.TabularInline):
+    model = PointClaim
+    extra = 0
+    can_delete = False
+    fields = ["company", "status", "title_doc_kind", "title_doc_scan", "note", "created_at"]
+    readonly_fields = fields
+    show_change_link = True
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+
+class PointCorrectionInline(admin.TabularInline):
+    model = PointCorrection
+    extra = 0
+    can_delete = False
+    fields = ["company", "text", "status", "reply", "created_at"]
+    readonly_fields = ["company", "text", "created_at"]
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+
 @admin.register(Point)
 class PointAdmin(admin.ModelAdmin):
-    list_display = ["name", "company", "kind", "use", "hours", "ramps", "has_scales", "is_active"]
-    list_filter = ["use", "kind", "has_scales", "queue_required", "is_active", "company"]
-    search_fields = ["name", "address", "company__name", "contact_name"]
-    autocomplete_fields = ["company"]
+    list_display = ["name", "verification", "company", "settlement", "kind", "use", "throughput_per_hour",
+                    "is_active"]
+    list_filter = ["verification", "use", "kind", "queue_mode", "has_scales", "is_active",
+                   ("company", admin.EmptyFieldListFilter), "settlement__is_demo"]
+    search_fields = ["name", "address", "street", "settlement__name", "company__name", "contact_name"]
+    autocomplete_fields = ["company", "added_by", "settlement"]
+    readonly_fields = ["address", "created_by", "verified_at", "verified_by", "created_at", "updated_at"]
+    inlines = [PointLinkInline, PointClaimInline, PointCorrectionInline]
+    actions = ["mark_verified", "mark_unverified"]
     fieldsets = [
-        (None, {"fields": ["company", "name", ("kind", "use"), "is_active"]}),
-        ("Адреса й координати", {"fields": ["address", ("lat", "lng"), "entrance_note"]}),
+        (None, {"fields": ["name", ("kind", "use"), "is_active"]}),
+        ("Власник і хто додав", {"fields": [("company", "added_by"), "created_by"]}),
+        ("Офіційна адреса й мітка", {"fields": [
+            "settlement", ("street", "building"), "address", ("lat", "lng"), "entrance_note",
+        ]}),
+        ("Перевірка оператором", {"fields": [
+            "verification", ("verified_at", "verified_by"), "verification_note", ("title_doc_kind", "title_doc_scan"),
+        ], "description": "Перевірте адресу за документом права власності чи оренди, мітку на карті "
+                          "й контакт (зателефонувати)."}),
         ("Робота точки", {"fields": [
-            "hours", "ramps", ("has_scales", "scales_max_t"), "queue_required",
+            "schedule", "hours", ("throughput_per_hour", "queue_mode", "queue_required"),
+            "ramps", ("has_scales", "scales_max_t"),
         ]}),
         ("Контакт", {"fields": [("contact_name", "contact_phone")]}),
+        ("Службове", {"fields": [("created_at", "updated_at")], "classes": ["collapse"]}),
     ]
 
     class Media:
         css = {"all": [LEAFLET_CSS]}
         js = [LEAFLET_JS, "points/point_map.js"]
+
+    def save_model(self, request, obj, form, change):
+        if obj.verification == Point.Verification.VERIFIED and (not change or "verification" in form.changed_data):
+            obj.verified_at, obj.verified_by = timezone.now(), request.user
+        elif obj.verification == Point.Verification.UNVERIFIED:
+            obj.verified_at = obj.verified_by = None
+        if not change:
+            obj.created_by = request.user
+        super().save_model(request, obj, form, change)
+
+    @admin.action(description="Позначити перевіреними")
+    def mark_verified(self, request, queryset):
+        for p in queryset.exclude(verification=Point.Verification.VERIFIED):
+            services.verify(p, request.user)
+        self.message_user(request, "Точки позначено перевіреними.")
+
+    @admin.action(description="Зняти позначку «перевірено»")
+    def mark_unverified(self, request, queryset):
+        queryset.update(verification=Point.Verification.UNVERIFIED, verified_at=None, verified_by=None)
+        self.message_user(request, "Позначку «перевірено» знято.")
 
     def changelist_view(self, request, extra_context=None):
         response = super().changelist_view(request, extra_context)
@@ -55,7 +123,7 @@ class PointAdmin(admin.ModelAdmin):
             response.context_data["points_map_data"] = [
                 {
                     "name": p.name,
-                    "company": str(p.company),
+                    "company": str(p.company) if p.company_id else "власник не вказаний",
                     "use": p.use,
                     "use_label": p.get_use_display(),
                     "lat": float(p.lat),
@@ -65,3 +133,67 @@ class PointAdmin(admin.ModelAdmin):
                 for p in cl.queryset.select_related("company")
             ]
         return response
+
+
+@admin.register(PointClaim)
+class PointClaimAdmin(admin.ModelAdmin):
+    list_display = ["point", "company", "status", "title_doc_kind", "created_at", "decided_at"]
+    list_filter = ["status"]
+    search_fields = ["point__name", "company__name", "company__code"]
+    readonly_fields = ["point", "company", "requested_by", "title_doc_kind", "title_doc_scan", "note", "status",
+                       "decided_by", "decided_at", "created_at"]
+    fields = ["point", "company", "requested_by", ("title_doc_kind", "title_doc_scan"), "note", "status",
+              "decision_note", ("decided_by", "decided_at"), "created_at"]
+    actions = ["approve", "reject"]
+
+    def has_add_permission(self, request):
+        return False
+
+    def _decide(self, request, queryset, fn, done):
+        n = 0
+        for claim in queryset.filter(status=PointClaim.Status.PENDING).select_related("point", "company"):
+            try:
+                fn(claim, request.user, claim.decision_note)
+                n += 1
+            except ValidationError as e:
+                self.message_user(request, f"{claim}: {'; '.join(e.messages)}", messages.ERROR)
+        self.message_user(request, f"{done}: {n}.")
+
+    @admin.action(description="Підтвердити: записати компанію власником")
+    def approve(self, request, queryset):
+        self._decide(request, queryset, services.approve_claim, "Підтверджено")
+
+    @admin.action(description="Відхилити")
+    def reject(self, request, queryset):
+        self._decide(request, queryset, services.reject_claim, "Відхилено")
+
+
+@admin.register(PointCorrection)
+class PointCorrectionAdmin(admin.ModelAdmin):
+    list_display = ["point", "company", "status", "short_text", "created_at"]
+    list_filter = ["status"]
+    search_fields = ["point__name", "text", "company__name"]
+    readonly_fields = ["point", "company", "author", "text", "resolved_by", "resolved_at", "created_at"]
+    fields = ["point", "company", "author", "text", "status", "reply", ("resolved_by", "resolved_at"), "created_at"]
+
+    def has_add_permission(self, request):
+        return False
+
+    @admin.display(description="що виправити")
+    def short_text(self, obj):
+        return obj.text[:80]
+
+    def save_model(self, request, obj, form, change):
+        if "status" in form.changed_data and obj.status != PointCorrection.Status.OPEN:
+            obj.resolved_by, obj.resolved_at = request.user, timezone.now()
+        super().save_model(request, obj, form, change)
+
+
+@admin.register(Territory)
+class TerritoryAdmin(admin.ModelAdmin):
+    list_display = ["name", "category", "code", "parent", "is_demo"]
+    list_filter = ["category", "level", "is_demo"]
+    search_fields = ["name", "code"]
+    readonly_fields = ["level"]
+    autocomplete_fields = ["parent"]
+    list_select_related = ["parent"]

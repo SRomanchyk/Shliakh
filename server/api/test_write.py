@@ -35,9 +35,15 @@ DRIVER = {
     "license_categories": "b, c, ce", "license_valid_to": "2030-01-01",
 }
 POINT = {
-    "name": "Тік №3", "kind": "threshing", "use": "loading", "address": "с. Мачухи", "lat": "49.5",
-    "lng": "34.4", "hours": "08:00–20:00", "contact_name": "Ігор", "contact_phone": "+380501112233",
+    "name": "Тік №3", "kind": "threshing", "use": "loading", "street": "вул. Садова", "building": "3",
+    "lat": "49.5", "lng": "34.4", "hours": "08:00–20:00", "contact_name": "Ігор", "contact_phone": "+380501112233",
 }
+
+
+def point_payload(**kw):
+    """Точка спільного довідника: населений пункт — з демо-набору КАТОТТГ (його створює міграція)."""
+    from points.models import Territory
+    return {**POINT, "settlement": Territory.objects.get(code="DEMO53010201").pk, **kw}
 
 
 @override_settings(MEDIA_ROOT=TMP_MEDIA)
@@ -219,10 +225,11 @@ class OwnDataTests(TestCase):
 
     def test_shipper_adds_point(self):
         self.login(NYVA)
-        r = self.post("point-create", POINT)
+        r = self.post("point-create", point_payload(i_own=True))
         self.assertEqual(r.status_code, 201, r.content)
         p = Point.objects.get(pk=r.json()["id"])
-        self.assertEqual(p.company, self.nyva)
+        self.assertEqual((p.company, p.added_by), (self.nyva, self.nyva))
+        self.assertEqual(p.address, "вул. Садова, 3, с. Мачухи, Полтавський р-н, Полтавська обл.")
         self.assertTrue(AuditEntry.objects.filter(action="created", company=self.nyva, object_id=str(p.pk)).exists())
 
     def test_point_rules(self):
@@ -230,18 +237,20 @@ class OwnDataTests(TestCase):
         r = self.post("point-create", {**POINT, "use": "unloading", "lat": "60"})
         self.assertEqual(r.status_code, 400)
         self.assertIn("lat", r.json()["errors"])
+        self.assertIn("settlement", r.json()["errors"])
         self.login(AGRO)
-        self.assertEqual(self.post("point-create", POINT).status_code, 403)
+        self.assertEqual(self.post("point-create", point_payload()).status_code, 403)
 
     def test_point_edit_own_only(self):
         point = Point.objects.filter(company=self.nyva).first()
         self.login(TERMINAL)
         self.assertEqual(self.post("point-update", {"hours": "цілодобово"}, point.pk).status_code, 404)
         self.login(NYVA)
-        r = self.post("point-update", {"hours": "цілодобово", "lat": "49.123456", "lng": "34.654321"}, point.pk)
+        r = self.post("point-update", {"entrance_note": "Ворота 2", "lat": "49.123456", "lng": "34.654321"},
+                      point.pk)
         self.assertEqual(r.status_code, 200, r.content)
         point.refresh_from_db()
-        self.assertEqual(point.hours, "цілодобово")
+        self.assertEqual(point.entrance_note, "Ворота 2")
 
     # --- Реквізити ---
 

@@ -24,7 +24,7 @@ from fleet.models import BodyType, LicenseCategory, Trailer, catalog_entries
 from notifications import events as notify
 from orders import services as order_services
 from orders.models import Allocation, CargoType, Offer, Order
-from points.models import Point
+from points.models import Point, PointLink
 from trips import services as trip_services
 from trips.models import Trip
 
@@ -107,18 +107,36 @@ def catalog_parties(request):
     limited = not _accredited(request.user)
 
     def companies(role, use):
-        points = Point.objects.filter(is_active=True, use__in=[use, Point.Use.BOTH]).order_by("name")
+        # Точки компанії — ті, з якими вона пов'язана: власник, додала, користувалася (Д-1)
+        points = list(
+            Point.objects.filter(is_active=True, use__in=[use, Point.Use.BOTH])
+            .filter(Q(company__isnull=False) | Q(links__isnull=False)).distinct().order_by("name")
+        )
+        owners = {}
+        for p in points:
+            owners.setdefault(p.company_id, set()).add(p.id)
+        for link in PointLink.objects.filter(point__in=points).values_list("company_id", "point_id"):
+            owners.setdefault(link[0], set()).add(link[1])
         result = []
         base = mine if limited else Company.objects.all()
         for c in base.filter(**{f"is_{role}": True}).order_by("name"):
-            pts = [p for p in points if p.company_id == c.id]
-            if pts:
+            pts = [p for p in points if p.id in owners.get(c.id, ())]
+            if pts or not limited:
                 result.append({**s.CompanyBriefSerializer(c).data, "points": s.PointBriefSerializer(pts, many=True).data})
         return result
+
+    def catalog_points(use):
+        """Увесь довідник: замовник може вибрати склад, з яким відправник ще не працював на платформі."""
+        if limited:
+            return []
+        qs = Point.objects.filter(is_active=True, use__in=[use, Point.Use.BOTH]).order_by("name")
+        return s.PointBriefSerializer(qs, many=True).data
 
     return Response({
         "shippers": companies("shipper", Point.Use.LOADING),
         "consignees": companies("consignee", Point.Use.UNLOADING),
+        "loading_points": catalog_points(Point.Use.LOADING),
+        "unloading_points": catalog_points(Point.Use.UNLOADING),
         "limited": PARTIES_LIMITED if limited else None,
     })
 
@@ -130,6 +148,8 @@ ORDER_FIELDS = [
     "temperature", "date_from", "date_to", "rate_unit", "budget_rate", "distance_km", "notes",
     # умови простою (розділ 5): окремо для завантаження й вивантаження
     "loading_free_hours", "loading_idle_rate", "unloading_free_hours", "unloading_idle_rate",
+    # примітки до точок саме в цьому замовленні (Д-1)
+    "loading_point_note", "unloading_point_note",
 ]
 ORDER_FKS = ["shipper", "consignee", "loading_point", "unloading_point", "cargo_type"]
 

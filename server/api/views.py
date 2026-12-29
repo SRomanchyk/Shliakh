@@ -116,8 +116,18 @@ class TrailerCouplingViewSet(ScopedViewSet):
 
 
 class PointViewSet(ScopedViewSet):
+    """«Мої точки» (Д-1): власник або пов'язана компанія. Пошук у спільному довіднику — point_views.catalog."""
+
     scope = access.points
     serializer_class = s.PointSerializer
+
+    def get_queryset(self):
+        from .point_views import _with_relations
+        return _with_relations(super().get_queryset()).order_by("name", "id")
+
+    def get_serializer_context(self):
+        from .point_views import _context
+        return {**super().get_serializer_context(), **_context(self.request)}
 
 
 class OrderViewSet(ScopedViewSet):

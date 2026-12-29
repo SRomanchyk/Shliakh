@@ -17,6 +17,9 @@ type Catalog = {
 type Parties = {
   shippers: (CompanyBrief & { points: PointBrief[] })[];
   consignees: (CompanyBrief & { points: PointBrief[] })[];
+  /** Увесь спільний довідник точок (Д-1): склад, з яким відправник ще не працював на платформі. */
+  loading_points: PointBrief[];
+  unloading_points: PointBrief[];
   /** До акредитації — пояснення: у списках лише власна компанія, публікація недоступна. */
   limited: string | null;
 };
@@ -27,8 +30,31 @@ const EMPTY: Form = {
   shipper: "", loading_point: "", consignee: "", unloading_point: "", cargo_type: "", cargo_name: "",
   cargo_price_per_t: "", packaging: "Навалом", accompanying_docs: "", total_t: "", trip_t: "25", body: "",
   temperature: "", date_from: "", date_to: "", rate_unit: "per_t", budget_rate: "", distance_km: "", notes: "",
+  loading_point_note: "", unloading_point_note: "",
   loading_free_hours: "3", loading_idle_rate: "0", unloading_free_hours: "3", unloading_idle_rate: "0",
 };
+
+/** Пункти для вибору: спершу точки компанії, далі — решта довідника (з позначкою «не перевірено»). */
+function PointOptions({ own, all }: { own: PointBrief[]; all: PointBrief[] }) {
+  const label = (p: PointBrief) => `${p.name} · ${p.address}${p.verified ? "" : " (не перевірено)"}`;
+  const ownIds = new Set(own.map((p) => p.id));
+  const rest = all.filter((p) => !ownIds.has(p.id));
+  return (
+    <>
+      <option value="">— оберіть —</option>
+      {own.length > 0 && (
+        <optgroup label="Точки цієї компанії">
+          {own.map((p) => <option key={p.id} value={p.id}>{label(p)}</option>)}
+        </optgroup>
+      )}
+      {rest.length > 0 && (
+        <optgroup label="Інші точки довідника">
+          {rest.map((p) => <option key={p.id} value={p.id}>{label(p)}</option>)}
+        </optgroup>
+      )}
+    </>
+  );
+}
 
 function Row({ label, error, children, hint }: { label: string; error?: string; children: React.ReactNode; hint?: string }) {
   return (
@@ -156,7 +182,7 @@ export default function NewOrderView() {
 
           <section className="sheet">
             <h2 className="mb-2 text-[13px] font-semibold text-plum">Маршрут, період і ставка</h2>
-            <Row label="Вантажовідправник" error={err("shipper")} hint="Замовник може бути й відправником, якщо має свою точку">
+            <Row label="Вантажовідправник" error={err("shipper")} hint="Точку можна вибрати з усього довідника — навіть склад, з яким відправник ще не працював">
               <select className="field" value={f.shipper} onChange={(e) => {
                 const c = shippers.find((x) => String(x.id) === e.target.value);
                 setF((s) => ({ ...s, shipper: e.target.value, loading_point: c?.points.length === 1 ? String(c.points[0].id) : "" }));
@@ -167,9 +193,11 @@ export default function NewOrderView() {
             </Row>
             <Row label="Пункт навантаження" error={err("loading_point")}>
               <select className="field" value={f.loading_point} disabled={!shipper} onChange={(e) => set("loading_point", e.target.value)}>
-                <option value="">— оберіть —</option>
-                {shipper?.points.map((p) => <option key={p.id} value={p.id}>{p.name} · {p.address}</option>)}
+                <PointOptions own={shipper?.points ?? []} all={parties?.loading_points ?? []} />
               </select>
+            </Row>
+            <Row label="Примітка до точки" error={err("loading_point_note")} hint="Саме для цього замовлення: ворота, контакт, де чекати">
+              <input className="field" maxLength={500} value={f.loading_point_note} onChange={(e) => set("loading_point_note", e.target.value)} />
             </Row>
             <Row label="Вантажоодержувач" error={err("consignee")}>
               <select className="field" value={f.consignee} onChange={(e) => {
@@ -182,9 +210,11 @@ export default function NewOrderView() {
             </Row>
             <Row label="Пункт розвантаження" error={err("unloading_point")}>
               <select className="field" value={f.unloading_point} disabled={!consignee} onChange={(e) => set("unloading_point", e.target.value)}>
-                <option value="">— оберіть —</option>
-                {consignee?.points.map((p) => <option key={p.id} value={p.id}>{p.name} · {p.address}</option>)}
+                <PointOptions own={consignee?.points ?? []} all={parties?.unloading_points ?? []} />
               </select>
+            </Row>
+            <Row label="Примітка до точки" error={err("unloading_point_note")} hint="Саме для цього замовлення: ворота, контакт, де чекати">
+              <input className="field" maxLength={500} value={f.unloading_point_note} onChange={(e) => set("unloading_point_note", e.target.value)} />
             </Row>
             <Row label="Відстань, км" error={err("distance_km")}>
               <input className="field" inputMode="numeric" value={f.distance_km} onChange={(e) => set("distance_km", e.target.value)} />

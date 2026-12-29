@@ -123,11 +123,12 @@ def _access(token: str, request=None) -> DriverAccess:
     return acc
 
 
-def _point(p):
+def _point(p, order_note=""):
     return {
         "name": p.name, "address": p.address, "lat": p.lat, "lng": p.lng, "hours": p.hours,
         "entrance_note": p.entrance_note, "contact_name": p.contact_name, "contact_phone": p.contact_phone,
         "queue_required": p.queue_required,
+        "order_note": order_note,  # примітка до точки саме в цьому замовленні (Д-1)
     }
 
 
@@ -138,8 +139,8 @@ def _trip(t: Trip) -> dict:
         "id": t.id, "ttn_number": t.ttn_number, "date": t.date, "status": t.status,
         "status_display": t.get_status_display(), "cargo": o.cargo_name, "planned_t": t.planned_t,
         "loaded_t": t.loaded_t, "unloaded_t": t.unloaded_t, "tractor": t.tractor.plate,
-        "trailer": t.trailer.plate if t.trailer else None, "from": _point(o.loading_point),
-        "to": _point(o.unloading_point), "eta": eta, "distance_km": o.distance_km,
+        "trailer": t.trailer.plate if t.trailer else None, "from": _point(o.loading_point, o.loading_point_note),
+        "to": _point(o.unloading_point, o.unloading_point_note), "eta": eta, "distance_km": o.distance_km,
         "customer": str(o.customer), "consignee": str(o.consignee),
         "signed_driver_at": t.signed_driver_at, "ttn_fixed": t.ttn_data is not None,
     }

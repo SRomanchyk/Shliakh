@@ -51,11 +51,26 @@ class OrderFlowTests(TestCase):
         self.assertEqual(a.planned_trips, 12)
         self.assertEqual(b.planned_trips, 13)  # 310 т: останній рейс неповний
 
-    def test_points_must_belong_to_shipper_and_consignee(self):
+    def test_points_from_shared_catalog(self):
+        """Д-1: точка — зі спільного довідника; перевіряємо призначення й що вона працює,
+        а не те, чи належить вона відправнику (зерно може лежати на чужому елеваторі)."""
         with self.assertRaises(ValidationError):
-            self.make_order(loading_point=self.up)
+            self.make_order(loading_point=self.up)  # у терміналі лише вивантажують
+        elevator = Company.objects.get(code="99000103")
+        order = self.make_order(shipper=elevator)  # відправник вантажить із чужого току
+        self.assertTrue(self.lp.links.filter(company=elevator, source="order").exists())
+        self.assertTrue(self.up.links.filter(company=self.customer).exists())
+        Point.objects.filter(pk=self.lp.pk).update(is_active=False)
+        self.lp.refresh_from_db()
         with self.assertRaises(ValidationError):
-            self.make_order(shipper=Company.objects.get(code="99000103"))  # точка не його
+            self.make_order()  # точка не працює — у нове замовлення не можна
+        order.notes = "збережено"
+        order.full_clean()  # наявне замовлення зберігається й далі
+
+    def test_point_notes_in_order(self):
+        order = self.make_order(loading_point_note="Ворота 3, контакт Петро", unloading_point_note="Вʼїзд №3")
+        order.refresh_from_db()
+        self.assertEqual(order.loading_point_note, "Ворота 3, контакт Петро")
 
     def test_reefer_needs_temperature(self):
         with self.assertRaises(ValidationError):

@@ -113,6 +113,10 @@ class Order(models.Model):
     )
     distance_km = models.PositiveIntegerField("відстань, км", null=True, blank=True)
     notes = models.TextField("примітки", blank=True)
+    # Примітки до точок саме в цьому замовленні (Д-1): «ворота 3», «контакт на це замовлення — Петро».
+    # Загальні примітки точки — у самій точці (Point.entrance_note).
+    loading_point_note = models.CharField("примітка до пункту навантаження", max_length=500, blank=True)
+    unloading_point_note = models.CharField("примітка до пункту розвантаження", max_length=500, blank=True)
 
     # Простої (розділ 5 структури) — умова угоди: замовник задає в замовленні, перевізник погоджується
     # пропозицією, умова переходить у договір-заявку. Норма окрема для завантаження й вивантаження
@@ -194,16 +198,19 @@ class Order(models.Model):
                 errors.update(e.message_dict)
         if self.body == Trailer.Body.REEFER and not self.temperature:
             errors["temperature"] = "Для рефрижератора вкажіть температурний режим."
-        if self.loading_point_id and self.shipper_id:
-            if self.loading_point.company_id != self.shipper_id:
-                errors["loading_point"] = "Пункт навантаження має належати вантажовідправнику."
-            elif not self.loading_point.for_loading:
+        # Точки — зі спільного довідника (Д-1): склад не обов'язково належить відправнику чи одержувачу
+        # (зерно зберігається на чужому елеваторі). Перевіряємо призначення, а в новому замовленні —
+        # що точка працює. Після збереження відправник і одержувач стають пов'язаними з точками.
+        if self.loading_point_id:
+            if not self.loading_point.for_loading:
                 errors["loading_point"] = "У цій точці не завантажують."
-        if self.unloading_point_id and self.consignee_id:
-            if self.unloading_point.company_id != self.consignee_id:
-                errors["unloading_point"] = "Пункт розвантаження має належати вантажоодержувачу."
-            elif not self.unloading_point.for_unloading:
+            elif self.pk is None and not self.loading_point.is_active:
+                errors["loading_point"] = "Ця точка не працює."
+        if self.unloading_point_id:
+            if not self.unloading_point.for_unloading:
                 errors["unloading_point"] = "У цій точці не вивантажують."
+            elif self.pk is None and not self.unloading_point.is_active:
+                errors["unloading_point"] = "Ця точка не працює."
         if (self.loading_point_id and self.loading_point_id == self.unloading_point_id):
             errors["unloading_point"] = "Пункти навантаження й розвантаження збігаються."
         if errors:

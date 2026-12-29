@@ -12,6 +12,7 @@ from . import counterparty_views  # контрагенти (С-5)
 from tracking import views as tracking_views  # П-6: дані публічної сторінки трекінгу
 from . import registry_views  # автозаповнення з ЄДР (агент 6) — окремим рядком
 from . import report_views  # звіти CSV (агент 1, хвиля В) — окремим рядком
+from . import point_views  # спільний довідник точок і КАТОТТГ (агент 6, Д-1) — окремим рядком
 
 app_name = "api"
 
@@ -121,8 +122,19 @@ urlpatterns = [
             path(f"{kind}/<int:pk>/edit/", write_views.link_update, {"kind": kind}, name=f"{kind}-update"),
         )
     ],
-    path("points/new/", write_views.point_create, name="point-create"),
-    path("points/<int:pk>/edit/", write_views.point_update, name="point-update"),
+    # Спільний довідник точок і КАТОТТГ (point_views.py, Д-1)
+    path("points/new/", point_views.point_create, name="point-create"),
+    path("points/catalog/", point_views.catalog, name="point-catalog"),
+    path("points/duplicates/", point_views.duplicates, name="point-duplicates"),
+    path("points/<int:pk>/edit/", point_views.point_update, name="point-update"),
+    path("points/<int:pk>/title-doc/", point_views.point_title_doc, name="point-title-doc"),
+    path("points/<int:pk>/link/", point_views.point_link, name="point-link"),
+    path("points/<int:pk>/unlink/", point_views.point_unlink, name="point-unlink"),
+    path("points/<int:pk>/claim/", point_views.point_claim, name="point-claim"),
+    path("points/<int:pk>/suggest/", point_views.point_suggest, name="point-suggest"),
+    path("points/<int:pk>/corrections/", point_views.point_corrections, name="point-corrections"),
+    path("points/corrections/<int:pk>/resolve/", point_views.correction_resolve, name="point-correction-resolve"),
+    path("territories/", point_views.territories, name="territories"),
     path("companies/<int:pk>/edit/", write_views.company_update, name="company-update"),
     path("", include(router.urls)),
 ]
