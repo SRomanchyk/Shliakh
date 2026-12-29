@@ -145,7 +145,7 @@ docker compose exec server python manage.py createsuperuser
 | `DJANGO_LOG_FILE` | бажано | файл журналу (до 10 МБ, 5 старих копій) | `/var/log/shliakh/django.log`; порожньо — лише консоль |
 | `DJANGO_LOG_LEVEL` | ні | докладність журналу Django | `INFO` |
 | `DJANGO_SILENCED_SYSTEM_CHECKS` | ні | які попередження `check --deploy` не показувати | `security.W021` |
-| `PLATFORM_COMMISSION_PERCENT` | ні | комісія платформи, % | `3` |
+| `PLATFORM_FEE_PER_T` | ні | плата платформи із замовника, грн за тонну | `10` |
 | `BACKUP_DIR` | бажано | куди `manage.py backup` кладе копії; інший диск, не той, де база (`docs/backup.md`) | `server/backups` |
 | `BACKUP_KEEP_DAILY` | ні | щоденні копії: скільки днів лишати (стара назва — `BACKUP_KEEP`) | `14` |
 | `BACKUP_KEEP_MONTHLY` | ні | щомісячні копії (перша копія місяця): скільки місяців лишати | `6` |

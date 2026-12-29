@@ -75,7 +75,7 @@ class Command(BaseCommand):
         rnd = random.Random(options["seed"])
         now = timezone.now()
         today = timezone.localdate()
-        percent = Decimal(str(settings.PLATFORM_COMMISSION_PERCENT))
+        fee = Decimal(str(settings.PLATFORM_FEE_PER_T))
         skip = {"id", "number", "status", "created_at", "updated_at", "notes", "total_t", "date_from", "date_to"}
         fields = [f.attname for f in Order._meta.concrete_fields if f.attname not in skip]
 
@@ -127,8 +127,8 @@ class Command(BaseCommand):
             for t in trips:
                 if t.status in (S.DELIVERED, S.IN_TRANSIT, S.UNLOADING) or (t.status == S.LOADING and rnd.random() < .5):
                     freight = (alloc0.rate * t.planned_t).quantize(Decimal("0.01"))
-                    payments.append(TripPayment(trip=t, commission_percent=percent,
-                                                reserved_amount=freight + (freight * percent / 100).quantize(Decimal("0.01"))))
+                    payments.append(TripPayment(trip=t, fee_per_t=fee,
+                                                reserved_amount=freight + (fee * t.planned_t).quantize(Decimal("0.01"))))
                 if t.status == S.IN_TRANSIT:
                     lp, up = template.loading_point, template.unloading_point
                     for step in range(1, 4):

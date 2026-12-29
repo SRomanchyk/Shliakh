@@ -157,7 +157,7 @@ class StubTests(SimpleTestCase):
         self.assertFalse(sms.StubSms().send("+380000000000", "код").sent)
 
 
-@override_settings(PLATFORM_COMMISSION_PERCENT="3")
+@override_settings(PLATFORM_FEE_PER_T="10")
 class ConnectionPointTests(TestCase):
     """Точки підключення: поведінка з заглушкою не змінилася, відмова сервісу нічого не записує."""
 

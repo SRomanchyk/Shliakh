@@ -10,7 +10,12 @@ from trips.models import Trip
 
 class TripPayment(models.Model):
     trip = models.OneToOneField(Trip, on_delete=models.CASCADE, related_name="payment", verbose_name="рейс")
-    commission_percent = models.DecimalField("комісія платформи, %", max_digits=5, decimal_places=2)
+    # Плата платформи на момент резерву: грн за тонну (з 29.12.2026). У резервах, зроблених раніше,
+    # замість неї — відсоток від фрахту (commission_percent); такі рейси рахуються за відсотком.
+    fee_per_t = models.DecimalField("плата платформи, грн/т", max_digits=8, decimal_places=2, null=True,
+                                    blank=True)
+    commission_percent = models.DecimalField("комісія платформи, % (старі резерви)", max_digits=5,
+                                             decimal_places=2, null=True, blank=True)
     reserved_amount = models.DecimalField("зарезервовано, грн", max_digits=12, decimal_places=2)
     reserved_at = models.DateTimeField("зарезервовано", auto_now_add=True)
     reserved_by = models.ForeignKey(
@@ -28,11 +33,11 @@ class TripPayment(models.Model):
 
 
 class Invoice(models.Model):
-    """Рахунок за рейсом. Два види: на фрахт (від перевізника замовнику) і на комісію платформи
-    (від платформи замовнику). Виставляється, коли рейс доставлено й відома фактична вага.
+    """Рахунок за рейсом. Два види: на фрахт (від перевізника замовнику) і на послуги платформи
+    (від платформи замовнику; вид у коді — commission). Виставляється, коли рейс доставлено й відома фактична вага.
 
     Рахунок на фрахт має рядки простою понад норму, якщо він оплачується: на завантаженні (поля idle_*)
-    і на вивантаженні (поля unloading_idle_*) — у кожної точки своя ставка. Комісія платформи на простій
+    і на вивантаженні (поля unloading_idle_*) — у кожної точки своя ставка. Плата платформи на простій
     не нараховується.
 
     Номер — послідовний у межах виставника й календарного року; разом із датою й сумами
@@ -43,13 +48,13 @@ class Invoice(models.Model):
 
     class Kind(models.TextChoices):
         FREIGHT = "freight", "Рахунок на фрахт"
-        COMMISSION = "commission", "Рахунок на комісію платформи"
+        COMMISSION = "commission", "Рахунок на послуги платформи"
 
     kind = models.CharField("вид", max_length=10, choices=Kind.choices)
     trip = models.ForeignKey(Trip, on_delete=models.CASCADE, related_name="invoices", verbose_name="рейс")
     issuer = models.ForeignKey(
         "companies.Company", on_delete=models.PROTECT, null=True, blank=True, related_name="invoices_issued",
-        verbose_name="виставник", help_text="Порожньо — платформа (рахунок на комісію)",
+        verbose_name="виставник", help_text="Порожньо — платформа (рахунок на послуги платформи)",
     )
     payer = models.ForeignKey(
         "companies.Company", on_delete=models.PROTECT, related_name="invoices_to_pay", verbose_name="платник",

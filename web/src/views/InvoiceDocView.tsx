@@ -24,7 +24,7 @@ function Party({ p, missing }: { p: InvoiceParty; missing: string }) {
   );
 }
 
-/** Рахунок на оплату за рейсом: на фрахт (від перевізника) або на комісію платформи. */
+/** Рахунок на оплату за рейсом: на фрахт (від перевізника) або на послуги платформи. */
 export default function InvoiceDocView() {
   const { id, kind } = useParams<{ id: string; kind: string }>();
   const { data: inv, error, loading } = useApi<InvoiceDoc>(`trips/${id}/invoices/${kind}`);
@@ -41,7 +41,7 @@ export default function InvoiceDocView() {
       <h1 className="mt-4 text-center text-[16px] font-bold">РАХУНОК НА ОПЛАТУ № {inv.number}</h1>
       <p className="mb-1 text-center">від {fmtDate(inv.date)}</p>
       <p className="mb-4 text-center text-[11px] text-neutral-700">
-        {inv.issuer_is_platform ? "Комісія платформи за організацію угоди" : "Оплата послуг з перевезення вантажу"}
+        {inv.issuer_is_platform ? "Послуги платформи з організації угоди" : "Оплата послуг з перевезення вантажу"}
       </p>
 
       <DocTable rows={[
@@ -92,12 +92,12 @@ export default function InvoiceDocView() {
       </p>
       {inv.issuer_is_platform ? (
         <p className="mt-2 text-[11px] text-neutral-700">
-          Комісію платформи сплачує замовник понад фрахт; перевізник отримує фрахт повністю.
+          Плату платформи сплачує замовник понад фрахт; перевізник отримує фрахт повністю.
         </p>
       ) : (
         <p className="mt-2 text-[11px] text-neutral-700">
           Сума — за фактичною вагою на вивантаженні (талон зважування).
-          {inv.lines.length > 1 && " Простій понад норму — за умовами договору-заявки й часом прибуття та виїзду з ТТН; у резерв оплати не входить, комісія платформи на нього не нараховується."}
+          {inv.lines.length > 1 && " Простій понад норму — за умовами договору-заявки й часом прибуття та виїзду з ТТН; у резерв оплати не входить, плата платформи на нього не нараховується."}
           {" "}Договір перевезення укладено напряму між
           замовником і перевізником; платформа «Шлях» не є експедитором.
         </p>

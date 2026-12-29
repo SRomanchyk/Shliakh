@@ -20,7 +20,7 @@ NYVA = "agronom@nyva.example"            # відправник 1042
 MLYN = "lab@stolychnyi-mlyn.example"     # не причетний до 1042
 
 
-@override_settings(PLATFORM_COMMISSION_PERCENT="3")
+@override_settings(PLATFORM_FEE_PER_T="10")
 class ReportTests(TestCase):
     @classmethod
     def setUpTestData(cls):
@@ -116,7 +116,8 @@ class ReportTests(TestCase):
         own = set(Trip.objects.filter(allocation__order__customer=agro).values_list("ttn_number", flat=True))
         mine = [x for x in rows if x["ТТН"] in own]
         self.assertTrue(mine)
-        self.assertTrue(all(x["Роль"] == "замовник" and x["Комісія, грн"] for x in mine))
+        self.assertTrue(all(x["Роль"] == "замовник" and x["Плата платформи, грн"] for x in mine))
+        self.assertTrue(all(x["Плата платформи, ставка"] == "10 грн/т" for x in mine))
         delivered = self.delivered()
         numbers = set(Invoice.objects.filter(trip=delivered).values_list("number", flat=True))
         row = next(x for x in rows if x["ТТН"] == delivered.ttn_number)
@@ -125,7 +126,8 @@ class ReportTests(TestCase):
         self.login_carrier(delivered)
         header, rows = self.table("finance")
         self.assertTrue(rows)
-        self.assertTrue(all(x["Роль"] == "перевізник" and not x["Комісія, грн"] and not x["Комісія, %"]
+        self.assertTrue(all(x["Роль"] == "перевізник" and not x["Плата платформи, грн"]
+                            and not x["Плата платформи, ставка"]
                             for x in rows))
         row = next(x for x in rows if x["ТТН"] == delivered.ttn_number)
         freight = Invoice.objects.get(trip=delivered, kind=Invoice.Kind.FREIGHT)
@@ -140,7 +142,7 @@ class ReportTests(TestCase):
         self.login(AGRO)
         _, rows = self.table("invoices")
         kinds = {x["Вид"] for x in rows if x["ТТН"] == delivered.ttn_number}
-        self.assertEqual(kinds, {"Рахунок на фрахт", "Рахунок на комісію платформи"})
+        self.assertEqual(kinds, {"Рахунок на фрахт", "Рахунок на послуги платформи"})
         row = next(x for x in rows if x["ТТН"] == delivered.ttn_number and x["Вид"] == "Рахунок на фрахт")
         self.assertIn(",", row["Сума, грн"])
 
