@@ -7,7 +7,8 @@ import { useAccess } from "@/lib/session";
 import type { FleetComplaint, FleetDocReview, FleetDocStatus, FleetSubjectKind, TripFleetDocs } from "@/lib/types";
 
 /** Документи ТЗ (рішення 28.12.2026): замовник, відправник і одержувач бачать лише результат перевірки;
- * скани — тільки перевізник і оператор. Скарга йде оператору; перевізник бачить суть, але не автора. */
+ * скани — тільки перевізник і оператор. Скарга йде оператору; перевізник бачить суть і фото (рішення 29.12.2026,
+ * хвиля 2: автора у формі попереджаємо, що за фото його можуть упізнати), але не назву автора. */
 
 const TONE: Record<FleetDocStatus["status"], string> = {
   checked: "bg-emerald-100 text-emerald-900",
@@ -57,7 +58,7 @@ function ComplaintItem({ c, onDone }: { c: FleetComplaint; onDone: () => void })
         {c.author ? `Ваша скарга (${c.author.role_display.toLowerCase()})` : "Автора не показуємо"}
       </div>
       {c.has_photo && (
-        <a href={`/api/fleet-complaints/${c.id}/photo/`} target="_blank" rel="noreferrer" className="text-[12px] text-teal underline">фото</a>
+        <a href={`/api/fleet-complaints/${c.id}/photo/`} target="_blank" rel="noreferrer" className="text-[12px] text-teal underline">фото до скарги</a>
       )}
       {c.carrier_reply && <div className="text-[12px]"><span className="label">Відповідь перевізника: </span>{c.carrier_reply}</div>}
       {c.decided_at && (
@@ -133,10 +134,14 @@ function ComplaintForm({ tripId, data, onDone, onCancel }: { tripId: number; dat
           {photo ? `Фото додано ✓ ${photo.name}` : "Додати фото"}
         </button>
         <input ref={photoInput} type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => setPhoto(e.target.files?.[0] ?? null)} />
+        <p className={`text-[11px] ${photo ? "rounded border border-amber-300 bg-amber-50 p-1.5 text-amber-900" : "text-quiet"}`}>
+          Фото побачить і перевізник. За ним вас можуть упізнати: ваш склад, ворота, люди чи машини в кадрі, час зйомки.
+          Знімайте лише документ чи номер машини.
+        </p>
       </div>
       <p className="text-[11px] text-quiet">
-        Скарга піде оператору платформи. Перевізник побачить суть і зможе відповісти, але не дізнається, хто повідомив.
-        Рішення ухвалює оператор.
+        Скарга піде оператору платформи. Перевізник побачить суть{photo ? " і фото" : ""} і зможе відповісти, але назви
+        вашої компанії не побачить. Рішення ухвалює оператор.
       </p>
       {error && <p role="alert" className="text-[12px] text-red-700">{error}</p>}
       <div className="flex gap-2">

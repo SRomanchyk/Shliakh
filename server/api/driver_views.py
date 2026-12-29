@@ -31,6 +31,7 @@ from companies.models import Membership
 from fleet import login as driver_login
 from fleet.models import DriverAccess
 from notifications import events as notify
+from notifications.models import DriverNotice  # автопарк і водій: виклик черги прочитано після «Заїжджаю»
 from tracking.models import Position
 from tracking.services import estimate_eta, record_position
 from trips import services as trip_services
@@ -271,6 +272,10 @@ def _do_step(trip: Trip, step: str, data, files, at, cid: str):
             raise ValidationError("Ви не в черзі на цій точці.")
         if visit.state != "serving":  # повтор із телефона без зв'язку — нічого не змінює
             queue_services.serve(visit, now=at, by_driver=True)
+        # автопарк і водій: «Заїжджаю» — відповідь на виклик; сповіщення-виклик більше не дзвонить і на інших
+        # пристроях чи після перезавантаження сторінки
+        DriverNotice.objects.filter(driver_id=trip.driver_id, trip=trip, kind="queue_called",
+                                    read_at__isnull=True).update(read_at=timezone.now())
     elif step == "sign":
         trip_services.sign_ttn(trip, "driver")  # Д-5: Дія.Підпис підключимо пізніше; лише з мережею
     elif step == "delay":

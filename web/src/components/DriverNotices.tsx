@@ -2,7 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
-import { beep, disablePush, enablePush, isIos, isStandalone, pushState, registerWorker, unlockSound, type PushState } from "@/lib/driverPush";
+import {
+  ackCall, beep, CALL_KIND, disablePush, enablePush, isIos, isStandalone, onCallAck, pushState, registerWorker, startAlarm, stopAlarm,
+  unlockSound, type PushState,
+} from "@/lib/driverPush";
 import { fmtDateTime } from "@/lib/format";
 
 type Notice = {
@@ -12,7 +15,8 @@ type Notice = {
 type Notices = { unread: Notice[]; recent: Notice[]; push_key: string; push_devices: number };
 
 const POLL_MS = 20_000;
-const REPEAT_SOUND_MS = 10 * 60 * 1000; // термінове непрочитане — нагадувати звуком 10 хв
+const REPEAT_SOUND_MS = 10 * 60 * 1000; // термінове непрочитане — нагадувати звуком 10 хв (виклик черги — без зупину)
+const isCall = (n: Notice) => n.kind === CALL_KIND;
 const HINT_KEY = "shliakh-driver-install-hint";
 
 type InstallEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> };
@@ -42,8 +46,9 @@ export default function DriverNotices({ token, onNew }: { token: string; onNew: 
       const prev = seen.current;
       seen.current = new Set([...(prev ?? []), ...ids]);
       const fresh = prev ? d.unread.filter((n) => !prev.has(n.id)) : [];
-      const urgentOld = d.unread.some((n) => n.sound && Date.now() - Date.parse(n.created_at) < REPEAT_SOUND_MS);
-      if (fresh.some((n) => n.sound) || (prev && urgentOld)) beep();
+      // Виклик «Заїжджайте!» звучить окремо й безперервно (нижче); решта термінових — при появі й далі 10 хв
+      const urgentOld = d.unread.some((n) => n.sound && !isCall(n) && Date.now() - Date.parse(n.created_at) < REPEAT_SOUND_MS);
+      if (fresh.some((n) => n.sound && !isCall(n)) || (prev && urgentOld)) beep();
       if (fresh.length) onNewRef.current(); // рейс міг змінитися: оновити дані сторінки
     } catch {
       /* немає зв'язку — спробуємо на наступному колі */
@@ -121,6 +126,9 @@ export default function DriverNotices({ token, onNew }: { token: string; onNew: 
   }, []);
 
   async function markRead(ids?: number[]) {
+    // «Прочитано» на виклику з черги — водій відповів: сигнал замовкає й у картці черги
+    const calls = (data?.unread ?? []).filter((n) => isCall(n) && (!ids || ids.includes(n.id)));
+    calls.forEach((n) => ackCall(n.created_at));
     setData((d) => d && {
       ...d,
       unread: ids ? d.unread.filter((n) => !ids.includes(n.id)) : [],
@@ -152,6 +160,24 @@ export default function DriverNotices({ token, onNew }: { token: string; onNew: 
   }
 
   const unread = data?.unread ?? [];
+  // Непрочитаний виклик з черги — сигнал без зупину, доки водій не натисне «Прочитано» чи «Заїжджаю»
+  const callIds = unread.filter(isCall).map((n) => n.id).join(",");
+  useEffect(() => {
+    if (!callIds) return;
+    startAlarm("notices");
+    return () => stopAlarm("notices");
+  }, [callIds]);
+  // «Заїжджаю» в картці черги: виклики, зроблені до цієї миті, вважаються прочитаними
+  useEffect(() => onCallAck((t) => {
+    setData((d) => {
+      if (!d) return d;
+      const done = d.unread.filter((n) => isCall(n) && Date.parse(n.created_at) <= t + 60_000);
+      if (!done.length) return d;
+      const ids = done.map((n) => n.id);
+      void api(`driver/${token}/notices/read`, { method: "POST", body: { ids } }).catch(() => undefined);
+      return { ...d, unread: d.unread.filter((n) => !ids.includes(n.id)), recent: [...done, ...d.recent] };
+    });
+  }), [token]);
   const ios = typeof navigator !== "undefined" && isIos();
 
   return (

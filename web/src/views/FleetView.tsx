@@ -31,7 +31,9 @@ const EditBtn = ({ onClick }: { onClick: () => void }) => (
 const Scan = ({ has }: { has: boolean }) =>
   has ? <span className="text-teal-dark">скан є</span> : <span className="text-amber-800">немає скану</span>;
 
-const Inactive = ({ on }: { on: boolean }) => (on ? null : <span className="badge ml-1 bg-neutral-200 text-neutral-600">не в роботі</span>);
+const Inactive = ({ on, archived }: { on: boolean; archived?: string | null }) =>
+  archived ? <span className="badge ml-1 bg-neutral-200 text-neutral-600" title="Оператор архівував запис після продажу: історія рейсів лишається">архів (продано)</span>
+    : on ? null : <span className="badge ml-1 bg-neutral-200 text-neutral-600">не в роботі</span>;
 
 function Period({ from, to }: { from: string; to: string | null }) {
   return (
@@ -194,7 +196,7 @@ export default function FleetView() {
                 <tbody>
                   {tractors.data.map((v) => (
                     <tr key={v.id}>
-                      <td className="font-semibold whitespace-nowrap">{v.plate}<Inactive on={v.is_active} /><DocReviewNote r={docs.data?.tractors[v.id]} /></td>
+                      <td className="font-semibold whitespace-nowrap">{v.plate}<Inactive on={v.is_active} archived={v.archived_at} /><DocReviewNote r={docs.data?.tractors[v.id]} /></td>
                       <td>{v.make_model}</td>
                       <td>{v.year ?? "—"}</td>
                       <td className="text-[12px] tabular-nums">{v.vin}</td>
@@ -226,7 +228,7 @@ export default function FleetView() {
                 <tbody>
                   {trailers.data.map((v) => (
                     <tr key={v.id}>
-                      <td className="font-semibold whitespace-nowrap">{v.plate}<Inactive on={v.is_active} /><DocReviewNote r={docs.data?.trailers[v.id]} /></td>
+                      <td className="font-semibold whitespace-nowrap">{v.plate}<Inactive on={v.is_active} archived={v.archived_at} /><DocReviewNote r={docs.data?.trailers[v.id]} /></td>
                       <td>{v.make_model}</td>
                       <td>{v.kind_display}</td>
                       <td>{v.body_display}</td>

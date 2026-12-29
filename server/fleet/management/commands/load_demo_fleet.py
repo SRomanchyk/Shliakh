@@ -6,6 +6,7 @@
 
 import datetime
 
+from django.core.files.base import ContentFile
 from django.core.management import call_command
 from django.core.management.base import BaseCommand
 from django.db import transaction
@@ -84,6 +85,14 @@ COUPLINGS = [
 ]
 
 
+# Документи ТЗ (рішення 29.12.2026, хвиля 2): перевірені оператором лише записи, що показують перевірку, —
+# машина й водій головного демо-рейсу (BH 2731 EK + BH 4417 XO, Мартинюк): у картці рейсу «документи перевірено».
+VERIFIED = {"t-pt-1", "tr-pt-g1", "d-pt-1"}
+# Зі сканами-заглушками (reset_demo / --scans): перевірені й кілька неперевірених — черга оператора
+# «документи на перевірці» не порожня. Решта — без сканів (перевізник ще не завантажив).
+WITH_SCANS = VERIFIED | {"t-pt-2", "tr-pt-g2", "d-pt-3", "t-zl-1", "t-zl-2", "d-zl-1"}
+
+
 def d(value):
     return datetime.date.fromisoformat(value) if value else None
 
@@ -94,8 +103,56 @@ def save_clean(obj):
     return obj
 
 
+def attach_demo_scans(tractors, trailers, drivers) -> int:
+    """Скани-заглушки (PDF з написом DEMO) — щоб оператору було що звіряти. Лише де скану ще немає."""
+    from companies.management.commands.load_demo_documents import demo_pdf
+
+    count = 0
+    plan = [(tractors, ("reg_cert_scan",)), (trailers, ("reg_cert_scan",)), (drivers, ("license_scan",))]
+    for items, fields in plan:
+        for key, obj in items.items():
+            if key not in WITH_SCANS:
+                continue
+            for field in fields:
+                if getattr(obj, field):
+                    continue
+                getattr(obj, field).save(f"demo-{key}-{field}.pdf", ContentFile(demo_pdf(f"{field} {obj}")),
+                                         save=False)
+                count += 1
+            if isinstance(obj, (Tractor, Trailer)) and obj.ownership != Ownership.OWN and not obj.ownership_scan:
+                obj.ownership_scan.save(f"demo-{key}-ownership.pdf", ContentFile(demo_pdf(f"ownership {obj}")),
+                                        save=False)
+                count += 1
+            obj.save()
+    return count
+
+
+def demo_records():
+    """Уже завантажені демо-записи за ключами: (тягачі, причепи, водії)."""
+    live = {"archived_at__isnull": True}
+    tractors = {k: Tractor.objects.filter(vin=row[3], **live).first() for k, row in TRACTORS.items()}
+    trailers = {k: Trailer.objects.filter(reg_cert_number=row[5], **live).first() for k, row in TRAILERS.items()}
+    drivers = {k: Driver.objects.filter(license_number=row[3]).first() for k, row in DRIVERS.items()}
+    return tuple({k: v for k, v in items.items() if v is not None} for items in (tractors, trailers, drivers))
+
+
+def load_demo_scans() -> int:
+    """Для reset_demo: скани-заглушки до вже завантаженого демо-автопарку; показові записи лишаються перевіреними."""
+    tractors, trailers, drivers = demo_records()
+    count = attach_demo_scans(tractors, trailers, drivers)
+    now = timezone.now()
+    for model, items in ((Tractor, tractors), (Trailer, trailers), (Driver, drivers)):
+        model.objects.filter(pk__in=[x.pk for k, x in items.items() if k in VERIFIED], docs_verified_at__isnull=True) \
+            .update(docs_verified_at=now)
+    return count
+
+
 class Command(BaseCommand):
     help = "Завантажує демо-автопарк: тягачі, причепи, водії й прив'язки з періодами"
+
+    def add_arguments(self, parser):
+        parser.add_argument("--scans", action="store_true",
+                            help="Додати скани-заглушки документів (для черги оператора; reset_demo робить це сам)")
 
     @transaction.atomic
     def handle(self, *args, **options):
@@ -104,7 +161,7 @@ class Command(BaseCommand):
 
         tractors = {}
         for key, (c, model, plate, vin, year, cert, own, doc) in TRACTORS.items():
-            t = Tractor.objects.filter(vin=vin).first() or Tractor(vin=vin)
+            t = Tractor.objects.filter(vin=vin, archived_at__isnull=True).first() or Tractor(vin=vin)
             t.carrier, t.make_model, t.plate, t.year = carriers[c], model, plate, year
             t.reg_cert_number, t.ownership, t.ownership_doc = cert, own, doc
             t.ownership_valid_to = OWNERSHIP_UNTIL.get(key)
@@ -114,7 +171,7 @@ class Command(BaseCommand):
 
         trailers = {}
         for key, (c, model, plate, body, cap, cert) in TRAILERS.items():
-            t = Trailer.objects.filter(reg_cert_number=cert).first() or Trailer(reg_cert_number=cert)
+            t = Trailer.objects.filter(reg_cert_number=cert, archived_at__isnull=True).first() or Trailer(reg_cert_number=cert)
             t.carrier, t.make_model, t.plate, t.body, t.capacity_t = carriers[c], model, plate, body, cap
             t.ownership = Ownership.OWN
             trailers[key] = save_clean(t)
@@ -134,11 +191,17 @@ class Command(BaseCommand):
         for t, tr, start, end in COUPLINGS:
             save_clean(TrailerCoupling(tractor=tractors[t], trailer=trailers[tr], date_from=d(start), date_to=d(end)))
 
-        # Документи ТЗ: демо-записи вважаємо перевіреними оператором (замовники бачать «документи перевірено»)
+        if options.get("scans"):
+            attach_demo_scans(tractors, trailers, drivers)
+
+        # Документи ТЗ (рішення 29.12.2026, хвиля 2): демо-машини й водії — «не перевірено», як у житті; перевіреними
+        # лишаються лише ті, що показують перевірку (VERIFIED). Решту оператор перевіряє в адмінці сам.
         now = timezone.now()
         for model, items in ((Tractor, tractors), (Trailer, trailers), (Driver, drivers)):
-            model.objects.filter(pk__in=[x.pk for x in items.values()], docs_verified_at__isnull=True) \
-                .update(docs_verified_at=now)
+            ok = [x.pk for k, x in items.items() if k in VERIFIED]
+            model.objects.filter(pk__in=ok, docs_verified_at__isnull=True).update(docs_verified_at=now)
+            model.objects.filter(pk__in=[x.pk for x in items.values()]).exclude(pk__in=ok) \
+                .update(docs_verified_at=None, docs_verified_by=None)
 
         self.stdout.write(self.style.SUCCESS(
             f"Автопарк: {len(tractors)} тягачів, {len(trailers)} причепів, {len(drivers)} водіїв, "

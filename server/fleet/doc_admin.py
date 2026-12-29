@@ -13,9 +13,12 @@ from django.core.exceptions import ValidationError
 from django.db.models import Q
 from django.template.response import TemplateResponse
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.html import format_html
 
-from . import doc_checks
+from companies.models import Company
+
+from . import doc_checks, transfer
 from .models import AttentionQueue, Decision, Driver, FleetComplaint, FleetFlag, Tractor, Trailer
 
 
@@ -43,6 +46,50 @@ class DocReviewForm(forms.ModelForm):
         data = super().clean()
         if data.get("operator_action") == "block" and not (data.get("blocked_reason") or "").strip():
             raise ValidationError({"blocked_reason": "Вкажіть причину блокування — її побачить перевізник."})
+        return data
+
+
+class VehicleReviewForm(DocReviewForm):
+    """Тягач і причіп: ще й продаж машини — архівувати чи передати новому власнику (fleet/transfer.py)."""
+
+    operator_action = forms.ChoiceField(
+        label="Дія оператора", required=False,
+        choices=[*DocReviewForm.base_fields["operator_action"].choices,
+                 ("archive", "Архівувати: машину продано (номер і VIN звільняться)"),
+                 ("transfer", "Передати новому власнику (архівувати й внести йому)")],
+        help_text=DocReviewForm.base_fields["operator_action"].help_text
+        + " Архівування й передача — на звернення нового власника: історія рейсів лишається, "
+          "старий запис більше не працює.",
+    )
+    archive_reason = forms.CharField(
+        label="Причина архівування / передачі", required=False, max_length=300,
+        help_text="Напр. «продано, договір купівлі-продажу № 12 від 05.01.2027». Побачить старий власник.",
+    )
+    transfer_to = forms.ModelChoiceField(
+        label="Новий власник (для передачі)", required=False,
+        queryset=Company.objects.filter(is_carrier=True).order_by("name"),
+    )
+
+    def clean(self):
+        data = super().clean()
+        action = data.get("operator_action")
+        if action in ("archive", "transfer"):
+            if self.instance.pk is None:
+                raise ValidationError("Архівувати можна лише збережений запис.")
+            if self.instance.archived_at:
+                raise ValidationError("Запис уже архівовано.")
+            if not (data.get("archive_reason") or "").strip():
+                raise ValidationError({"archive_reason": "Вкажіть причину — її побачить старий власник."})
+            busy = [t.ttn_number for t in transfer.busy_trips(self.instance)]
+            if busy:
+                raise ValidationError(f"Машину призначено на незавершені рейси (ТТН {', '.join(busy)}): перевізник "
+                                      "має довезти їх або переназначити — тоді архівуйте.")
+        if action == "transfer":
+            target = data.get("transfer_to")
+            if target is None:
+                raise ValidationError({"transfer_to": "Оберіть нового власника."})
+            if target.pk == self.instance.carrier_id:
+                raise ValidationError({"transfer_to": "Це той самий перевізник."})
         return data
 
 
@@ -118,6 +165,44 @@ class DocReviewAdminMixin:
             doc_checks.unblock(obj, request.user)
             n += 1
         self.message_user(request, f"Розблоковано: {n}.", messages.SUCCESS)
+
+
+class VehicleReviewAdminMixin(DocReviewAdminMixin):
+    """Тягач і причіп: перевірка документів, блокування, а також архівування й передача після продажу."""
+
+    form = VehicleReviewForm
+    doc_filters = [DocStateFilter, ("archived_at", admin.EmptyFieldListFilter)]
+    doc_fieldset = ("Перевірка документів оператором", {"fields": [
+        *DocReviewAdminMixin.doc_fieldset[1]["fields"][:-1], "archive_state", "operator_action", "archive_reason",
+        "transfer_to",
+    ]})
+    readonly_fields = [*DocReviewAdminMixin.readonly_fields, "archive_state"]
+
+    @admin.display(description="продаж / архів")
+    def archive_state(self, obj):
+        if not obj or not obj.archived_at:
+            return "—"
+        who = f", {obj.archived_by}" if obj.archived_by else ""
+        text = f"Архівовано {timezone.localtime(obj.archived_at):%d.%m.%Y %H:%M}{who}: {obj.archived_reason}"
+        if obj.transferred_to_id:
+            return format_html('{} · передано в <a href="{}">новий запис ({})</a>', text,
+                               _change_url(obj.transferred_to), obj.transferred_to.carrier)
+        return text
+
+    def save_model(self, request, obj, form, change):
+        action = form.cleaned_data.get("operator_action")
+        if action not in ("archive", "transfer"):
+            return super().save_model(request, obj, form, change)
+        admin.ModelAdmin.save_model(self, request, obj, form, change)
+        new = transfer.archive(obj, form.cleaned_data.get("archive_reason"), request.user,
+                               new_carrier=form.cleaned_data.get("transfer_to") if action == "transfer" else None)
+        obj.refresh_from_db()
+        if new is not None:
+            self.message_user(request, format_html(
+                'Запис архівовано, машину передано: <a href="{}">{} у {}</a>. Новий власник отримав сповіщення.',
+                _change_url(new), new, new.carrier), messages.SUCCESS)
+        else:
+            self.message_user(request, "Запис архівовано: номер і VIN вільні для нового власника.", messages.SUCCESS)
 
 
 class _ReadOnlyInline(admin.TabularInline):

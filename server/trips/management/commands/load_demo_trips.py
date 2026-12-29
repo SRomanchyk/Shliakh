@@ -100,7 +100,7 @@ class Command(BaseCommand):
                 Order.objects.filter(pk=order.pk).update(status=Order.Status.IN_PROGRESS)
                 order.refresh_from_db()
             for row in plan:
-                tractor = Tractor.objects.get(plate=PLATE[row[0]])
+                tractor = Tractor.objects.get(plate=PLATE[row[0]], archived_at__isnull=True)
                 day, status, arr, dep, unl, lt, ut, unl_min = schedule(c, row)
                 allocation = order.allocations.get(carrier=tractor.carrier)
                 trip = Trip(allocation=allocation, tractor=tractor, date=day)

@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.utils.timezone import localdate
 
-from .doc_admin import DocReviewAdminMixin, doc_inlines
+from .doc_admin import DocReviewAdminMixin, VehicleReviewAdminMixin, doc_inlines
 from .models import (
     BodyType, Driver, DriverAccess, DriverAssignment, LicenseCategory, Tractor, Trailer, TrailerCoupling,
 )
@@ -31,17 +31,17 @@ class TrailerCouplingInline(admin.TabularInline):
 
 
 @admin.register(Tractor)
-class TractorAdmin(DocReviewAdminMixin, admin.ModelAdmin):
+class TractorAdmin(VehicleReviewAdminMixin, admin.ModelAdmin):
     list_display = ["plate", "make_model", "carrier", "current_driver", "current_trailer", "ownership", "is_active",
                     "docs_state"]
-    list_filter = ["carrier", "ownership", "is_active", *DocReviewAdminMixin.doc_filters]
+    list_filter = ["carrier", "ownership", "is_active", *VehicleReviewAdminMixin.doc_filters]
     search_fields = ["plate", "vin", "make_model", "reg_cert_number"]
     autocomplete_fields = ["carrier"]
     inlines = [DriverAssignmentInline, TrailerCouplingInline, *doc_inlines("tractor")]
     fieldsets = [
         (None, {"fields": ["carrier", "make_model", "plate", "vin", "year", "is_active"]}),
         *VEHICLE_FIELDSETS,
-        DocReviewAdminMixin.doc_fieldset,
+        VehicleReviewAdminMixin.doc_fieldset,
     ]
 
     @admin.display(description="водій сьогодні")
@@ -54,9 +54,9 @@ class TractorAdmin(DocReviewAdminMixin, admin.ModelAdmin):
 
 
 @admin.register(Trailer)
-class TrailerAdmin(DocReviewAdminMixin, admin.ModelAdmin):
+class TrailerAdmin(VehicleReviewAdminMixin, admin.ModelAdmin):
     list_display = ["plate", "make_model", "body", "capacity_t", "carrier", "ownership", "is_active", "docs_state"]
-    list_filter = ["carrier", "body", "kind", "ownership", "is_active", *DocReviewAdminMixin.doc_filters]
+    list_filter = ["carrier", "body", "kind", "ownership", "is_active", *VehicleReviewAdminMixin.doc_filters]
     search_fields = ["plate", "make_model", "reg_cert_number"]
     autocomplete_fields = ["carrier"]
     inlines = doc_inlines("trailer")
@@ -64,7 +64,7 @@ class TrailerAdmin(DocReviewAdminMixin, admin.ModelAdmin):
         (None, {"fields": ["carrier", "make_model", "plate", "kind", "body",
                            ("capacity_t", "volume_m3"), "vin", "year", "is_active"]}),
         *VEHICLE_FIELDSETS,
-        DocReviewAdminMixin.doc_fieldset,
+        VehicleReviewAdminMixin.doc_fieldset,
     ]
 
 
