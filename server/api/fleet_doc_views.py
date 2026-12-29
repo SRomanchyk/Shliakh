@@ -24,6 +24,7 @@ from . import access
 from .actions import validation_errors
 from .driver_views import _check_photo
 from .media_views import serve_file
+from .photos import strip_metadata
 
 R = FleetComplaint.Role
 # Хто може скаржитися, у порядку вибору ролі, якщо компанія в рейсі в кількох ролях
@@ -93,6 +94,7 @@ def trip_fleet_complaint(request, pk):
     photo = request.FILES.get("photo")
     if photo:
         _check_photo(photo)
+        photo = strip_metadata(photo)  # GPS і модель телефона могли б видати автора перевізнику
     c = doc_checks.create_complaint(trip, str(request.data.get("subject") or ""), role, company,
                                     str(request.data.get("reason") or ""), str(request.data.get("note") or ""),
                                     photo=photo, user=request.user)

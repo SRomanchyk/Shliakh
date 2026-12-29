@@ -247,6 +247,26 @@ class ComplaintTests(TestCase):
         self.login(self.consignee)
         self.assertEqual(self.client.get(reverse("api:fleet-complaint-photo", args=[c.id])).status_code, 404)
 
+    def test_photo_metadata_removed(self):
+        """Фото скарги зберігається без EXIF (модель телефона, GPS могли б видати автора перевізнику)."""
+        from PIL import Image
+
+        exif = Image.Exif()
+        exif[0x010F] = "PhoneMaker"  # Make
+        exif[0x0110] = "PhoneModel X"  # Model
+        buf = io.BytesIO()
+        Image.new("RGB", (8, 8), "red").save(buf, format="JPEG", exif=exif)
+        self.assertIn(b"PhoneModel X", buf.getvalue())
+        self.login(self.shipper)
+        r = self.complain(photo=SimpleUploadedFile("p.jpg", buf.getvalue(), content_type="image/jpeg"))
+        self.assertEqual(r.status_code, 201, r.content)
+        c = FleetComplaint.objects.get()
+        with c.photo.open("rb") as f:
+            stored = f.read()
+        self.assertNotIn(b"PhoneModel X", stored)
+        with Image.open(io.BytesIO(stored)) as img:
+            self.assertEqual((img.format, img.size, len(img.getexif())), ("JPEG", (8, 8), 0))
+
     def test_carrier_cannot_complain_and_other_reason_needs_text(self):
         self.login(self.carrier)
         self.assertEqual(self.complain().status_code, 403)
