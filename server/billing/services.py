@@ -7,7 +7,8 @@
 Простій понад норму (trips.services.idle_time) у резерв не входить: резерв робиться до рейсу, коли
 простій невідомий. Замовник доплачує його понад резерв за рахунком на фрахт (окремий рядок);
 комісія платформи на простій не нараховується.
-Поки за рейсом відкрито спір, резерв заморожено: виплати немає до рішення оператора.
+Поки за рейсом відкрито спір, заморожено лише суму вимог (Trip.disputed_amount, не більше резерву),
+а не весь резерв (ПС-8). Поки виплат немає, це лише показ у «Фінансах» і рахунках.
 Точка підключення банку (ескроу) — функція reserve().
 """
 
@@ -69,7 +70,7 @@ DISPUTE = "dispute"
 STATUS_DISPLAY = {
     AWAITING: "Очікує резерву",
     RESERVED: "У резерві",
-    DISPUTE: "Спір — резерв заморожено",
+    DISPUTE: "Спір — заморожено суму вимоги",
     PAID: "Виплачено перевізнику",
     REFUND: "Повертається замовнику",
     NOT_NEEDED: "Рейс скасовано",
@@ -83,11 +84,30 @@ def status(trip: Trip) -> tuple[str, object]:
         return (REFUND if payment else NOT_NEEDED), None
     if not payment:
         return AWAITING, None
-    if trip.status == Trip.Status.DISPUTE:  # статус «Спір» = є відкритий спір; виплати немає до рішення
+    if trip.open_disputes:  # позначка «спір»: заморожено суму вимог (frozen), решта — як звичайно
         return DISPUTE, None
     if trip.signed_consignee_at:
         return PAID, max(payment.reserved_at, trip.signed_consignee_at)
     return RESERVED, None
+
+
+def frozen(trip: Trip) -> Decimal:
+    """Скільки заморожено за відкритими спорами: сума вимог, але не більше резерву (ПС-8)."""
+    payment = payment_of(trip)
+    if not trip.open_disputes or payment is None:
+        return Decimal("0.00")
+    return min(money(trip.disputed_amount or Decimal(0)), payment.reserved_amount)
+
+
+def status_display(trip: Trip, code: str | None = None) -> str:
+    """Підпис стану оплати; для спору — з сумою: «Спір — заморожено 1 900,00 грн»."""
+    code = code or status(trip)[0]
+    if code == DISPUTE:
+        amount = frozen(trip)
+        if not amount:
+            return "Спір — сума вимоги не визначена, резерв не заморожено"
+        return f"Спір — заморожено {amount:,.2f} грн".replace(",", " ").replace(".", ",")
+    return STATUS_DISPLAY[code]
 
 
 def can_reserve(trip: Trip) -> bool:

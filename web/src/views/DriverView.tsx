@@ -18,7 +18,7 @@ type DPoint = {
 type DTrip = {
   id: number; ttn_number: string; date: string; status: string; status_display: string; cargo: string;
   planned_t: number; loaded_t: number | null; unloaded_t: number | null; tractor: string; trailer: string | null;
-  from: DPoint; to: DPoint; eta: string | null; distance_km: number | null; customer: string; consignee: string;
+  from: DPoint; to: DPoint; eta: string | null; incident_since?: string | null; distance_km: number | null; customer: string; consignee: string;
   signed_driver_at: string | null; ttn_fixed: boolean;
 };
 type Home = {
@@ -140,7 +140,7 @@ export default function DriverView() {
   const [weight, setWeight] = useState("");
   const [ticket, setTicket] = useState("");
   const [panel, setPanel] = useState<"delay" | "incident" | null>(null);
-  const [delay, setDelay] = useState({ minutes: "30", reason: "" });
+  const [delay, setDelay] = useState({ minutes: "30", reason: "", air_alert: false });
   const [gps, setGps] = useState<string>("");
   const [notice, setNotice] = useState<string | null>(null);
   const lastSent = useRef(0);
@@ -323,6 +323,9 @@ export default function DriverView() {
                 {trip.tractor}{trip.trailer && ` + ${trip.trailer}`} · план {fmtNum(trip.planned_t, 3)} т
                 {trip.loaded_t != null && ` · завантажено ${fmtNum(trip.loaded_t, 3)} т`}
               </div>
+              {trip.incident_since && (
+                <div className="mt-1 text-[14px] font-semibold text-red-700">Інцидент з {fmtDateTime(trip.incident_since)}: диспетчер вирішує, що далі</div>
+              )}
               {trip.eta && trip.status === "in_transit" && (
                 <div className="mt-1 text-[14px]">Прибуття ≈ <b>{fmtDateTime(trip.eta)}</b>{trip.distance_km && ` · маршрут ${trip.distance_km} км`}</div>
               )}
@@ -419,7 +422,7 @@ export default function DriverView() {
                   className="flex flex-col gap-2 rounded-lg border border-amber-200 bg-white p-3"
                   onSubmit={async (e) => {
                     e.preventDefault();
-                    const r = await act("delay", { minutes: Number(delay.minutes), reason: delay.reason }, `Затримка ${delay.minutes} хв`);
+                    const r = await act("delay", { minutes: Number(delay.minutes), reason: delay.reason || (delay.air_alert ? "Повітряна тривога" : ""), air_alert: delay.air_alert ? 1 : null }, `Затримка ${delay.minutes} хв`);
                     if (r) setPanel(null);
                     if (r === "sent") setNotice(`Затримку на ${delay.minutes} хв записано в журнал рейсу: її бачать замовник і одержувач`);
                   }}
@@ -434,6 +437,11 @@ export default function DriverView() {
                   </div>
                   <input className="h-11 rounded-lg border border-edge px-3" placeholder="Причина: черга, ремонт, погода…" value={delay.reason}
                     onChange={(e) => setDelay((d) => ({ ...d, reason: e.target.value }))} />
+                  <label className="flex min-h-11 items-center gap-2 text-[15px]">
+                    <input type="checkbox" className="h-5 w-5" checked={delay.air_alert}
+                      onChange={(e) => setDelay((d) => ({ ...d, air_alert: e.target.checked }))} />
+                    Повітряна тривога
+                  </label>
                   <button className={`${big} bg-amber-600 text-white`} disabled={busy}>Повідомити про затримку</button>
                 </form>
               )}

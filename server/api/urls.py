@@ -82,6 +82,12 @@ urlpatterns = [
     path("trips/<int:pk>/cancel/", actions.cancel_trip, name="trip-cancel"),
     path("trips/<int:pk>/step/<slug:step>/", actions.trip_step, name="trip-step"),
     path("trips/<int:pk>/dispute/", dispute_views.open_dispute, name="trip-dispute"),
+    path("trips/<int:pk>/incident/clear/", dispute_views.clear_incident, name="trip-incident-clear"),
+    path("disputes/<int:pk>/respond/", dispute_views.respond_dispute, name="dispute-respond"),
+    path("disputes/<int:pk>/escalate/", dispute_views.escalate_dispute, name="dispute-escalate"),
+    path("disputes/<int:pk>/accept/", dispute_views.accept_dispute_decision, name="dispute-accept"),
+    path("disputes/<int:pk>/object/", dispute_views.object_dispute_decision, name="dispute-object"),
+    path("dispute-files/<int:pk>/", dispute_views.dispute_file, name="dispute-file"),
     path("trips/<int:pk>/share/", share_views.trip_share, name="trip-share"),
     path("trip-events/<int:pk>/photo/", media_views.trip_event_photo, name="trip-event-photo"),
     # Водій: запрошення з кабінету перевізника і мобільна сторінка за посиланням

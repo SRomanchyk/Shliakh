@@ -295,6 +295,11 @@ REST_FRAMEWORK = {
 # Комісія платформи, % від фрахту; сплачує замовник понад фрахт (рішення 26.12.2026)
 PLATFORM_COMMISSION_PERCENT = env.str('PLATFORM_COMMISSION_PERCENT', default='3')
 
+# Спори (рішення 29.12.2026, ПС-9): строк відповіді другої сторони; скільки днів сторона може
+# заперечити рішення оператора (мовчання — прийнято). Перевіряє фонова задача trips.tasks.expire_disputes.
+DISPUTE_RESPONSE_DAYS = env.int('DISPUTE_RESPONSE_DAYS', default=3)
+DISPUTE_ACCEPTANCE_DAYS = env.int('DISPUTE_ACCEPTANCE_DAYS', default=5)
+
 # Звідки дозволено надсилати форми й запити з токеном CSRF: адреса кабінетів Next.js.
 CSRF_TRUSTED_ORIGINS = env.list(
     'CSRF_TRUSTED_ORIGINS', default=['http://localhost:3000', 'http://127.0.0.1:3000']

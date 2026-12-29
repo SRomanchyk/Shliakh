@@ -78,6 +78,8 @@ def public_snapshot(trip: Trip) -> dict:
     visible = trip.status in VISIBLE
     positions = list(trip.positions.order_by("at").values_list("lat", "lng")) if visible else []
     eta = estimate_eta(trip) if trip.status == Trip.Status.IN_TRANSIT else trip.eta_unloading_at
+    if trip.incident_since is not None and trip.status in VISIBLE:
+        eta = None  # інцидент: час прибуття призупинено
     return {
         "ttn": trip.ttn_number,
         "status": trip.status,
@@ -92,6 +94,9 @@ def public_snapshot(trip: Trip) -> dict:
                "address": o.unloading_point.address},
         "track": [[float(a), float(b)] for a, b in positions],
         "eta": timezone.localtime(eta).strftime("%d.%m.%Y %H:%M") if eta else None,
+        # Позначка без подробиць (у тексті бувають імена й подробиці ДТП): лише час початку
+        "incident_since": timezone.localtime(trip.incident_since).strftime("%d.%m.%Y %H:%M")
+        if trip.incident_since and trip.status in VISIBLE else None,
         "remaining_km": remaining_km(trip) if visible else None,
         "events": [
             {"at": timezone.localtime(e.at).strftime("%d.%m %H:%M"), "text": text}

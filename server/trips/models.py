@@ -6,6 +6,7 @@
 завантаження вони «заморожуються» в ttn_data, щоб документ більше не змінювався.
 """
 
+import os
 from datetime import timedelta
 from decimal import Decimal
 
@@ -28,7 +29,8 @@ class Trip(models.Model):
         UNLOADING = "unloading", "Розвантаження"
         DELIVERED = "delivered", "Доставлено"
         CANCELLED = "cancelled", "Скасовано"
-        DISPUTE = "dispute", "Спір"
+        # Статусу «Спір» більше немає (рішення 29.12.2026): спір — позначка рейсу (open_disputes),
+        # рейс іде далі своїми кроками. Старі рейси зі статусом «Спір» переведено міграцією 0008.
 
     ACTIVE = [Status.LOADING, Status.IN_TRANSIT, Status.UNLOADING]
 
@@ -80,6 +82,19 @@ class Trip(models.Model):
     ttn_data = models.JSONField("дані ТТН (зафіксовані)", null=True, blank=True, editable=False)
     created_at = models.DateTimeField("створено", auto_now_add=True)
 
+    # Позначки рейсу, що не зупиняють його кроки (рішення 29.12.2026). Рахуються сервісами
+    # (trips.services.refresh_dispute_flag, report_incident/clear_incident), а не вводяться руками.
+    open_disputes = models.PositiveSmallIntegerField("відкритих спорів", default=0, editable=False)
+    disputed_amount = models.DecimalField(
+        "сума вимог у відкритих спорах, грн", max_digits=12, decimal_places=2, default=Decimal("0"),
+        editable=False, help_text="Заморожується лише ця сума, а не весь резерв",
+    )
+    incident_since = models.DateTimeField(
+        "інцидент з", null=True, blank=True, editable=False,
+        help_text="ДТП чи поломка: час прибуття не рахується, доки диспетчер перевізника не зніме позначку",
+    )
+    incident_note = models.CharField("інцидент: що сталося", max_length=300, blank=True, editable=False)
+
     class Meta:
         verbose_name = "рейс (ТТН)"
         verbose_name_plural = "рейси (ТТН)"
@@ -91,6 +106,9 @@ class Trip(models.Model):
         indexes = [
             models.Index(fields=["status"], name="trip_status_idx"),
             models.Index(fields=["date"], name="trip_date_idx"),
+            # фільтр «Зі спором» і лічильник вкладки: рейсів зі спором мало, індекс — лише на них
+            models.Index(fields=["open_disputes"], name="trip_open_disputes_idx",
+                         condition=models.Q(open_disputes__gt=0)),
         ]
 
     def __str__(self):
@@ -103,6 +121,10 @@ class Trip(models.Model):
     @property
     def carrier(self):
         return self.allocation.carrier
+
+    @property
+    def has_incident(self) -> bool:
+        return self.incident_since is not None
 
     @property
     def shortage_t(self):
@@ -237,6 +259,7 @@ class TripEvent(models.Model):
         BREAKDOWN = "breakdown", "⚠ Поломка"
         LOADING_ISSUE = "loading_issue", "Проблема на завантаженні"
         UNLOADING_ISSUE = "unloading_issue", "Проблема на вивантаженні"
+        DISPUTE = "dispute", "Спір"
 
     # Що водій може повідомити кнопкою «Проблема»; «Інцидент» — це «Інше»
     INCIDENT_KINDS = [Kind.ACCIDENT, Kind.BREAKDOWN, Kind.LOADING_ISSUE, Kind.UNLOADING_ISSUE, Kind.INCIDENT]
@@ -248,6 +271,9 @@ class TripEvent(models.Model):
     at = models.DateTimeField("час")
     note = models.CharField("опис", max_length=300, blank=True)
     delay_min = models.PositiveIntegerField("затримка, хв", null=True, blank=True)
+    # ПС-17: простій під час повітряної тривоги рахується як звичайно, але подія позначена — сторони
+    # бачать це в простої й можуть оскаржити через спір.
+    air_alert = models.BooleanField("повітряна тривога", default=False)
     photo = models.FileField("фото", upload_to="trips/photos/%Y/%m/", blank=True)
     lat = models.DecimalField("широта", max_digits=9, decimal_places=6, null=True, blank=True)
     lng = models.DecimalField("довгота", max_digits=9, decimal_places=6, null=True, blank=True)
@@ -276,23 +302,49 @@ class TripEvent(models.Model):
         return f"{self.trip}: {self.get_kind_display()} {self.at:%d.%m %H:%M}"
 
 
+def _days_setting(name: str, default: int) -> int:
+    return int(getattr(settings, name, default))
+
+
+def dispute_response_days() -> int:
+    """Строк відповіді другої сторони на спір, днів (DISPUTE_RESPONSE_DAYS, за замовчуванням 3)."""
+    return _days_setting("DISPUTE_RESPONSE_DAYS", 3)
+
+
+def dispute_acceptance_days() -> int:
+    """Скільки днів сторона може заперечити рішення оператора; мовчання — прийнято
+    (DISPUTE_ACCEPTANCE_DAYS, за замовчуванням 5; ПС-9)."""
+    return _days_setting("DISPUTE_ACCEPTANCE_DAYS", 5)
+
+
 class Dispute(models.Model):
-    """Спір за рейсом (ОП-3). Відкриває учасник рейсу з початку завантаження; рейс переходить у
-    статус «Спір». Оператор платформи розглядає його в адмінці й ухвалює рішення — тоді рейс
-    повертається в той статус, з якого перейшов у спір. Розподіл грошей за рішенням — пізніше."""
+    """Спір за рейсом (ОП-3, docs/exception-processes.md розділ 3).
+
+    Спір — позначка на рейсі, а не його статус: рейс іде далі своїми кроками (рішення 29.12.2026).
+    Перебіг: відкрито (причина, сума вимоги, докази) → друга сторона договору відповідає у строк
+    (згодна — врегульовано; не згодна чи мовчить — до оператора) → оператор ухвалює рекомендаційне
+    рішення → сторони протягом DISPUTE_ACCEPTANCE_DAYS приймають або заперечують; мовчання = прийнято.
+    Сума рахунку на фрахт не змінюється (рішення 28.12.2026); компенсації — окремими документами пізніше.
+    """
 
     class Reason(models.TextChoices):
         SHORTAGE = "shortage", "Недостача"
         DAMAGE = "damage", "Пошкодження вантажу"
-        DELAY = "delay", "Простій або запізнення"
+        IDLE = "idle", "Простій понад норму"
+        LATE = "late", "Запізнення"
+        MISMATCH = "mismatch", "Машина чи водій не відповідають ТТН"
         DOCUMENTS = "documents", "Документи"
         OTHER = "other", "Інше"
 
     class State(models.TextChoices):
-        OPEN = "open", "Відкрито"
-        REVIEW = "review", "Розглядається"
+        OPEN = "open", "Чекає відповіді другої сторони"
+        ESCALATED = "escalated", "Передано оператору"
+        REVIEW = "review", "Розглядає оператор"
+        DECIDED = "decided", "Рішення оператора — чекає прийняття"
+        SETTLED = "settled", "Врегульовано сторонами"
         RESOLVED = "resolved", "Вирішено"
-        REJECTED = "rejected", "Відхилено"
+        REJECTED = "rejected", "Вимогу відхилено"
+        OBJECTED = "objected", "Рішення не прийнято стороною"
 
     class Role(models.TextChoices):
         CUSTOMER = "customer", "Замовник"
@@ -300,7 +352,19 @@ class Dispute(models.Model):
         SHIPPER = "shipper", "Вантажовідправник"
         CONSIGNEE = "consignee", "Вантажоодержувач"
 
-    ACTIVE = [State.OPEN, State.REVIEW]
+    class Response(models.TextChoices):
+        AGREE = "agree", "Згодна з вимогою"
+        DISAGREE = "disagree", "Не згодна"
+
+    class Escalation(models.TextChoices):
+        NO_RESPONSE = "no_response", "Друга сторона не відповіла у строк"
+        DISAGREE = "disagree", "Друга сторона не згодна"
+        MANUAL = "manual", "Сторона передала оператору"
+
+    ACTIVE = [State.OPEN, State.ESCALATED, State.REVIEW, State.DECIDED]
+    WITH_OPERATOR = [State.ESCALATED, State.REVIEW]
+    # Для простою й недостачі сума вимоги, якщо її не вказали, рахується з даних рейсу
+    COMPUTED_REASONS = [Reason.IDLE, Reason.SHORTAGE]
     # Відкрити спір можна з початку завантаження (напр. простій на елеваторі) і до кінця рейсу
     ALLOWED_TRIP_STATUSES = [
         Trip.Status.LOADING, Trip.Status.IN_TRANSIT, Trip.Status.UNLOADING, Trip.Status.DELIVERED,
@@ -317,16 +381,54 @@ class Dispute(models.Model):
     opened_role = models.CharField("роль у рейсі", max_length=10, choices=Role.choices)
     reason = models.CharField("причина", max_length=10, choices=Reason.choices)
     description = models.TextField("опис")
-    state = models.CharField("стан", max_length=10, choices=State.choices, default=State.OPEN)
-    previous_status = models.CharField(
-        "статус рейсу до спору", max_length=12, choices=Trip.Status.choices, editable=False,
+    claim_amount = models.DecimalField(
+        "сума вимоги, грн", max_digits=12, decimal_places=2, null=True, blank=True,
+        validators=[MinValueValidator(Decimal("0"))],
+        help_text="На час спору заморожується лише ця сума. Для простою й недостачі — рахується, якщо не вказано",
     )
+    claim_computed = models.BooleanField("суму пораховано системою", default=False)
+    state = models.CharField("стан", max_length=10, choices=State.choices, default=State.OPEN)
+    response_due_at = models.DateTimeField("відповісти до", null=True, blank=True)
+
+    # Відповідь другої сторони договору
+    response = models.CharField("відповідь другої сторони", max_length=10, choices=Response.choices, blank=True)
+    response_text = models.TextField("пояснення другої сторони", blank=True)
+    responded_company = models.ForeignKey(
+        "companies.Company", on_delete=models.PROTECT, null=True, blank=True, related_name="+",
+        verbose_name="хто відповів (компанія)",
+    )
+    responded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="+", verbose_name="хто відповів",
+    )
+    responded_at = models.DateTimeField("коли відповіли", null=True, blank=True)
+
+    escalated_at = models.DateTimeField("передано оператору", null=True, blank=True)
+    escalation_reason = models.CharField("чому оператору", max_length=12, choices=Escalation.choices, blank=True)
+
+    # Рішення оператора (рекомендаційне, ПС-9)
     resolution = models.TextField("рішення оператора", blank=True)
+    decision_amount = models.DecimalField(
+        "сума за рішенням, грн", max_digits=12, decimal_places=2, null=True, blank=True,
+        validators=[MinValueValidator(Decimal("0"))],
+    )
+    decision_rejects = models.BooleanField("рішення: вимогу відхилити", default=False)
     resolved_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
-        related_name="+", verbose_name="хто вирішив",
+        related_name="+", verbose_name="оператор, що ухвалив рішення",
     )
-    resolved_at = models.DateTimeField("коли вирішено", null=True, blank=True)
+    decided_at = models.DateTimeField("коли ухвалено рішення", null=True, blank=True)
+    acceptance_due_at = models.DateTimeField("заперечити до", null=True, blank=True)
+    customer_accepted_at = models.DateTimeField("замовник прийняв рішення", null=True, blank=True)
+    carrier_accepted_at = models.DateTimeField("перевізник прийняв рішення", null=True, blank=True)
+    objection_text = models.TextField("заперечення", blank=True)
+    objected_company = models.ForeignKey(
+        "companies.Company", on_delete=models.PROTECT, null=True, blank=True, related_name="+",
+        verbose_name="хто заперечив",
+    )
+    objected_at = models.DateTimeField("коли заперечено", null=True, blank=True)
+
+    resolved_at = models.DateTimeField("коли закрито", null=True, blank=True)
     created_at = models.DateTimeField("відкрито", auto_now_add=True)
 
     class Meta:
@@ -334,9 +436,11 @@ class Dispute(models.Model):
         verbose_name_plural = "спори"
         ordering = ["-created_at"]
         constraints = [
+            # Кілька спорів за рейсом можливі (простій на завантаженні, потім недостача), але не два
+            # відкриті з тієї самої причини
             models.UniqueConstraint(
-                fields=["trip"], condition=models.Q(state__in=["open", "review"]),
-                name="one_active_dispute_per_trip",
+                fields=["trip", "reason"], condition=models.Q(state__in=["open", "escalated", "review", "decided"]),
+                name="one_active_dispute_per_reason",
             ),
         ]
 
@@ -346,6 +450,48 @@ class Dispute(models.Model):
     @property
     def is_active(self) -> bool:
         return self.state in self.ACTIVE
+
+    @property
+    def respondent_role(self) -> str:
+        """Друга сторона договору: на вимогу перевізника відповідає замовник, на решту — перевізник."""
+        return self.Role.CUSTOMER if self.opened_role == self.Role.CARRIER else self.Role.CARRIER
+
+    @property
+    def respondent_company(self):
+        return self.trip.order.customer if self.respondent_role == self.Role.CUSTOMER else self.trip.carrier
+
+    @property
+    def frozen_amount(self) -> Decimal:
+        return (self.claim_amount or Decimal("0")) if self.is_active else Decimal("0")
+
+
+class DisputeAttachment(models.Model):
+    """Доказ у спорі: фото, скан акта, лабораторний аналіз. Додають ініціатор і друга сторона.
+    Файл віддає лише захищений маршрут (api:dispute-file) учасникам рейсу."""
+
+    MAX_MB = 10
+
+    dispute = models.ForeignKey(Dispute, on_delete=models.CASCADE, related_name="attachments", verbose_name="спір")
+    file = models.FileField("файл", upload_to="trips/disputes/%Y/%m/")
+    company = models.ForeignKey("companies.Company", on_delete=models.PROTECT, related_name="+",
+                                verbose_name="компанія")
+    uploaded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+",
+        verbose_name="хто додав",
+    )
+    created_at = models.DateTimeField("додано", auto_now_add=True)
+
+    class Meta:
+        verbose_name = "доказ у спорі"
+        verbose_name_plural = "докази у спорах"
+        ordering = ["dispute", "created_at"]
+
+    def __str__(self):
+        return self.filename
+
+    @property
+    def filename(self) -> str:
+        return os.path.basename(self.file.name or "")
 
 
 class Review(models.Model):

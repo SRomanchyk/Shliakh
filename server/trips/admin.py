@@ -56,7 +56,7 @@ class TripEventInline(admin.TabularInline):
 class DisputeInline(admin.TabularInline):
     model = Dispute
     extra = 0
-    fields = ["created_at", "reason", "opened_company", "state", "resolution"]
+    fields = ["created_at", "reason", "opened_company", "claim_amount", "state", "resolution"]
     readonly_fields = fields
     can_delete = False
     show_change_link = True
@@ -70,17 +70,19 @@ class DisputeInline(admin.TabularInline):
 @admin.register(Trip)
 class TripAdmin(admin.ModelAdmin):
     list_display = ["ttn_number", "date", "order_link", "carrier_name", "tractor_plate", "trailer_plate",
-                    "driver", "weights", "status"]
+                    "driver", "weights", "status", "open_disputes", "incident_since"]
     list_filter = ["status", "allocation__carrier", "allocation__order__number"]
     search_fields = ["ttn_number", "tractor__plate", "trailer__plate", "driver__last_name"]
     date_hierarchy = "date"
     autocomplete_fields = ["allocation", "tractor", "trailer", "driver"]
     readonly_fields = ["ttn_number", "status", "ttn_view", "tracking_view", "arrived_loading_at", "departed_loading_at",
-                       "arrived_unloading_at", "delivered_at"]
+                       "arrived_unloading_at", "delivered_at", "open_disputes", "disputed_amount", "incident_since",
+                       "incident_note"]
     inlines = [TripEventInline, DisputeInline]
     actions = ["act_arrive_loading", "act_load", "act_arrive_unloading", "act_deliver", "act_share"]
     fieldsets = [
         (None, {"fields": [("ttn_number", "status"), "allocation", "date"]}),
+        ("Позначки", {"fields": [("open_disputes", "disputed_amount"), ("incident_since", "incident_note")]}),
         ("Зчіпка й водій", {"fields": ["tractor", "trailer", "driver"]}),
         ("Вага", {"fields": [("planned_t", "loaded_t", "loading_ticket"), ("unloaded_t", "unloading_ticket")]}),
         ("Час", {"fields": [("arrived_loading_at", "departed_loading_at"), "eta_unloading_at",
@@ -171,8 +173,8 @@ class TripAdmin(admin.ModelAdmin):
 
 @admin.register(TripEvent)
 class TripEventAdmin(admin.ModelAdmin):
-    list_display = ["trip", "at", "kind", "status", "note", "delay_min"]
-    list_filter = ["kind", "status"]
+    list_display = ["trip", "at", "kind", "status", "note", "delay_min", "air_alert"]
+    list_filter = ["kind", "status", "air_alert"]
     search_fields = ["trip__ttn_number", "note"]
     autocomplete_fields = ["trip"]
 
@@ -180,16 +182,16 @@ class TripEventAdmin(admin.ModelAdmin):
 # --- Спори (ОП-3) ----------------------------------------------------------------------------
 
 class DisputeStateFilter(admin.SimpleListFilter):
-    """Черга спорів: за замовчуванням — ті, що чекають рішення (відкриті й у розгляді)."""
+    """Черга спорів: за замовчуванням — ті, що чекають оператора (передані й у розгляді)."""
 
     title = "стан"
     parameter_name = "state"
 
     def lookups(self, request, model_admin):
-        return [("active", "Чекають рішення"), *Dispute.State.choices, ("all", "Усі")]
+        return [("operator", "Чекають оператора"), ("active", "Усі відкриті"), *Dispute.State.choices, ("all", "Усі")]
 
     def choices(self, changelist):
-        value = self.value() or "active"
+        value = self.value() or "operator"
         for lookup, title in self.lookup_choices:
             yield {
                 "selected": value == lookup,
@@ -198,7 +200,9 @@ class DisputeStateFilter(admin.SimpleListFilter):
             }
 
     def queryset(self, request, queryset):
-        value = self.value() or "active"
+        value = self.value() or "operator"
+        if value == "operator":
+            return queryset.filter(state__in=Dispute.WITH_OPERATOR)
         if value == "active":
             return queryset.filter(state__in=Dispute.ACTIVE)
         if value in Dispute.State.values:
@@ -209,8 +213,8 @@ class DisputeStateFilter(admin.SimpleListFilter):
 DECISIONS = [
     ("", "— не змінювати —"),
     ("review", "Взяти в розгляд"),
-    ("resolved", "Вирішити (рейс повернеться в попередній статус)"),
-    ("rejected", "Відхилити (рейс повернеться в попередній статус)"),
+    ("resolved", "Задовольнити вимогу (рішення рекомендаційне)"),
+    ("rejected", "Відхилити вимогу (рішення рекомендаційне)"),
 ]
 
 
@@ -219,15 +223,15 @@ class DisputeForm(forms.ModelForm):
 
     class Meta:
         model = Dispute
-        fields = ["resolution"]
+        fields = ["resolution", "decision_amount"]
 
     def clean(self):
         data = super().clean()
         decision = data.get("decision")
         if decision in ("resolved", "rejected") and not (data.get("resolution") or "").strip():
             self.add_error("resolution", "Напишіть текст рішення: його побачать усі учасники рейсу.")
-        if decision == "review" and self.instance.state != Dispute.State.OPEN:
-            self.add_error("decision", "У розгляд можна взяти лише відкритий спір.")
+        if decision == "review" and self.instance.state not in (Dispute.State.OPEN, Dispute.State.ESCALATED):
+            self.add_error("decision", "У розгляд можна взяти спір, що чекає відповіді або переданий оператору.")
         return data
 
 
@@ -235,16 +239,23 @@ def _dt(value):
     return localtime(value).strftime("%d.%m.%Y %H:%M") if value else "—"
 
 
+def _uah(value):
+    return f"{num(value)} грн" if value is not None else "—"
+
+
 @admin.register(Dispute)
 class DisputeAdmin(admin.ModelAdmin):
     form = DisputeForm
-    list_display = ["created_at", "trip", "reason", "opened_company", "opened_role", "state", "previous_status"]
+    list_display = ["created_at", "trip", "reason", "opened_company", "opened_role", "claim_amount", "state",
+                    "deadline"]
     list_filter = [DisputeStateFilter, "reason"]
     search_fields = ["trip__ttn_number", "description", "opened_company__name"]
     list_select_related = ["trip", "opened_company"]
-    info_fields = ["trip_link", "state", "reason", "description", "opened_company", "opened_role", "opened_by",
-                   "created_at", "previous_status", "participants", "weights_view", "damage_view", "photos_view",
-                   "signatures_view", "track_view", "events_view", "resolved_by", "resolved_at"]
+    info_fields = ["trip_link", "state", "reason", "description", "claim_view", "opened_company", "opened_role",
+                   "opened_by", "created_at", "response_due_at", "response_view", "escalation_view",
+                   "attachments_view", "participants", "weights_view", "idle_view", "damage_view", "photos_view",
+                   "signatures_view", "track_view", "events_view", "resolved_by", "decided_at", "acceptance_view",
+                   "resolved_at"]
 
     def has_add_permission(self, request):
         return False  # спір відкриває учасник рейсу з кабінету
@@ -253,20 +264,26 @@ class DisputeAdmin(admin.ModelAdmin):
         return False
 
     def get_readonly_fields(self, request, obj=None):
-        if obj and not obj.is_active:
-            return self.info_fields + ["resolution"]
+        if obj and obj.state not in (Dispute.State.OPEN, Dispute.State.ESCALATED, Dispute.State.REVIEW):
+            return self.info_fields + ["resolution", "decision_amount"]
         return self.info_fields
 
     def get_fieldsets(self, request, obj=None):
-        decision = ["resolution"] if obj and not obj.is_active else ["decision", "resolution"]
+        open_for_decision = obj and obj.state in (Dispute.State.OPEN, Dispute.State.ESCALATED, Dispute.State.REVIEW)
+        decision = ["decision", "resolution", "decision_amount"] if open_for_decision else ["resolution",
+                                                                                              "decision_amount"]
         return [
-            ("Спір", {"fields": ["trip_link", ("state", "reason"), "description",
-                                 ("opened_company", "opened_role", "opened_by"), ("created_at", "previous_status")]}),
-            ("Дані рейсу", {"fields": ["participants", "weights_view", "damage_view", "photos_view",
+            ("Спір", {"fields": ["trip_link", ("state", "reason"), "description", "claim_view",
+                                 ("opened_company", "opened_role", "opened_by"), ("created_at", "response_due_at"),
+                                 "response_view", "escalation_view", "attachments_view"]}),
+            ("Дані рейсу", {"fields": ["participants", "weights_view", "idle_view", "damage_view", "photos_view",
                                        "signatures_view", "track_view", "events_view"]}),
-            ("Рішення оператора", {"fields": decision + ["resolved_by", "resolved_at"],
-                                   "description": "Рішення бачать усі учасники рейсу. Розподіл грошей за "
-                                                  "рішенням — пізніше; поки за спором резерв заморожено."}),
+            ("Рішення оператора", {"fields": decision + ["resolved_by", "decided_at", "acceptance_view",
+                                                         "resolved_at"],
+                                   "description": "Рішення рекомендаційне: сторони мають кілька днів, щоб заперечити "
+                                                  "(налаштування DISPUTE_ACCEPTANCE_DAYS), мовчання — прийнято. "
+                                                  "Сума рахунку на фрахт не змінюється; компенсація — окремими "
+                                                  "документами. На час спору заморожено лише суму вимоги."}),
         ]
 
     def save_model(self, request, obj, form, change):
@@ -274,14 +291,68 @@ class DisputeAdmin(admin.ModelAdmin):
         try:
             if decision == "review":
                 services.take_dispute(obj, request.user)
-                Dispute.objects.filter(pk=obj.pk).update(resolution=obj.resolution)
+                Dispute.objects.filter(pk=obj.pk).update(resolution=obj.resolution,
+                                                         decision_amount=obj.decision_amount)
             elif decision in ("resolved", "rejected"):
-                services.resolve_dispute(obj, obj.resolution, request.user, reject=decision == "rejected")
+                services.resolve_dispute(obj, obj.resolution, request.user, reject=decision == "rejected",
+                                         amount=obj.decision_amount)
             else:
                 super().save_model(request, obj, form, change)  # чернетка тексту рішення
         except ValidationError as e:
             self.message_user(request, " ".join(e.messages), messages.ERROR)
         obj.refresh_from_db()
+
+    @admin.display(description="строк")
+    def deadline(self, obj):
+        if obj.state == Dispute.State.OPEN:
+            return f"відповідь до {_dt(obj.response_due_at)}"
+        if obj.state == Dispute.State.DECIDED:
+            return f"заперечити до {_dt(obj.acceptance_due_at)}"
+        return "—"
+
+    @admin.display(description="сума вимоги (заморожено)")
+    def claim_view(self, obj):
+        if obj.claim_amount is None:
+            return "Не вказано — резерв не заморожено"
+        return _uah(obj.claim_amount) + (" (пораховано системою)" if obj.claim_computed else "")
+
+    @admin.display(description="відповідь другої сторони")
+    def response_view(self, obj):
+        if not obj.response:
+            return f"Чекаємо: {Dispute.Role(obj.respondent_role).label.lower()} {obj.respondent_company}"
+        return format_html("{} · {} · {}: {}", _dt(obj.responded_at), obj.responded_company,
+                           obj.get_response_display(), obj.response_text or "—")
+
+    @admin.display(description="передано оператору")
+    def escalation_view(self, obj):
+        if not obj.escalated_at:
+            return "—"
+        return f"{_dt(obj.escalated_at)}: {obj.get_escalation_reason_display() or '—'}"
+
+    @admin.display(description="докази сторін")
+    def attachments_view(self, obj):
+        files = list(obj.attachments.select_related("company"))
+        if not files:
+            return "Файлів немає"
+        return format_html_join(mark_safe("<br>"), '<a href="{}" target="_blank">{}</a> · {} · {}',
+                                ((f.file.url, f.filename, f.company, _dt(f.created_at)) for f in files))
+
+    @admin.display(description="простій")
+    def idle_view(self, obj):
+        idle = services.idle_time(obj.trip, with_alerts=True)
+        alert = " · під час стоянки була повітряна тривога" if idle["air_alert"] else ""
+        return f"Понад норму {num(idle['over_hours'])} год, {_uah(idle['amount'])}{alert}"
+
+    @admin.display(description="прийняття рішення")
+    def acceptance_view(self, obj):
+        if not obj.decided_at:
+            return "—"
+        parts = [f"заперечити до {_dt(obj.acceptance_due_at)}",
+                 f"замовник: {_dt(obj.customer_accepted_at) if obj.customer_accepted_at else 'не прийняв'}",
+                 f"перевізник: {_dt(obj.carrier_accepted_at) if obj.carrier_accepted_at else 'не прийняв'}"]
+        if obj.objected_at:
+            parts.append(f"заперечив {obj.objected_company} {_dt(obj.objected_at)}: {obj.objection_text}")
+        return " · ".join(parts)
 
     # --- дані рейсу для розгляду ---
     @admin.display(description="рейс")

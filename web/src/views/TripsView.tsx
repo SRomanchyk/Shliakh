@@ -7,13 +7,18 @@ import { type Page, useDebounced, usePagedList, withParams } from "@/lib/api";
 import { useSession } from "@/lib/session";
 import type { Company, Trip } from "@/lib/types";
 
+/** Вкладки: статуси рейсу або позначка (flag). Спір — позначка, а не статус (рішення 29.12.2026):
+ *  рейс зі спором видно і в своїй вкладці за статусом, і у вкладці «Зі спором». */
+type Filter = { label: string; statuses: readonly string[] | null; flag?: "dispute" | "incident" };
 const FILTERS = {
   active: { label: "У роботі", statuses: ["loading", "in_transit", "unloading"] },
   planned: { label: "Заплановані", statuses: ["planned"] },
   delivered: { label: "Доставлені", statuses: ["delivered"] },
-  problems: { label: "Скасовані й спори", statuses: ["cancelled", "dispute"] },
+  disputes: { label: "Зі спором", statuses: null, flag: "dispute" },
+  incidents: { label: "Інциденти", statuses: null, flag: "incident" },
+  cancelled: { label: "Скасовані", statuses: ["cancelled"] },
   all: { label: "Усі", statuses: null },
-} as const;
+} satisfies Record<string, Filter>;
 type FilterKey = keyof typeof FILTERS;
 
 function title(c: Company): string {
@@ -22,13 +27,15 @@ function title(c: Company): string {
   return c.is_shipper ? "Машини на завантаження" : "Машини, що їдуть до мене";
 }
 
-type Counts = { status_counts: Record<string, number> };
+type Counts = { status_counts: Record<string, number>; flag_counts?: { dispute: number; incident: number } };
 
 /** Скільки рейсів у вкладці — з лічильників сервера (по всіх рейсах пошуку, а не лише завантажених). */
-function tabCount(counts: Record<string, number> | undefined, k: FilterKey): number | null {
-  if (!counts) return null;
-  const s = FILTERS[k].statuses as readonly string[] | null;
-  return Object.entries(counts).reduce((sum, [code, n]) => (!s || s.includes(code) ? sum + n : sum), 0);
+function tabCount(data: Counts | undefined, k: FilterKey): number | null {
+  if (!data) return null;
+  const f: Filter = FILTERS[k];
+  if (f.flag) return data.flag_counts?.[f.flag] ?? null;
+  const s = f.statuses;
+  return Object.entries(data.status_counts).reduce((sum, [code, n]) => (!s || s.includes(code) ? sum + n : sum), 0);
 }
 
 /** Р-3 (перевізник), В-2 (відправник), О-2 (одержувач); замовник бачить усі рейси своїх замовлень.
@@ -39,17 +46,20 @@ export default function TripsView() {
   const [query, setQuery] = useState("");
   const [range, setRange] = useState({ from: "", to: "" });
   const q = useDebounced(query.trim());
-  const statuses = FILTERS[filter].statuses as readonly string[] | null;
+  const current: Filter = FILTERS[filter];
+  const statuses = current.statuses;
+  const flags = { dispute: current.flag === "dispute" ? 1 : null, incident: current.flag === "incident" ? 1 : null };
   // Активні — спершу ті, що прибувають раніше; решта — найновіші вгорі.
   const path = withParams("trips", {
     status: statuses?.join(","),
     q,
     date_from: range.from,
     date_to: range.to,
+    ...flags,
     sort: filter === "active" ? "eta" : null,
   });
   const list = usePagedList<Trip, Page<Trip, Counts>>(path);
-  const counts = list.data?.status_counts;
+  const counts = list.data ?? undefined;
 
   return (
     <>
@@ -67,7 +77,7 @@ export default function TripsView() {
         <a
           className="btn-secondary whitespace-nowrap"
           download
-          href={withParams("/api/reports/trips/", { status: statuses?.join(","), q, date_from: range.from, date_to: range.to })}
+          href={withParams("/api/reports/trips/", { status: statuses?.join(","), q, date_from: range.from, date_to: range.to, ...flags })}
         >
           Вивантажити в Excel (CSV)
         </a>

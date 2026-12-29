@@ -355,7 +355,7 @@ class TripEventSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = TripEvent
-        fields = ["id", "kind", "kind_display", "status", "at", "note", "delay_min", "has_photo"]
+        fields = ["id", "kind", "kind_display", "status", "at", "note", "delay_min", "has_photo", "air_alert"]
 
     def get_has_photo(self, obj) -> bool:
         # Сам файл віддає лише захищений маршрут api:trip-event-photo.
@@ -363,23 +363,89 @@ class TripEventSerializer(serializers.ModelSerializer):
 
 
 class DisputeSerializer(serializers.ModelSerializer):
-    """Спір бачать усі учасники рейсу. Хто саме відкрив — лише компанія й роль;
-    чернетку рішення оператора не показуємо, доки рішення не ухвалено."""
+    """Спір бачать усі учасники рейсу. Хто саме відкрив — лише компанія й роль; чернетку рішення
+    оператора не показуємо, доки рішення не ухвалено. Суми (вимога, рішення) — тим, хто бачить ціну
+    фрахту (замовник і перевізник, посади з доступом до сум), і компанії, що вимогу заявила. can_* — що може поточний користувач."""
 
     reason_display = serializers.CharField(source="get_reason_display")
     state_display = serializers.CharField(source="get_state_display")
     opened_role_display = serializers.CharField(source="get_opened_role_display")
     opened_company = CompanyBriefSerializer()
+    respondent_role = serializers.CharField(read_only=True)
+    respondent_company = serializers.SerializerMethodField()
+    response_display = serializers.CharField(source="get_response_display")
+    escalation_reason_display = serializers.CharField(source="get_escalation_reason_display")
+    responded_company = serializers.SerializerMethodField()
+    objected_company = serializers.SerializerMethodField()
     resolution = serializers.SerializerMethodField()
+    claim_amount = serializers.SerializerMethodField()
+    decision_amount = serializers.SerializerMethodField()
+    is_active = serializers.BooleanField(read_only=True)
+    attachments = serializers.SerializerMethodField()
+    actions = serializers.SerializerMethodField()
+
+    def _roles(self, obj) -> set:
+        from .actions import trip_roles  # тут, щоб не було циклічного імпорту
+        cache = self.context.setdefault("_dispute_roles", {})
+        if obj.trip_id not in cache:
+            cache[obj.trip_id] = trip_roles(_user(self.context), obj.trip)
+        return cache[obj.trip_id]
+
+    def _sees_amounts(self, obj) -> bool:
+        user = _user(self.context)
+        if obj.opened_company_id in access.company_ids(user):
+            return True
+        return access.sees_freight_price(user, obj.trip.order, obj.trip.allocation)
+
+    def get_respondent_company(self, obj):
+        return CompanyBriefSerializer(obj.respondent_company).data
+
+    def get_responded_company(self, obj):
+        return str(obj.responded_company) if obj.responded_company_id else None
+
+    def get_objected_company(self, obj):
+        return str(obj.objected_company) if obj.objected_company_id else None
 
     def get_resolution(self, obj):
-        return "" if obj.is_active else obj.resolution
+        return obj.resolution if obj.decided_at else ""
+
+    def get_claim_amount(self, obj):
+        return obj.claim_amount if self._sees_amounts(obj) else None
+
+    def get_decision_amount(self, obj):
+        return obj.decision_amount if obj.decided_at and self._sees_amounts(obj) else None
+
+    def get_attachments(self, obj):
+        return [{"id": a.id, "name": a.filename, "company": str(a.company), "created_at": a.created_at,
+                 "url": f"/api/dispute-files/{a.id}/"} for a in obj.attachments.all()]
+
+    def get_actions(self, obj):
+        user = _user(self.context)
+        roles = self._roles(obj)
+        writable = access.can(user, perm.TRIPS) and access.blocked_company(user) is None
+        money_ok = access.sees_money(user) or not (obj.claim_amount or obj.decision_amount)
+        S = Dispute.State
+        contract = roles & {access.CUSTOMER, access.CARRIER}
+        accepted = {access.CUSTOMER: obj.customer_accepted_at, access.CARRIER: obj.carrier_accepted_at}
+        return {
+            "respond": writable and money_ok and obj.state == S.OPEN and obj.respondent_role in roles,
+            "escalate": writable and obj.state == S.OPEN and bool(contract | (roles & {obj.opened_role})),
+            "accept": writable and money_ok and obj.state == S.DECIDED
+            and any(not accepted[r] for r in contract),
+            "object": writable and money_ok and obj.state == S.DECIDED and bool(contract),
+        }
 
     class Meta:
         model = Dispute
         fields = [
-            "id", "reason", "reason_display", "description", "state", "state_display",
-            "opened_role", "opened_role_display", "opened_company", "created_at", "resolution", "resolved_at",
+            "id", "reason", "reason_display", "description", "state", "state_display", "is_active",
+            "opened_role", "opened_role_display", "opened_company", "created_at",
+            "claim_amount", "claim_computed", "response_due_at",
+            "respondent_role", "respondent_company", "response", "response_display", "response_text",
+            "responded_company", "responded_at", "escalated_at", "escalation_reason", "escalation_reason_display",
+            "resolution", "decision_amount", "decision_rejects", "decided_at", "acceptance_due_at",
+            "customer_accepted_at", "carrier_accepted_at", "objection_text", "objected_company", "objected_at",
+            "resolved_at", "attachments", "actions",
         ]
 
 
@@ -428,7 +494,18 @@ class TripListSerializer(serializers.ModelSerializer):
         p = self._last_position(obj)
         return {"lat": p.lat, "lng": p.lng, "at": p.at} if p else None
 
+    disputes_open = serializers.IntegerField(source="open_disputes", read_only=True)
+    incident = serializers.SerializerMethodField()
+
+    def get_incident(self, obj):
+        """Позначка «Інцидент» (ДТП, поломка): поки вона стоїть, час прибуття не рахується."""
+        if obj.incident_since is None or obj.status in (Trip.Status.DELIVERED, Trip.Status.CANCELLED):
+            return None
+        return {"since": obj.incident_since, "note": obj.incident_note}
+
     def get_eta(self, obj):
+        if obj.incident_since is not None:
+            return None  # інцидент: ETA призупинено, показуємо «інцидент з …»
         if obj.status == Trip.Status.IN_TRANSIT:
             p = self._last_position(obj)
             return estimate_eta(obj, p) if p else obj.eta_unloading_at
@@ -440,7 +517,7 @@ class TripListSerializer(serializers.ModelSerializer):
             "id", "ttn_number", "seq", "date", "status", "status_display", "order", "carrier",
             "tractor", "trailer", "driver", "planned_t", "loaded_t", "unloaded_t",
             "arrived_loading_at", "departed_loading_at", "arrived_unloading_at", "delivered_at",
-            "position", "eta",
+            "position", "eta", "disputes_open", "incident",
         ]
 
 
@@ -453,15 +530,39 @@ class TripDetailSerializer(TripListSerializer):
     shortage_t = serializers.DecimalField(max_digits=10, decimal_places=3, read_only=True)
     route = serializers.SerializerMethodField()
     my_roles = serializers.SerializerMethodField()
-    disputes = DisputeSerializer(many=True, read_only=True)
+    disputes = serializers.SerializerMethodField()
     can_open_dispute = serializers.SerializerMethodField()
+    dispute_reasons = serializers.SerializerMethodField()
+    disputed_amount = serializers.SerializerMethodField()
+    can_clear_incident = serializers.SerializerMethodField()
+
+    def get_disputes(self, obj):
+        items = obj.disputes.select_related("opened_company", "responded_company", "objected_company") \
+            .prefetch_related("attachments__company")
+        return DisputeSerializer(items, many=True, context=self.context).data
+
+    def get_dispute_reasons(self, obj):
+        """Причини, з яких можна відкрити новий спір: з тієї самої причини двох відкритих не буває."""
+        busy = {d.reason for d in obj.disputes.all() if d.is_active}
+        return [{"value": v, "label": label} for v, label in Dispute.Reason.choices if v not in busy]
+
+    def get_disputed_amount(self, obj):
+        """Заморожено за відкритими спорами (сума вимог) — лише тим, хто бачить ціну фрахту."""
+        if not obj.open_disputes or not access.sees_freight_price(_user(self.context), obj.order, obj.allocation):
+            return None
+        return obj.disputed_amount
+
+    def get_can_clear_incident(self, obj):
+        user = _user(self.context)
+        return (obj.incident_since is not None and access.CARRIER in set(self.get_my_roles(obj))
+                and access.can(user, perm.TRIPS) and access.blocked_company(user) is None)
     insurance = serializers.SerializerMethodField()
     idle = serializers.SerializerMethodField()
 
     def get_idle(self, obj):
         """Простої на завантаженні й вивантаженні. Години бачать усі учасники рейсу; ставку й суму —
         лише ті, хто бачить ціну фрахту (замовник і перевізник рейсу)."""
-        data = idle_time(obj)
+        data = idle_time(obj, with_alerts=True)
         if not access.sees_freight_price(_user(self.context), obj.order, obj.allocation):
             data["amount"] = None
             for key in ("loading", "unloading"):
@@ -482,7 +583,7 @@ class TripDetailSerializer(TripListSerializer):
         return (
             obj.status in Dispute.ALLOWED_TRIP_STATUSES
             and bool(self.get_my_roles(obj))
-            and not any(d.is_active for d in obj.disputes.all())
+            and bool(self.get_dispute_reasons(obj))
             and access.can(_user(self.context), perm.TRIPS)
         )
 
@@ -513,7 +614,7 @@ class TripDetailSerializer(TripListSerializer):
             "loading_ticket", "unloading_ticket", "shortage_t", "ttn", "ttn_fixed", "events",
             "track", "remaining_km", "route", "my_roles", "damage_note",
             "signed_shipper_at", "signed_driver_at", "signed_consignee_at", "disputes", "can_open_dispute",
-            "insurance", "idle",
+            "dispute_reasons", "disputed_amount", "can_clear_incident", "insurance", "idle",
         ]
 
 

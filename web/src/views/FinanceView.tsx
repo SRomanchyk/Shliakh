@@ -28,6 +28,8 @@ type Row = {
   idle_final: boolean;
   status: "awaiting" | "reserved" | "paid" | "refund" | "dispute";
   status_display: string;
+  /** Спір: заморожено лише суму вимог (не весь резерв). */
+  frozen?: number;
   reserved_at: string | null;
   paid_at: string | null;
   // лише замовнику

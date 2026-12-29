@@ -30,8 +30,12 @@ const TONE: Record<string, string> = {
   refund: "bg-neutral-200 text-neutral-700",
   // спори (rejected — як у пропозицій)
   open: "bg-red-100 text-red-800",
+  escalated: "bg-red-100 text-red-800",
   review: "bg-amber-100 text-amber-900",
+  decided: "bg-amber-100 text-amber-900",
+  settled: "bg-emerald-100 text-emerald-900",
   resolved: "bg-emerald-100 text-emerald-900",
+  objected: "bg-neutral-200 text-neutral-700",
   // документи компанії
   approved: "bg-emerald-100 text-emerald-900",
   expired: "bg-red-100 text-red-800",

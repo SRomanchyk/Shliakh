@@ -48,7 +48,9 @@ def _row(trip: Trip, as_customer: bool) -> dict:
         "idle_hours": a["idle_hours"],
         "idle_final": a["idle_final"],
         "status": code,
-        "status_display": billing.STATUS_DISPLAY[code],
+        "status_display": billing.status_display(trip, code),
+        "frozen": billing.frozen(trip),  # спір: заморожено лише суму вимог, а не весь резерв (ПС-8)
+        "disputes_open": trip.open_disputes,
         "reserved_at": payment.reserved_at if payment else None,
         "paid_at": paid_at,
     }
@@ -86,6 +88,7 @@ def _section(request, trips, as_customer: bool):
         if code == billing.NOT_NEEDED:
             continue
         a = billing.amounts(t)
+        a["frozen"] = billing.frozen(t)
         if as_customer:
             payment = billing.payment_of(t)
             a["reserved_amount"] = payment.reserved_amount if payment else None
@@ -97,7 +100,8 @@ def _section(request, trips, as_customer: bool):
     if as_customer:
         totals = {
             "awaiting": _sum(items, "total", {billing.AWAITING}),
-            "reserved": _sum(items, "reserved_amount", {billing.RESERVED, billing.DISPUTE}),  # спір: заморожено
+            "reserved": _sum(items, "reserved_amount", {billing.RESERVED, billing.DISPUTE}),
+            "frozen": _sum(items, "frozen", {billing.DISPUTE}),  # з резерву — лише суми вимог у спорах
             "paid": _sum(items, "total", {billing.PAID}),
             "commission": _sum(items, "commission", {billing.RESERVED, billing.DISPUTE, billing.PAID}),
             "idle": _sum(items, "idle", LIVE),
@@ -106,6 +110,7 @@ def _section(request, trips, as_customer: bool):
         totals = {
             "awaiting": _sum(items, "freight", {billing.AWAITING}),
             "reserved": _sum(items, "freight", {billing.RESERVED, billing.DISPUTE}),
+            "frozen": _sum(items, "frozen", {billing.DISPUTE}),
             "paid": _sum(items, "freight", {billing.PAID}),
             "idle": _sum(items, "idle", LIVE),
         }

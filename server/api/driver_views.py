@@ -134,6 +134,8 @@ def _point(p):
 def _trip(t: Trip) -> dict:
     o = t.order
     eta = estimate_eta(t) if t.status == Trip.Status.IN_TRANSIT else t.eta_unloading_at
+    if t.incident_since is not None:
+        eta = None  # інцидент (ДТП, поломка): час прибуття не рахується, доки диспетчер не зніме позначку
     return {
         "id": t.id, "ttn_number": t.ttn_number, "date": t.date, "status": t.status,
         "status_display": t.get_status_display(), "cargo": o.cargo_name, "planned_t": t.planned_t,
@@ -142,6 +144,7 @@ def _trip(t: Trip) -> dict:
         "to": _point(o.unloading_point), "eta": eta, "distance_km": o.distance_km,
         "customer": str(o.customer), "consignee": str(o.consignee),
         "signed_driver_at": t.signed_driver_at, "ttn_fixed": t.ttn_data is not None,
+        "incident_since": t.incident_since,
     }
 
 
@@ -213,6 +216,11 @@ def _not_before_last_status(trip: Trip, at):
     return max(at, last) if last else at
 
 
+def _flag(data, key) -> bool:
+    """Позначка з форми чи JSON: true/1/on/так (ПС-17: «повітряна тривога»)."""
+    return str(data.get(key) or "").strip().lower() in ("1", "true", "on", "yes", "так")
+
+
 def _do_step(trip: Trip, step: str, data, files, at, cid: str):
     if step in STATUS_STEPS:
         at = _not_before_last_status(trip, at)
@@ -240,14 +248,15 @@ def _do_step(trip: Trip, step: str, data, files, at, cid: str):
         if not 5 <= minutes <= 24 * 60:
             raise ValidationError("Затримка — від 5 хвилин до доби.")
         reason = (data.get("reason") or "").strip()[:200] or "Затримка"
-        trip_services.report_delay(trip, minutes, reason, at=at, client_id=cid)
+        trip_services.report_delay(trip, minutes, reason, at=at, client_id=cid, air_alert=_flag(data, "air_alert"))
         notify.delay(trip, minutes, reason)
     elif step == "incident":
         photo = files.get("photo")
         if photo:
             _check_photo(photo)
         event = trip_services.report_incident(trip, str(data.get("kind") or ""), (data.get("note") or "")[:300],
-                                              photo=photo, at=at, client_id=cid)
+                                              photo=photo, at=at, client_id=cid,
+                                              air_alert=_flag(data, "air_alert"))
         notify.incident(event)
     elif step == "position":
         try:

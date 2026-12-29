@@ -6,15 +6,6 @@ import { ROLE_HINTS, useAccess } from "@/lib/session";
 import { useAction } from "@/lib/useAction";
 import type { TripDetail } from "@/lib/types";
 
-/** Причини спору — як Dispute.Reason на сервері (server/trips/models.py). */
-const DISPUTE_REASONS: [string, string][] = [
-  ["shortage", "Недостача"],
-  ["damage", "Пошкодження вантажу"],
-  ["delay", "Простій або запізнення"],
-  ["documents", "Документи"],
-  ["other", "Інше"],
-];
-
 const ROLE_LABELS: Record<string, string> = {
   customer: "Замовник",
   carrier: "Перевізник",
@@ -25,7 +16,7 @@ const ROLE_LABELS: Record<string, string> = {
 /** В-3 / О-3. Що може зробити з рейсом саме ця сторона: відвантаження, приймання, підпис е-ТТН, спір (ОП-3). */
 export default function TripActions({ t, onDone }: { t: TripDetail; onDone: () => void }) {
   const { run, busy, error } = useAction(onDone);
-  const { canWrite, writeHint: blockedHint, can } = useAccess();
+  const { canWrite, writeHint: blockedHint, can, seesMoney } = useAccess();
   // Кроки рейсу, приймання й спір — керівник, логіст, диспетчер (docs/roles-draft.md); бухгалтер — лише перегляд
   const writeHint = blockedHint ?? (can("trips") ? null : ROLE_HINTS.trips);
   const [weight, setWeight] = useState("");
@@ -35,6 +26,8 @@ export default function TripActions({ t, onDone }: { t: TripDetail; onDone: () =
   const [reason, setReason] = useState("");
   const [description, setDescription] = useState("");
   const [disputeRole, setDisputeRole] = useState<string>(t.my_roles[0] ?? "");
+  const [claim, setClaim] = useState("");
+  const [files, setFiles] = useState<FileList | null>(null);
   const roles = new Set(t.my_roles);
   const atLoading = roles.has("shipper") || roles.has("carrier");
   const atUnloading = roles.has("consignee") || roles.has("carrier");
@@ -105,7 +98,14 @@ export default function TripActions({ t, onDone }: { t: TripDetail; onDone: () =
           className="flex flex-col gap-2 border-t border-line pt-3"
           onSubmit={(e) => {
             e.preventDefault();
-            run(`trips/${t.id}/dispute`, { reason, description, role: disputeRole });
+            // FormData: разом із текстом ідуть файли-докази (фото, скани)
+            const body = new FormData();
+            body.append("reason", reason);
+            body.append("description", description);
+            body.append("role", disputeRole);
+            if (claim.trim()) body.append("claim_amount", claim.trim());
+            Array.from(files ?? []).forEach((f) => body.append("files", f));
+            run(`trips/${t.id}/dispute`, body).then((ok) => ok && setDisputeOpen(false));
           }}
         >
           <div className="text-[12px] font-semibold text-red-800">Відкрити спір</div>
@@ -121,14 +121,27 @@ export default function TripActions({ t, onDone }: { t: TripDetail; onDone: () =
             <span className="label">Причина</span>
             <select className="field" required value={reason} onChange={(e) => setReason(e.target.value)}>
               <option value="">— оберіть —</option>
-              {DISPUTE_REASONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+              {t.dispute_reasons.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
             </select>
           </label>
           <label className="flex flex-col gap-0.5">
             <span className="label">Що сталося</span>
             <textarea className="field h-16 py-1" required minLength={5} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Напр. недостача 0,4 т понад норму, талон В-0006" />
           </label>
-          <p className="text-[11px] text-quiet">Рейс перейде в статус «Спір», резерв оплати заморозиться до рішення оператора платформи.</p>
+          {seesMoney && (
+            <label className="flex flex-col gap-0.5">
+              <span className="label">Сума вимоги, грн{reason === "idle" || reason === "shortage" ? " (порожньо — порахує система)" : " (якщо є)"}</span>
+              <input className="field text-right" inputMode="decimal" value={claim} onChange={(e) => setClaim(e.target.value)} placeholder="напр. 1900" />
+            </label>
+          )}
+          <label className="flex flex-col gap-0.5">
+            <span className="label">Докази: фото, скани, до 10 файлів</span>
+            <input type="file" multiple accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt" onChange={(e) => setFiles(e.target.files)} />
+          </label>
+          <p className="text-[11px] text-quiet">
+            Рейс не зупиняється. Друга сторона договору має відповісти протягом 3 діб, інакше спір перейде до оператора.
+            На час спору заморожується лише сума вимоги.
+          </p>
           <div className="flex gap-2">
             <button className="btn justify-center" disabled={busy}>Відкрити спір</button>
             <button type="button" className="btn-secondary justify-center" onClick={() => setDisputeOpen(false)}>Скасувати</button>

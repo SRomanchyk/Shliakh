@@ -180,7 +180,12 @@ export type Trip = {
   arrived_unloading_at: string | null;
   delivered_at: string | null;
   position: { lat: number; lng: number; at: string } | null;
+  /** null, поки стоїть позначка «Інцидент»: час прибуття призупинено. */
   eta: string | null;
+  /** Позначка «спір»: скільки відкритих спорів (рейс іде далі своїми кроками). */
+  disputes_open: number;
+  /** Позначка «Інцидент» (ДТП, поломка) — з якого часу й що сталося. */
+  incident: { since: string; note: string } | null;
 };
 
 export type TripEvent = {
@@ -192,6 +197,8 @@ export type TripEvent = {
   note: string;
   delay_min: number | null;
   has_photo: boolean;
+  /** Подія під час повітряної тривоги (ПС-17). */
+  air_alert: boolean;
 };
 
 type TtnCompany = { name: string; code: string; address: string };
@@ -229,6 +236,8 @@ export type IdlePoint = {
   elapsed_min: number | null;
   over_hours: number | null;
   amount: number | null;
+  /** Під час стоянки була повітряна тривога: простій рахується, але з позначкою (ПС-17). */
+  air_alert: boolean;
 };
 
 /** Простої рейсу. Ставки й суми — null для тих, хто не бачить ціни фрахту. final — обидва простої відомі. */
@@ -238,22 +247,50 @@ export type Idle = {
   over_hours: number;
   amount: number | null;
   final: boolean;
+  air_alert: boolean;
 };
 
-/** Спір за рейсом (ОП-3). resolution — порожньо, доки оператор не ухвалив рішення. */
+/** Спір за рейсом (ОП-3, рішення 29.12.2026) — позначка рейсу, а не статус.
+ *  Суми (claim_amount, decision_amount) — null для тих, хто їх не бачить. actions — що може поточний користувач. */
+export type DisputeState = "open" | "escalated" | "review" | "decided" | "settled" | "resolved" | "rejected" | "objected";
 export type Dispute = {
   id: number;
-  reason: "shortage" | "damage" | "delay" | "documents" | "other";
+  reason: "shortage" | "damage" | "idle" | "late" | "mismatch" | "documents" | "other";
   reason_display: string;
   description: string;
-  state: "open" | "review" | "resolved" | "rejected";
+  state: DisputeState;
   state_display: string;
+  is_active: boolean;
   opened_role: Role;
   opened_role_display: string;
   opened_company: CompanyBrief;
   created_at: string;
+  claim_amount: number | null;
+  claim_computed: boolean;
+  response_due_at: string | null;
+  respondent_role: Role;
+  respondent_company: CompanyBrief;
+  response: "" | "agree" | "disagree";
+  response_display: string;
+  response_text: string;
+  responded_company: string | null;
+  responded_at: string | null;
+  escalated_at: string | null;
+  escalation_reason: string;
+  escalation_reason_display: string;
   resolution: string;
+  decision_amount: number | null;
+  decision_rejects: boolean;
+  decided_at: string | null;
+  acceptance_due_at: string | null;
+  customer_accepted_at: string | null;
+  carrier_accepted_at: string | null;
+  objection_text: string;
+  objected_company: string | null;
+  objected_at: string | null;
   resolved_at: string | null;
+  attachments: { id: number; name: string; company: string; created_at: string; url: string }[];
+  actions: { respond: boolean; escalate: boolean; accept: boolean; object: boolean };
 };
 
 export type TripDetail = Trip & {
@@ -273,6 +310,11 @@ export type TripDetail = Trip & {
   signed_consignee_at: string | null;
   disputes: Dispute[];
   can_open_dispute: boolean;
+  /** Причини, з яких ще можна відкрити спір (з тієї самої двох відкритих не буває). */
+  dispute_reasons: { value: string; label: string }[];
+  /** Заморожено за відкритими спорами, грн (лише тим, хто бачить ціну фрахту). */
+  disputed_amount: number | null;
+  can_clear_incident: boolean;
   insurance: Insurance;
   idle: Idle;
 };

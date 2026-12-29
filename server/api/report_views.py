@@ -10,7 +10,8 @@ UTF-8 з BOM, роздільник «;», десяткова кома, дати 
 
 Фільтри (параметри адреси): status — статуси рейсу через кому; date_from, date_to — дата рейсу
 (для рахунків — дата рахунку), РРРР-ММ-ДД; q — пошук (ТТН, номер авто, водій, вантаж, перевізник,
-№ замовлення). Фінанси: payment — стан оплати (awaiting, reserved, dispute, paid, refund).
+№ замовлення). Фінанси: payment — стан оплати (awaiting, reserved, dispute, paid, refund). Рейси: dispute=1 — лише
+зі спором (позначка рейсу), incident=1 — з позначкою «Інцидент».
 Рахунки: kind — freight або commission.
 """
 
@@ -137,6 +138,7 @@ def trips_report(request):
         "Перевізник", "Замовник", "Вантажовідправник", "Вантажоодержувач",
         "План, т", "Завантажено, т", "Вивантажено, т", "Недостача, т",
         "Простій понад норму на завантаженні, год", "Простій понад норму на вивантаженні, год", "Статус",
+        "Відкритих спорів", "Інцидент з",
     ]
     if money:
         header += ["Ставка, грн", "Одиниця ставки", "Фрахт, грн", "Простій на завантаженні, грн",
@@ -152,6 +154,7 @@ def trips_report(request):
                 t.allocation.carrier, o.customer, o.shipper, o.consignee,
                 t.planned_t, t.loaded_t, t.unloaded_t, t.shortage_t,
                 idle["loading"]["over_hours"], idle["unloading"]["over_hours"], t.get_status_display(),
+                t.open_disputes, t.incident_since,
             ]
             if money:
                 if access.sees_freight_price(user, o, t.allocation):
@@ -180,6 +183,7 @@ def finance_report(request):
         "ТТН", "Дата", "Замовлення", "Роль", "Контрагент", "Статус рейсу", "Вага, т", "За фактичною вагою",
         "Ставка, грн", "Одиниця ставки", "Фрахт, грн", "Комісія, %", "Комісія, грн", "До сплати (фрахт і комісія), грн",
         "Простій понад норму, грн", "Зарезервовано, грн", "Дата резерву", "Стан оплати", "Дата виплати", "Рахунки",
+        "Заморожено за спором, грн",
     ]
 
     def rows():
@@ -201,7 +205,8 @@ def finance_report(request):
                 a["percent"] if as_customer else "", a["commission"] if as_customer else "",
                 a["total"] if as_customer else "", a["idle"],
                 payment.reserved_amount if payment and as_customer else "",  # перевізнику — лише стан і дата
-                payment.reserved_at if payment else None, billing.STATUS_DISPLAY[code], paid_at, numbers,
+                payment.reserved_at if payment else None, billing.status_display(t, code), paid_at, numbers,
+                billing.frozen(t) if code == billing.DISPUTE else "",
             ]
 
     return _response("finansy", header, rows())

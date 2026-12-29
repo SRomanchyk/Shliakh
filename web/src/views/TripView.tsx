@@ -8,12 +8,13 @@ import MapView, { type MapMarker } from "@/components/MapView";
 import { TripReview } from "@/components/Reviews";
 import ShareTracking from "@/components/ShareTracking";
 import TripActions from "@/components/TripActions";
+import TripDisputes, { IncidentBanner } from "@/components/TripDisputes";
 import TripInvoices from "@/components/TripInvoices";
 import { Badge, ControlPanel, Field, Loading } from "@/components/ui";
 import { useApi } from "@/lib/api";
 import { fmtDate, fmtDateTime, fmtNum, fmtT, fmtUah } from "@/lib/format";
 import { CanDo, useAccess, useSession } from "@/lib/session";
-import type { Dispute, TripDetail } from "@/lib/types";
+import type { TripDetail } from "@/lib/types";
 import { useAction } from "@/lib/useAction";
 
 const STEPS: { status: string; label: string; at: keyof TripDetail }[] = [
@@ -29,41 +30,6 @@ function Company({ c }: { c: { name: string; code: string; address: string } }) 
       {c.name}
       <div className="text-[12px] text-quiet">код {c.code} · {c.address}</div>
     </>
-  );
-}
-
-/** Спори за рейсом (ОП-3): останній зверху. Видно всім учасникам рейсу. */
-function Disputes({ items }: { items: Dispute[] }) {
-  const active = items.some((d) => d.state === "open" || d.state === "review");
-  return (
-    <section className={`sheet ${active ? "border-red-300" : ""}`}>
-      <h2 className="mb-2 text-[13px] font-semibold text-plum">Спір</h2>
-      <ul className="flex flex-col divide-y divide-line">
-        {items.map((d) => (
-          <li key={d.id} className="flex flex-col gap-1 py-2 first:pt-0 last:pb-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <Badge code={d.state}>{d.state_display}</Badge>
-              <span className="font-semibold">{d.reason_display}</span>
-              <span className="ml-auto text-[12px] text-quiet">{fmtDateTime(d.created_at)}</span>
-            </div>
-            <div className="text-[12px] text-quiet">
-              Відкрив: {d.opened_role_display.toLowerCase()}, {d.opened_company.title}
-            </div>
-            <div className="whitespace-pre-line">{d.description}</div>
-            {d.resolution ? (
-              <div className="mt-1 rounded border border-line bg-neutral-50 px-2 py-1.5">
-                <div className="label">Рішення оператора · {fmtDateTime(d.resolved_at)}</div>
-                <div className="whitespace-pre-line">{d.resolution}</div>
-              </div>
-            ) : (
-              <div className="text-[12px] text-quiet">
-                Чекає рішення оператора платформи. Поки спір відкрито, резерв оплати заморожено й виплати немає.
-              </div>
-            )}
-          </li>
-        ))}
-      </ul>
-    </section>
   );
 }
 
@@ -101,6 +67,7 @@ export default function TripView() {
     <>
       <ControlPanel crumbs={[{ label: "Рейси", href: "/cabinet/trips" }]} title={`ТТН ${t.ttn_number}`}>
         <Badge code={t.status}>{t.status_display}</Badge>
+        {t.disputes_open > 0 && <Badge code="dispute">{t.disputes_open > 1 ? `Спорів: ${t.disputes_open}` : "Спір"}</Badge>}
         <Link className="btn-secondary" href={`/cabinet/trips/${t.id}/ttn`}>ТТН для друку</Link>
         {t.status === "delivered" && <Link className="btn-secondary" href={`/cabinet/trips/${t.id}/act`}>Акт приймання</Link>}
         {t.status === "planned" && me.memberships.some((m) => m.company.id === t.carrier.id) && (
@@ -116,6 +83,7 @@ export default function TripView() {
         )}
       </ControlPanel>
       {cancel.error && <p role="alert" className="border-b border-red-200 bg-red-50 px-4 py-2 text-red-800">{cancel.error}</p>}
+      <IncidentBanner t={t} onDone={reload} />
 
       {/* Телефон і планшет: один стовпчик; спір і «Дії» (прибуття, вага, підпис) — нагорі, над картою.
           Бокова колонка тоді «розчиняється» (contents), і її блоки стають у загальний стовпчик. */}
@@ -135,7 +103,7 @@ export default function TripView() {
             <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
               <div>
                 <div className="label">Очікуване прибуття</div>
-                <div className="text-[15px] font-semibold">{t.delivered_at ? "доставлено" : t.eta ? fmtDateTime(t.eta) : "—"}</div>
+                <div className="text-[15px] font-semibold">{t.delivered_at ? "доставлено" : t.incident ? <span className="text-red-700">інцидент з {fmtDateTime(t.incident.since)}</span> : t.eta ? fmtDateTime(t.eta) : "—"}</div>
               </div>
               <div>
                 <div className="label">Залишилось</div>
@@ -231,7 +199,7 @@ export default function TripView() {
         <aside className="contents xl:flex xl:flex-col xl:gap-4">
           {t.disputes.length > 0 && (
             <div className="-order-2 xl:order-none">
-              <Disputes items={t.disputes} />
+              <TripDisputes t={t} onDone={reload} />
             </div>
           )}
           <div className="-order-1 empty:hidden xl:order-none">
@@ -264,7 +232,7 @@ export default function TripView() {
                 {[...t.events].reverse().map((e) => (
                   <li key={e.id} className={`py-1.5 ${["accident", "breakdown"].includes(e.kind) ? "bg-red-50 px-1 font-semibold text-red-800" : ""}`}>
                     <div className="flex justify-between gap-2 text-[12px] text-quiet">
-                      <span>{e.kind_display}{e.delay_min ? ` · +${e.delay_min} хв` : ""}</span>
+                      <span>{e.kind_display}{e.delay_min ? ` · +${e.delay_min} хв` : ""}{e.air_alert ? " · повітряна тривога" : ""}</span>
                       <span>{fmtDateTime(e.at)}</span>
                     </div>
                     <div>{e.note || e.kind_display}</div>

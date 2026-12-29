@@ -14,7 +14,7 @@ from django.utils import timezone
 from trips.models import Trip
 
 # Рейс завершено: посилання на трекінг гасне через кілька днів після цього (рішення 28.12.2026)
-CLOSED_STATUSES = [Trip.Status.DELIVERED, Trip.Status.CANCELLED, Trip.Status.DISPUTE]
+CLOSED_STATUSES = [Trip.Status.DELIVERED, Trip.Status.CANCELLED]
 
 
 class Position(models.Model):
@@ -63,7 +63,7 @@ class ShareLink(models.Model):
         return f"/t/{self.token}/"
 
     def closed_at(self):
-        """Коли рейс завершився для трекінгу: доставка (або спір після доставки) чи скасування.
+        """Коли рейс завершився для трекінгу: доставка чи скасування (спір рейс не зупиняє).
         Рейс ще триває — None. Для скасованого рейсу окремого часу немає — беремо останню зміну статусу."""
         trip = self.trip
         if trip.status not in CLOSED_STATUSES:
