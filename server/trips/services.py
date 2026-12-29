@@ -232,7 +232,7 @@ IDLE_STEP_MIN = 15  # понаднормовий час рахуємо повн�
 _CENT = Decimal("0.01")
 
 
-def _idle_point(arrived, departed, free_hours: Decimal, rate: Decimal, now=None, alerts=()) -> dict:
+def _idle_point(arrived, departed, free_hours: Decimal, rate: Decimal, now=None, alerts=(), idle_from=None) -> dict:
     """Простій на одній точці. Час на точці = виїзд − прибуття; понад норму — округлено вниз до 15 хв.
 
     free_hours і rate — норма цієї точки (у замовленні окремо для завантаження й вивантаження).
@@ -240,15 +240,19 @@ def _idle_point(arrived, departed, free_hours: Decimal, rate: Decimal, now=None,
     а elapsed_min показує, скільки вона стоїть зараз.
     """
     result = {"arrived_at": arrived, "departed_at": departed, "free_hours": free_hours, "rate": rate,
-              "stay_min": None, "elapsed_min": None, "over_hours": None, "amount": None, "air_alert": False}
+              "stay_min": None, "elapsed_min": None, "over_hours": None, "amount": None, "air_alert": False,
+              "idle_from": None}
     if arrived is None:
         return result
     # ПС-17: під час стоянки була повітряна тривога — простій рахується, але з позначкою
     result["air_alert"] = any(arrived <= at and (departed is None or at <= departed) for at in alerts)
+    # Черга (хвиля 2, таблиця 1.5): у точці зі слотами простій рахується від слоту чи виклику, а не від прибуття
+    start = idle_from or arrived
+    result["idle_from"] = start
     if departed is None:
-        result["elapsed_min"] = max(int(((now or timezone.now()) - arrived).total_seconds() // 60), 0)
+        result["elapsed_min"] = max(int(((now or timezone.now()) - start).total_seconds() // 60), 0)
         return result
-    stay_min = max(int((departed - arrived).total_seconds() // 60), 0)
+    stay_min = max(int((departed - start).total_seconds() // 60), 0)
     over_min = max(stay_min - int(free_hours * 60), 0)
     over_hours = Decimal(over_min // IDLE_STEP_MIN * IDLE_STEP_MIN) / 60  # 0, 0.25, 0.5 …
     result |= {"stay_min": stay_min, "over_hours": over_hours,
@@ -269,10 +273,12 @@ def idle_time(trip: Trip, now=None, with_alerts: bool = False) -> dict:
     # рахують простій для тисяч рейсів і зайвого запиту на кожен не роблять.
     alerts = list(trip.events.filter(air_alert=True).values_list("at", flat=True)) \
         if with_alerts and trip.arrived_loading_at and trip.pk else []
+    from queues.services import idle_starts  # черга (хвиля 2): простій від слоту, таблиця 1.5
+    starts = idle_starts(trip)
     loading = _idle_point(trip.arrived_loading_at, trip.departed_loading_at,
-                          order.loading_free_hours, order.loading_idle_rate, now, alerts)
+                          order.loading_free_hours, order.loading_idle_rate, now, alerts, starts.get("loading"))
     unloading = _idle_point(trip.arrived_unloading_at, trip.delivered_at,
-                            order.unloading_free_hours, order.unloading_idle_rate, now, alerts)
+                            order.unloading_free_hours, order.unloading_idle_rate, now, alerts, starts.get("unloading"))
     parts = [p for p in (loading, unloading) if p["over_hours"] is not None]
     return {
         "loading": loading,

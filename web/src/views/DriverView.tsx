@@ -6,6 +6,7 @@ import { useParams, useRouter } from "next/navigation";
 import Logo from "@/components/Logo";
 import DriverIncidentForm, { type IncidentInput } from "@/components/DriverIncidentForm";
 import DriverNotices from "@/components/DriverNotices";
+import DriverQueueCard, { arrivalCoords, useQueuePolling, type DriverQueue } from "@/components/DriverQueueCard"; // черга (хвиля 2)
 import { Badge } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { forgetHome, loadHome, saveHome, useDriverQueue, type QueuedAction } from "@/lib/driverOffline";
@@ -25,6 +26,8 @@ type DTrip = {
   signed_driver_at: string | null; ttn_fixed: boolean;
   /** Заміни екіпажу в рейсі (запити на зміну): лише нові значення */
   crew_changes?: { at: string; text: string; reason: string }[];
+  /** Черга (хвиля 2): слот, № у черзі, виклик «заїжджайте» */
+  queue?: DriverQueue | null;
 };
 type Home = {
   driver: { name: string; carrier: string; carrier_phone: string };
@@ -157,6 +160,7 @@ export default function DriverView() {
   const waiting = queue.pending.filter((a) => a.step !== "position");
   const waitingGps = queue.pending.length - waiting.length;
   const tripWaiting = trip ? waiting.some((a) => a.tripId === trip.id) : false;
+  useQueuePolling(serverTrip?.queue, reload); // черга: у черзі — оновлюємо сторінку, щоб виклик з'явився сам
 
   /** Дія водія: у чергу на телефоні й одразу на сервер, якщо є мережа.
    *  Повертає "sent" (дійшло), "queued" (збережено, надішлемо пізніше) або false (сервер не прийняв). */
@@ -345,15 +349,16 @@ export default function DriverView() {
             </section>
 
             <PlaceCard title={target === "from" ? "Завантаження" : "Вивантаження"} p={trip[target]} />
+            <DriverQueueCard q={trip.queue} busy={busy} onEnter={() => act("queue_enter", {}, "Заїжджаю")} />
 
             <section className="flex flex-col gap-2">
               {trip.status === "planned" && (
-                <button className={`${big} bg-plum text-white`} disabled={busy} onClick={() => act("arrive_loading", {}, "Я на місці (завантаження)")}>
+                <button className={`${big} bg-plum text-white`} disabled={busy} onClick={async () => act("arrive_loading", await arrivalCoords(), "Я на місці (завантаження)")}>
                   Я на місці (завантаження)
                 </button>
               )}
               {trip.status === "in_transit" && (
-                <button className={`${big} bg-plum text-white`} disabled={busy} onClick={() => act("arrive_unloading", {}, "Я на місці (вивантаження)")}>
+                <button className={`${big} bg-plum text-white`} disabled={busy} onClick={async () => act("arrive_unloading", await arrivalCoords(), "Я на місці (вивантаження)")}>
                   Я на місці (вивантаження)
                 </button>
               )}

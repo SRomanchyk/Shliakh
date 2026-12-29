@@ -24,7 +24,7 @@ from .pagination import page_of
 
 TRIPS = Trip.objects.select_related(
     "allocation__order__customer", "allocation__carrier", "payment",
-).order_by("-date", "-id")
+).prefetch_related("queue_visits").order_by("-date", "-id")  # черга: простій від слоту без запиту на рейс
 
 
 def _row(trip: Trip, as_customer: bool, fees: dict | None = None) -> dict:

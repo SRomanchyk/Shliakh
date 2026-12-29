@@ -44,6 +44,10 @@ DEMO = [
      "Чергова зміна", ""),
 ]
 
+# черга (хвиля 2): точки із записом на час, але без обов'язкового запису — тік показує чергу на завантаженні
+SLOTS_OPTIONAL = {"Тік ПСП «Нива Полтавщини», с. Мачухи"}
+
+
 class Command(BaseCommand):
     help = "Завантажує демо-точки завантаження й вивантаження"
 
@@ -63,7 +67,7 @@ class Command(BaseCommand):
             point.lat, point.lng = Decimal(lat), Decimal(lng)
             point.schedule, point.ramps, point.queue_required = schedule, ramps, queue
             point.throughput_per_hour = throughput
-            point.queue_mode = Point.QueueMode.SLOTS if queue else Point.QueueMode.NONE
+            point.queue_mode = Point.QueueMode.SLOTS if queue or name in SLOTS_OPTIONAL else Point.QueueMode.NONE
             point.has_scales, point.scales_max_t = True, 60
             point.contact_name, point.contact_phone = contact, f"+38066000{i:04d}"
             point.entrance_note = note

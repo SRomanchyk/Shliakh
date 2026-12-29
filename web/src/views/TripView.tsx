@@ -13,6 +13,7 @@ import TripActions from "@/components/TripActions";
 import TripDisputes, { IncidentBanner } from "@/components/TripDisputes";
 import TripChanges, { TtnMarks } from "@/components/TripChanges";
 import TripInvoices from "@/components/TripInvoices";
+import TripQueue from "@/components/TripQueue"; // черга (хвиля 2)
 import { Badge, ControlPanel, Field, Loading } from "@/components/ui";
 import { useApi } from "@/lib/api";
 import { fmtDate, fmtDateTime, fmtNum, fmtT, fmtUah } from "@/lib/format";
@@ -226,6 +227,8 @@ export default function TripView() {
           </div>
           {/* Документи ТЗ: результат перевірки й «Повідомити про невідповідність» */}
           <TripFleetDocsCard key={`docs-${t.tractor.plate}-${t.driver?.name ?? ""}`} tripId={t.id} />
+          {/* Черга на точках: слот, № у черзі, простій від слоту (хвиля 2) */}
+          <TripQueue key={`queue-${t.status}`} tripId={t.id} onChanged={reload} />
           {seesMoney && <TripInvoices key={`inv-${t.status}`} tripId={t.id} />}
           <TripReview key={`rev-${t.status}`} tripId={t.id} carrierTitle={t.carrier.title} />
           <ShareTracking key={`share-${t.status}`} t={t} />

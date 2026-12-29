@@ -131,6 +131,8 @@ def trip_progress(trip, step: str, actor=None):
         plate=trip.tractor.plate, ttn=trip.ttn_number, loading=o.loading_point.name,
         unloading=o.unloading_point.name, loaded=num(trip.loaded_t or 0), unloaded=num(trip.unloaded_t or 0),
     )
+    from queues.services import progress_note  # черга (хвиля 2): № у черзі, «далеко від точки», слот і ETA
+    text += progress_note(trip, step)
     carrier = trip.allocation.carrier
     if step == "deliver":
         to = [o.customer, carrier]
@@ -494,3 +496,77 @@ def market_digest(search, count: int, still_open: int):
            f"За пошуком «{search.name}» за годину з'явилося нових замовлень: {count}. "
            f"Зараз відкрито за цим пошуком: {still_open}.",
            _market_link(), users=[search.user])
+
+# --- Черга на точках (хвиля 2; docs/exception-processes.md, таблиця 1.6) --------------------------
+# Вид сповіщення — «Перебіг рейсу» (окремого виду не додаємо, щоб не міняти choices і міграції).
+# Водієві ці події йдуть окремо — queues/alerts.py (канал сповіщень водію). «Точка» — відправник для
+# завантаження й одержувач для вивантаження (одержувач бачить машину лише після завантаження).
+
+def _queue_head(visit) -> str:
+    t = visit.trip
+    return f"ТТН {t.ttn_number}, машина {t.tractor.plate}, {visit.point.name}"
+
+
+def _queue_site(visit):
+    o = visit.trip.order
+    return o.shipper if visit.side == "loading" else o.consignee
+
+
+def queue_slot(visit, text_slot: str, actor=None, moved: bool = False, by_point: bool = False):
+    """Слот заброньовано → перевізнику й точці; перенесено → ще й замовнику (і перевізнику, якщо переніс склад)."""
+    t = visit.trip
+    if moved:
+        who = "складом" if by_point else "перевізником"
+        text = f"Слот {visit.get_side_display().lower()} перенесено {who}: {_queue_head(visit)} — {text_slot}"
+        to = [t.allocation.carrier, _queue_site(visit), t.order.customer]
+    else:
+        text = f"Заброньовано слот {visit.get_side_display().lower()}: {_queue_head(visit)} — {text_slot}"
+        to = [t.allocation.carrier, _queue_site(visit)]
+    notify_companies(to, K.TRIP_PROGRESS, text, _trip_link(t), exclude=actor)
+
+
+def queue_reminder(visit, text_slot: str):
+    """За 2 год до слоту → перевізнику (диспетчер стежить, чи машина встигає)."""
+    notify_companies([visit.trip.allocation.carrier], K.TRIP_PROGRESS,
+                     f"Нагадування: слот {text_slot} — {_queue_head(visit)}", _trip_link(visit.trip))
+
+
+def queue_late(visit, text_slot: str, eta: str):
+    """За ETA машина не встигає на слот → перевізнику, точці, замовнику."""
+    t = visit.trip
+    notify_companies([t.allocation.carrier, _queue_site(visit), t.order.customer], K.TRIP_PROGRESS,
+                     f"Машина запізнюється на слот {text_slot}: {_queue_head(visit)}, орієнтовне прибуття {eta}",
+                     _trip_link(t))
+
+
+def queue_called(visit, actor=None):
+    """Виклик на заїзд → перевізнику (водієві — звуком на сторінці й через канал водія)."""
+    note = f": {visit.call_note}" if visit.call_note else ""
+    notify_companies([visit.trip.allocation.carrier], K.TRIP_PROGRESS,
+                     f"Викликано на заїзд{note} — {_queue_head(visit)}", _trip_link(visit.trip), exclude=actor)
+
+
+def queue_no_show(visit, text_slot: str):
+    """Не з'явився → перевізнику, точці, замовнику."""
+    t = visit.trip
+    notify_companies([t.allocation.carrier, _queue_site(visit), t.order.customer], K.TRIP_PROGRESS,
+                     f"Не з'явився на слот {text_slot}: {_queue_head(visit)}. Слот звільнено, "
+                     "перевізнику потрібно забронювати новий.", _trip_link(t))
+
+
+def queue_idle_started(visit):
+    """Минув безкоштовний час на точці → перевізнику, точці, замовнику (години, без сум)."""
+    t = visit.trip
+    notify_companies([t.allocation.carrier, _queue_site(visit), t.order.customer], K.TRIP_PROGRESS,
+                     f"Почався простій на {visit.get_side_display().lower()}: {_queue_head(visit)} — минув "
+                     "безкоштовний час за договором.", _trip_link(t))
+
+
+def queue_paused(point, visits, paused: bool, reason: str = "", actor=None):
+    """Точка зупинила чи відновила приймання → перевізникам машин, що записані чи стоять у черзі."""
+    if paused:
+        text = f"{point.name}: приймання зупинено — {reason}. Машини лишаються в черзі."
+    else:
+        text = f"{point.name}: приймання відновлено."
+    carriers = {v.trip.allocation.carrier_id: v.trip.allocation.carrier for v in visits}
+    notify_companies(list(carriers.values()), K.TRIP_PROGRESS, text, "/cabinet/trips", exclude=actor)

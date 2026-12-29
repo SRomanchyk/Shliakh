@@ -452,6 +452,9 @@ REPORTS = {
     "trips": trips_report, "finance": finance_report, "invoices": invoices_report, "orders": orders_report,
     "fleet": fleet_report, "counterparties": counterparties_report, "points": points_report,
 }
+# черга: вкладки екрана черги складу (хвиля 2, queue_views.py)
+from .queue_views import queue_report  # noqa: E402
+REPORTS["queue"] = queue_report
 
 
 class ReportView(APIView):

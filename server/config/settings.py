@@ -59,6 +59,7 @@ INSTALLED_APPS = [
     'notifications',
     'api',
     'market',  # карта замовлень: збережені пошуки перевізника й сповіщення про нові замовлення
+    'queues',  # черга: електронна черга й слоти на точках (хвиля 2)
     'ops',  # службове: backup/restore, /api/health/, номер запиту (без моделей)
 ]
 
@@ -404,6 +405,11 @@ CELERY_BEAT_SCHEDULE = {
         'task': 'trips.tasks_changes.expire_change_requests',
         'schedule': 5 * 60,
     },
+    # черга: нагадування, «не з'явився», початок простою (queues/tasks.py; без Redis — manage.py queue_timers)
+    'queue-timers': {
+        'task': 'queues.tasks.run_queue_timers',
+        'schedule': 5 * 60,
+    },
 }
 # --- Документи ТЗ (fleet/doc_checks.py): щоденна перевірка, нагадування, скарги, листи оператору ---------
 FLEET_DOC_CHECK_HOUR = env.int('FLEET_DOC_CHECK_HOUR', default=6)       # щоденна перевірка о 6:30 за Києвом
@@ -428,3 +434,7 @@ if BACKUP_SCHEDULE_ENABLED:
 # Контакт сервера для push-сервісів (поле sub у VAPID): mailto:адреса або https-адреса сайту. Порожньо — береться
 # SITE_URL (якщо https) або DEFAULT_FROM_EMAIL. Ключі VAPID створюються самі й лежать у базі, не тут.
 WEB_PUSH_SUBJECT = env.str('WEB_PUSH_SUBJECT', default='')
+# Черга на точках (хвиля 2, docs/exception-processes.md розділ 1): «Я на місці» далі за стільки метрів від
+# точки приймається з позначкою «далеко від точки»; місць у слоті, якщо точка не вказала пропускну здатність.
+QUEUE_FAR_FROM_POINT_M = env.int('QUEUE_FAR_FROM_POINT_M', default=2000)
+QUEUE_DEFAULT_THROUGHPUT = env.int('QUEUE_DEFAULT_THROUGHPUT', default=4)
