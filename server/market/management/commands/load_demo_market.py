@@ -78,6 +78,10 @@ ORDERS = [
 ]
 
 
+# Ціна вантажу, грн/т (для компенсації недостачі; для зерна й олійних обов'язкова — ПС-13)
+CARGO_PRICE = {"Кукурудза": 8400, "Пшениця": 9000, "Соняшник": 20000, "Ячмінь": 7800, "Ріпак": 21000, "Борошно": 14000}
+
+
 class Command(BaseCommand):
     help = "Демо для карти замовлень: відкриті замовлення з різних областей"
 
@@ -113,7 +117,7 @@ class Command(BaseCommand):
             order = Order(
                 customer=customer, shipper=Company.objects.get(code=shipper),
                 consignee=Company.objects.get(code=consignee), loading_point=lp, unloading_point=up,
-                cargo_type=CargoType.objects.get(name=cargo), cargo_name=name,
+                cargo_type=CargoType.objects.get(name=cargo), cargo_name=name, cargo_price_per_t=Decimal(CARGO_PRICE[cargo]),
                 packaging="Мішки" if body == "tent" else "Навалом",
                 total_t=Decimal(total), trip_t=Decimal(22 if body == "tent" else 25), body=body,
                 date_from=c.offset(start), date_to=c.offset(end), rate_unit=unit,
