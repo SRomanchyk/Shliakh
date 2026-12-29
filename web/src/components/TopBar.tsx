@@ -26,6 +26,7 @@ export const NAV: Item[] = [
   { label: "Фінанси", href: "/cabinet/finance", ready: true, show: (c) => customer(c) || carrier(c), perm: "money" },
   { label: "Автопарк", href: "/cabinet/fleet", ready: true, show: carrier },
   { label: "Точки", href: "/cabinet/points", ready: true, show: site },
+  { label: "Черга", href: "/cabinet/queue", ready: true, show: site }, // черга (хвиля 2)
   { label: "Контрагенти", href: "/cabinet/counterparties", ready: true, show: any },
   { label: "Компанія", href: "/cabinet/company", ready: true, show: any },
   { label: "Колеги", href: "/cabinet/team", ready: true, show: any },

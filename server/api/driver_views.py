@@ -35,6 +35,7 @@ from tracking.models import Position
 from tracking.services import estimate_eta, record_position
 from trips import services as trip_services
 from trips.models import Trip, TripEvent
+from queues import services as queue_services  # черга (хвиля 2)
 
 from . import access
 from .actions import parse_weight, validation_errors
@@ -146,6 +147,8 @@ def _trip(t: Trip) -> dict:
         "customer": str(o.customer), "consignee": str(o.consignee),
         "signed_driver_at": t.signed_driver_at, "ttn_fixed": t.ttn_data is not None,
         "incident_since": t.incident_since,
+        # черга (хвиля 2): слот, № у черзі, очікування, виклик «заїжджайте» — видно й без push
+        "queue": queue_services.driver_queue(t),
         # Заміни екіпажу в рейсі (запити на зміну, хвиля Д-1): новий водій бачить, що змінилося
         "crew_changes": [
             # лише нові значення: дані попереднього водія (посвідчення) новому не показуємо
@@ -190,7 +193,7 @@ def driver_step(request, token, pk, step):
     acc = _access(token, request)
     trip = get_object_or_404(Trip.objects.filter(driver=acc.driver), pk=pk)
     data = request.data
-    known = STATUS_STEPS | {"sign", "delay", "incident", "position", "photo"}
+    known = STATUS_STEPS | {"sign", "delay", "incident", "position", "photo"} | {"queue_enter"}  # черга
     if step not in known:
         return Response({"detail": "Невідома дія."}, status=status.HTTP_404_NOT_FOUND)
 
@@ -245,7 +248,19 @@ def _do_step(trip: Trip, step: str, data, files, at, cid: str):
             event = trip.events.filter(kind=TripEvent.Kind.STATUS).order_by("-id").first()
             event.client_id = cid
             event.save(update_fields=["client_id"])
+        if step in ("arrive_loading", "arrive_unloading"):
+            # черга: координати телефона з «Я на місці» — перевірка відстані (далі 2 км — позначка, розрив 12)
+            queue_services.set_location(trip, "loading" if step == "arrive_loading" else "unloading",
+                                        data.get("lat"), data.get("lng"))
         notify.trip_progress(trip, step)
+    elif step == "queue_enter":
+        # черга: водій позначає «Заїжджаю» після виклику — «На обслуговуванні»
+        side = queue_services.current_side(trip)
+        visit = queue_services.visit_of(trip, side) if side else None
+        if visit is None:
+            raise ValidationError("Ви не в черзі на цій точці.")
+        if visit.state != "serving":  # повтор із телефона без зв'язку — нічого не змінює
+            queue_services.serve(visit, now=at, by_driver=True)
     elif step == "sign":
         trip_services.sign_ttn(trip, "driver")  # Д-5: Дія.Підпис підключимо пізніше; лише з мережею
     elif step == "delay":

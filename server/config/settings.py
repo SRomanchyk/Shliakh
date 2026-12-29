@@ -58,6 +58,7 @@ INSTALLED_APPS = [
     'audit',
     'notifications',
     'api',
+    'queues',  # черга: електронна черга й слоти на точках (хвиля 2)
     'ops',  # службове: backup/restore, /api/health/, номер запиту (без моделей)
 ]
 
@@ -400,9 +401,19 @@ CELERY_BEAT_SCHEDULE = {
         'task': 'trips.tasks_changes.expire_change_requests',
         'schedule': 5 * 60,
     },
+    # черга: нагадування, «не з'явився», початок простою (queues/tasks.py; без Redis — manage.py queue_timers)
+    'queue-timers': {
+        'task': 'queues.tasks.run_queue_timers',
+        'schedule': 5 * 60,
+    },
 }
 if BACKUP_SCHEDULE_ENABLED:
     CELERY_BEAT_SCHEDULE['daily-backup'] = {
         'task': 'ops.tasks.daily_backup',
         'schedule': crontab(hour=BACKUP_SCHEDULE_HOUR, minute=0),
     }
+
+# Черга на точках (хвиля 2, docs/exception-processes.md розділ 1): «Я на місці» далі за стільки метрів від
+# точки приймається з позначкою «далеко від точки»; місць у слоті, якщо точка не вказала пропускну здатність.
+QUEUE_FAR_FROM_POINT_M = env.int('QUEUE_FAR_FROM_POINT_M', default=2000)
+QUEUE_DEFAULT_THROUGHPUT = env.int('QUEUE_DEFAULT_THROUGHPUT', default=4)

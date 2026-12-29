@@ -15,6 +15,7 @@ from . import report_views  # звіти CSV (агент 1, хвиля В) — �
 from . import site_views  # склади: скарги, затримка, відмова, прогноз (агент 2, хвиля Д-1)
 from . import change_views  # запити на зміну рейсу (агент 5, хвиля Д-1) — окремим рядком
 from . import point_views  # спільний довідник точок і КАТОТТГ (агент 6, Д-1) — окремим рядком
+from . import queue_views  # черга: електронна черга й слоти на точках (хвиля 2) — окремим рядком
 
 app_name = "api"
 
@@ -150,5 +151,13 @@ urlpatterns = [
     path("points/corrections/<int:pk>/resolve/", point_views.correction_resolve, name="point-correction-resolve"),
     path("territories/", point_views.territories, name="territories"),
     path("companies/<int:pk>/edit/", write_views.company_update, name="company-update"),
+    # черга: електронна черга й слоти на точках (хвиля 2, queue_views.py)
+    path("queue/points/", queue_views.queue_points, name="queue-points"),
+    path("queue/points/<int:pk>/", queue_views.queue_point, name="queue-point"),
+    path("queue/points/<int:pk>/slots/", queue_views.point_slots, name="queue-point-slots"),
+    path("queue/points/<int:pk>/<slug:action>/", queue_views.queue_point_action, name="queue-point-action"),
+    path("queue/visits/<int:pk>/<slug:action>/", queue_views.visit_action, name="queue-visit-action"),
+    path("trips/<int:pk>/queue/", queue_views.trip_queue, name="trip-queue"),
+    path("trips/<int:pk>/queue/book/", queue_views.trip_queue_book, name="trip-queue-book"),
     path("", include(router.urls)),
 ]

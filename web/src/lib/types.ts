@@ -715,3 +715,67 @@ export type TripChanges = {
     notice_hours: number;
   } | null;
 };
+
+// --- Черга на точках (хвиля 2; api/queue_views.py) -------------------------------------------------
+export type QueueState = "booked" | "waiting" | "called" | "serving" | "done" | "no_show" | "cancelled";
+export type QueueSlot = { start: string; end: string; free: number; capacity: number };
+export type QueueVisit = {
+  id: number;
+  side: "loading" | "unloading";
+  side_display: string;
+  point: { id: number; name: string; mode: "none" | "live" | "slots"; mode_display: string; required: boolean };
+  state: QueueState;
+  state_display: string;
+  slot_start: string | null;
+  slot_end: string | null;
+  slot_confirmed: boolean;
+  original_slot_start: string | null;
+  arrived_at: string | null;
+  late: boolean;
+  unbooked: boolean;
+  far: boolean;
+  distance_m: number | null;
+  called_at: string | null;
+  call_note: string;
+  skipped: number;
+  serving_at: string | null;
+  done_at: string | null;
+  no_show_at: string | null;
+  number: number | null;
+  ahead: number | null;
+  wait_min: number | null;
+  paused: boolean;
+  pause_reason: string;
+  idle_from: string | null;
+  on_site_min: number | null;
+};
+export type TripQueueSide = {
+  point: QueueVisit["point"];
+  visit: QueueVisit | null;
+  can_book: "carrier" | "point" | null;
+  slots: QueueSlot[];
+  suggestion: { start: string; end: string } | null;
+};
+export type TripQueue = { sides: Partial<Record<"loading" | "unloading", TripQueueSide>> };
+export type QueuePointInfo = {
+  id: number; name: string; address: string; use: string; mode: "none" | "live" | "slots"; mode_display: string;
+  required: boolean; throughput_per_hour: number; hours: string; late_tolerance_min: number;
+  paused: boolean; paused_at: string | null; pause_reason: string; can_manage: boolean; can_act: boolean;
+  sides: ("loading" | "unloading")[];
+  coming?: number; in_queue?: number; serving?: number;
+};
+export type QueueRow = {
+  trip_id: number; ttn_number: string; date: string; status: string; status_display: string; cargo: string;
+  tractor: string; trailer: string; driver: string; carrier: string; planned_t: number; loaded_t: number | null;
+  incident: boolean; side: "loading" | "unloading"; side_display: string; visit_id: number | null;
+  state: QueueState | null; state_display: string; slot_start: string | null; slot_end: string | null;
+  slot_confirmed?: boolean | null; eta?: string | null; arrived_at?: string | null; late?: boolean;
+  unbooked?: boolean; far?: boolean; distance_m?: number | null; called_at?: string | null; call_note?: string;
+  skipped?: number; serving_at?: string | null; done_at?: string | null; number?: number | null;
+  ahead?: number | null; wait_min?: number | null; on_site_min?: number | null; can_skip?: boolean;
+};
+export type QueueScreen = {
+  point: QueuePointInfo;
+  date: string;
+  tabs: { coming: QueueRow[]; queue: QueueRow[]; serving: QueueRow[] };
+};

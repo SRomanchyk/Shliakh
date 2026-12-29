@@ -119,4 +119,5 @@ class Command(BaseCommand):
             order.refresh_from_db()
             count = Trip.objects.filter(allocation__order=order).count()
             self.stdout.write(f"  №{number}: {count} рейсів, {order.get_status_display()}")
+        call_command("load_demo_queue", day=c.day.isoformat(), stdout=self.stdout)  # черга (хвиля 2)
         self.stdout.write(self.style.SUCCESS(f"Рейси завантажено (день показу {c})"))

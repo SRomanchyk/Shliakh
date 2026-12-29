@@ -43,6 +43,7 @@
 | `tracking-no-gps` | `tracking.tasks.check_no_gps` | кожні 15 хв | Тривога «немає GPS» (нижче) |
 | `trips-dispute-timeouts` | `trips.tasks.expire_disputes` | кожні 15 хв | Таймаути спорів (агент 1; поки задачі немає — пункт пропускається) |
 | `trips-change-request-timeouts` | `trips.tasks_changes.expire_change_requests` | кожні 5 хв | Таймаути запитів на зміну рейсу (агент 5; так само) |
+| `queue-timers` | `queues.tasks.run_queue_timers` | кожні 5 хв | Черга на точках: нагадування за 2 год до слоту, «машина запізнюється на слот», «не з'явився» (слот + 30 хв), «почався простій». Без Redis — `manage.py queue_timers` (можна в Планувальник Windows); «не з'явився» ще й перевіряється, щойно хтось відкриває чергу |
 | `daily-backup` | `ops.tasks.daily_backup` | щодня о 13:00 | `manage.py backup` — лише з `BACKUP_SCHEDULE_ENABLED=True` |
 
 Якщо задачі з розкладу ще немає в коді, beat **не падає**: пише в журнал «Розклад: задачі … немає — пункт пропущено» і працює далі. Розклад задано в `server/config/settings.py` (`CELERY_BEAT_SCHEDULE`); новий пункт — один рядок там.

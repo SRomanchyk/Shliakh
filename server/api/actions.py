@@ -25,6 +25,7 @@ from notifications import events as notify
 from orders import services as order_services
 from orders.models import Allocation, CargoType, Offer, Order
 from points.models import Point, PointLink
+from queues import alerts as queue_alerts, services as queue_services  # черга (хвиля 2)
 from trips import change_services as trip_changes
 from trips import services as trip_services
 from trips.models import Trip
@@ -394,10 +395,14 @@ def create_trip(request):
     trip.full_clean()
     with transaction.atomic():
         trip.save()
+        # черга (хвиля 2): слот завантаження при призначенні; обов'язковий запис — без слоту рейсу немає
+        slot_visit = queue_services.check_booking_on_create(trip, request.data.get("slot"), request.user)
         log(request.user, "trip_created", trip,
             f"Рейс ТТН {trip.ttn_number} на {trip.date}: тягач {tractor.plate}, замовлення №{allocation.order.number}",
             company=allocation.carrier)
         notify.trip_assigned(trip, request.user)
+        if slot_visit is not None:
+            queue_alerts.slot_booked(slot_visit, request.user)
     return Response(s.TripListSerializer(trip, context={"request": request}).data, status=status.HTTP_201_CREATED)
 
 
