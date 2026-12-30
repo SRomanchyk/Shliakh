@@ -5,7 +5,7 @@
  * і коментар; замовник може один раз відповісти. Список бачать сам замовник і акредитовані перевізники. */
 
 import { useState } from "react";
-import { fmtAvg, RatingBadge, ReplyForm, Stars } from "@/components/Reviews";
+import { fmtAvg, RatingBadge, ReplyForm, ScoreInput, Stars } from "@/components/Reviews";
 import { useApi } from "@/lib/api";
 import { fmtDate, fmtDateTime } from "@/lib/format";
 import { useAction } from "@/lib/useAction";
@@ -78,25 +78,6 @@ export function CustomerReviewsList({ customerId, limit }: { customerId: number;
       ) : (
         <p className="text-quiet">Відгуків ще немає. Перевізники залишають їх після доставки рейсу.</p>
       )}
-    </div>
-  );
-}
-
-function ScoreInput({ label, value, onChange, optional }: {
-  label: string; value: number; onChange: (v: number) => void; optional?: boolean;
-}) {
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      <span className="w-44 text-[12px]">{label}{optional && <span className="text-quiet"> (необов’язково)</span>}</span>
-      <span className="flex gap-1" role="radiogroup" aria-label={`${label}: від 1 до 5`}>
-        {[1, 2, 3, 4, 5].map((v) => (
-          <button key={v} type="button" role="radio" aria-checked={value === v} aria-label={`${v} з 5`}
-            className={`text-[20px] leading-none ${v <= value ? "text-amber-600" : "text-neutral-300"}`}
-            onClick={() => onChange(optional && value === v ? 0 : v)}>
-            ★
-          </button>
-        ))}
-      </span>
     </div>
   );
 }

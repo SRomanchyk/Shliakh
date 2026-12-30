@@ -8,6 +8,9 @@
 
 Перевізник може один раз відповісти на кожен відгук про себе; відповідь показується під
 відгуком усім, хто бачить відгук. Змінити чи видалити відповідь у кабінеті не можна.
+
+Хвиля 4: за бажанням — оцінки за критеріями (вчасність, стан вантажу, документи) на додачу до загальної;
+перевізник отримує сповіщення про новий чи змінений відгук про себе (рішення 29.12.2026, хвиля 3).
 """
 
 from django.db import transaction
@@ -33,6 +36,7 @@ def review_data(review: Review, show_customer: bool) -> dict:
     data = {
         "id": review.id,
         "rating": review.rating,
+        "criteria": {k: getattr(review, k) for k, _ in Review.CRITERIA},
         "comment": review.comment,
         "created_at": review.created_at,
         "updated_at": review.updated_at,
@@ -45,6 +49,10 @@ def review_data(review: Review, show_customer: bool) -> dict:
     return data
 
 
+def criteria_labels() -> list[dict]:
+    return [{"key": k, "label": label} for k, label in Review.CRITERIA]
+
+
 def _trip_state(user, trip: Trip) -> dict:
     ids = access.company_ids(user)
     order = trip.allocation.order
@@ -54,6 +62,7 @@ def _trip_state(user, trip: Trip) -> dict:
     delivered = trip.status == Trip.Status.DELIVERED
     return {
         "review": review_data(review, show_customer=True) if review else None,
+        "criteria": criteria_labels(),
         "can_write": is_customer and delivered and review is None and access.can(user, "review"),
         "can_edit": is_customer and review is not None and review.can_edit() and access.can(user, "review"),
         "is_customer": is_customer,
@@ -73,17 +82,31 @@ def _visible_trip(user, pk) -> Trip:
     )
 
 
-def _clean(data) -> tuple[int, str]:
+def _score(data, key, required: bool) -> int | None:
+    raw = data.get(key)
+    if raw in (None, "") and not required:
+        return None
     try:
-        rating = int(data.get("rating"))
+        value = int(raw)
     except (TypeError, ValueError):
-        rating = 0
-    if not 1 <= rating <= 5:
-        raise ValidationError({"rating": "Оцінка — від 1 до 5."})
+        value = 0
+    if not 1 <= value <= 5:
+        raise ValidationError({key: "Оцінка — від 1 до 5."})
+    return value
+
+
+def _clean(data) -> dict:
+    """{rating, criteria: {punctuality, cargo_condition, documents}, comment}; критерії — необов'язкові
+    (можна й плоско, без вкладеного criteria)."""
+    out = {"rating": _score(data, "rating", required=True)}
+    criteria = data.get("criteria") if isinstance(data.get("criteria"), dict) else data
+    for k, _ in Review.CRITERIA:
+        out[k] = _score(criteria, k, required=False)
     comment = str(data.get("comment") or "").strip()
     if len(comment) > COMMENT_MAX:
         raise ValidationError({"comment": f"Коментар — до {COMMENT_MAX} символів."})
-    return rating, comment
+    out["comment"] = comment
+    return out
 
 
 @api_view(["GET", "POST"])
@@ -97,7 +120,8 @@ def trip_review(request, pk):
     if order.customer_id not in access.company_ids(request.user):
         raise PermissionDenied("Відгук про перевізника залишає замовник.")
     access.require(request.user, "review")  # посада: керівник або логіст (companies/roles.py)
-    rating, comment = _clean(request.data)
+    values = _clean(request.data)
+    rating = values["rating"]
     with transaction.atomic():
         locked = Trip.objects.select_for_update().get(pk=trip.pk)
         review = Review.objects.filter(trip=locked).first()
@@ -106,20 +130,24 @@ def trip_review(request, pk):
                 raise ValidationError({"detail": "Відгук можна залишити після доставки рейсу."})
             review = Review.objects.create(
                 trip=locked, carrier_id=trip.allocation.carrier_id, customer_id=order.customer_id,
-                author=request.user, rating=rating, comment=comment,
+                author=request.user, **values,
             )
             log(request.user, "review_created", review,
                 f"Відгук про перевізника {trip.allocation.carrier} за рейсом {trip.ttn_number}: {rating} з 5",
                 company=order.customer)
+            notify.carrier_reviewed(review, actor=request.user)
         else:
             if not review.can_edit(timezone.now()):
                 raise ValidationError({"detail": f"Відгук можна змінити лише протягом {Review.EDIT_DAYS} днів."})
             old = review.rating
-            review.rating, review.comment, review.author = rating, comment, request.user
-            review.save(update_fields=["rating", "comment", "author", "updated_at"])
+            for k, v in values.items():
+                setattr(review, k, v)
+            review.author = request.user
+            review.save(update_fields=[*values, "author", "updated_at"])
             log(request.user, "review_updated", review,
                 f"Змінено відгук про перевізника {trip.allocation.carrier} за рейсом {trip.ttn_number}: "
                 f"{old} → {rating} з 5", company=order.customer)
+            notify.carrier_reviewed(review, actor=request.user, updated=True)
     return Response(_trip_state(request.user, trip))
 
 
@@ -151,6 +179,7 @@ def carrier_reviews(request, pk):
     return Response({
         "carrier": {"id": carrier.id, "title": str(carrier)},
         "rating": carrier_rating(carrier.id),
+        "criteria": criteria_labels(),
         "can_reply": own,
         "reviews": [review_data(r, show_customer=own) for r in reviews],
     })

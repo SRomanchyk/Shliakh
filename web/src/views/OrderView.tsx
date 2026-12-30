@@ -9,7 +9,7 @@ import { LoadingWindowForm, loadingWindow } from "@/components/LoadingWindow";
 import { cancelTerms } from "@/components/TripChanges";
 import OrderInsurance from "@/components/OrderInsurance";
 import { PointLine } from "@/components/PointBits";
-import { CarrierReviewsList, RatingBadge } from "@/components/Reviews";
+import { CarrierRatingLine, CarrierReviewsList } from "@/components/Reviews";
 import TripsTable from "@/components/TripsTable";
 import { Badge, ControlPanel, Empty, Field, Loading, ProgressBar } from "@/components/ui";
 import { useApi } from "@/lib/api";
@@ -218,7 +218,7 @@ export default function OrderView() {
                     <tr>
                       <td>
                         {a.carrier.title}
-                        <div><RatingBadge rating={a.carrier_rating} /></div>
+                        <div><CarrierRatingLine rating={a.carrier_rating} /></div>
                       </td>
                       <td className="num">{a.trips}</td>
                       <td className="num">{fmtNum(a.volume_t, 3)}</td>
@@ -296,7 +296,7 @@ export default function OrderView() {
                       <td>
                         {f.carrier.title}
                         <div className="flex items-center gap-2">
-                          <RatingBadge rating={f.carrier_rating} />
+                          <CarrierRatingLine rating={f.carrier_rating} />
                           {isCustomer && f.carrier_rating.count > 0 && (
                             <button className="text-[12px] text-teal underline" onClick={() => setReviewsOf(reviewsOf === f.id ? null : f.id)}>
                               {reviewsOf === f.id ? "сховати" : "відгуки"}

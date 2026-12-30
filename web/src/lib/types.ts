@@ -185,7 +185,7 @@ export type IdleTerms = {
 export type Allocation = {
   id: number;
   carrier: CompanyBrief;
-  carrier_rating: CarrierRating;
+  carrier_rating: CarrierRatingFull;
   trips: number;
   volume_t: number;
   rate: number | null;
@@ -199,7 +199,7 @@ export type Allocation = {
 export type Offer = {
   id: number;
   carrier: CompanyBrief;
-  carrier_rating: CarrierRating;
+  carrier_rating: CarrierRatingFull;
   rate: number;
   trips: number;
   comment: string;
@@ -477,6 +477,8 @@ export type Review = {
   cargo_name: string;
   /** Відповідь перевізника (одна на відгук) або null */
   reply: { text: string; created_at: string } | null;
+  /** Хвиля 4: оцінки за критеріями (null — не оцінено; у старих відгуках усі null) */
+  criteria?: CarrierCriteria;
   // лише замовнику-автору й самому перевізнику
   customer?: string;
   ttn_number?: string;
@@ -490,12 +492,14 @@ export type TripReviewState = {
   is_customer: boolean;
   /** Перевізник рейсу може відповісти на відгук (ще не відповідав) */
   can_reply: boolean;
-  rating: CarrierRating;
+  rating: CarrierRatingFull;
+  criteria?: CarrierCriterionLabel[];
 };
 
 export type CarrierReviews = {
   carrier: { id: number; title: string };
-  rating: CarrierRating;
+  rating: CarrierRatingFull;
+  criteria?: CarrierCriterionLabel[];
   /** Це відгуки про мою компанію: можна відповідати */
   can_reply: boolean;
   reviews: Review[];
@@ -680,7 +684,7 @@ export type Counterparty = {
   orders_count: number;
   trips_count: number;
   last_trip: string | null;
-  rating: CarrierRating | null;
+  rating: CarrierRatingFull | null;
 };
 
 export type CounterpartyDetail = Counterparty & {
@@ -1076,7 +1080,7 @@ export type QueueScreen = {
 export type CustomerCriterion = "payment" | "idle" | "weight";
 export type CustomerRating = CarrierRating & { criteria: Record<CustomerCriterion, number | null> };
 
-export type CustomerReview = Omit<Review, "customer"> & {
+export type CustomerReview = Omit<Review, "customer" | "criteria"> & {
   criteria: Record<CustomerCriterion, number | null>;
   /** Перевізник-автор — лише самому замовнику */
   carrier?: string;
@@ -1103,3 +1107,10 @@ export type CustomerReviews = {
   can_reply: boolean;
   reviews: CustomerReview[];
 };
+
+// --- Хвиля 4: критерії у відгуку замовника про перевізника (вчасність, стан вантажу, документи) ---
+export type CarrierCriterion = "punctuality" | "cargo_condition" | "documents";
+export type CarrierCriteria = Record<CarrierCriterion, number | null>;
+export type CarrierCriterionLabel = { key: CarrierCriterion; label: string };
+/** Рейтинг перевізника із середніми за критеріями (null — критерій ще ніхто не оцінив). */
+export type CarrierRatingFull = CarrierRating & { criteria?: CarrierCriteria };

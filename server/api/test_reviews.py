@@ -90,7 +90,7 @@ class ReviewTests(TestCase):
         self.login(AGRO)
         self.post(self.trip, 5)
         self.post(Trip.objects.get(ttn_number="1042/02"), 4)
-        self.assertEqual(carrier_rating(self.pt.id), {"average": 4.5, "count": 2})
+        self.assertEqual({k: v for k, v in carrier_rating(self.pt.id).items() if k != "criteria"}, {"average": 4.5, "count": 2})
         url = reverse("api:carrier-reviews", args=[self.pt.id])
         r = self.client.get(url).json()  # замовник, з яким перевізник має договір
         self.assertEqual(r["rating"]["count"], 2)
@@ -191,4 +191,4 @@ class ReviewTests(TestCase):
         order = self.trip.allocation.order
         data = self.client.get(reverse("api:order-detail", args=[order.id])).json()
         alloc = next(a for a in data["allocations"] if a["carrier"]["id"] == self.pt.id)
-        self.assertEqual(alloc["carrier_rating"], {"average": 3.0, "count": 1})
+        self.assertEqual({k: v for k, v in alloc["carrier_rating"].items() if k != "criteria"}, {"average": 3.0, "count": 1})

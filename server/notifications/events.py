@@ -818,10 +818,11 @@ def order_window_changed(order, change: dict, carriers, actor=None):
             sound=change["hours_changed"])
 
 
-def carrier_reviewed(review, actor=None):
-    """Замовник залишив відгук про перевізника → перевізнику (керівник і логісти — ті, хто веде відгуки;
-    компанія з однієї людини — їй). Рішення 29.12.2026, хвиля 3."""
+def carrier_reviewed(review, actor=None, updated: bool = False):
+    """Замовник залишив (чи змінив) відгук про перевізника → перевізнику (керівник і логісти — ті, хто веде
+    відгуки; компанія з однієї людини — їй). Рішення 29.12.2026, хвиля 3."""
+    what = "змінив відгук" if updated else "залишив відгук"
     notify(review.carrier, K.CARRIER_REVIEW,
-           f"Замовник {review.customer} залишив відгук про вашу компанію за рейсом {review.trip.ttn_number}: "
+           f"Замовник {review.customer} {what} про вашу компанію за рейсом {review.trip.ttn_number}: "
            f"{review.rating} з 5.", _trip_link(review.trip),
            users=roles.users_with(review.carrier, roles.REVIEW), exclude=actor)

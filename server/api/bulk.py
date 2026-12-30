@@ -7,12 +7,12 @@
 
 from decimal import Decimal
 
-from django.db.models import Avg, Count, Prefetch, Q, Sum
+from django.db.models import Count, Prefetch, Q, Sum
 
 from orders.models import Allocation, Offer
 from tracking.models import Position
 from tracking.services import VISIBLE
-from trips.models import Review, Trip
+from trips.models import Trip, carrier_ratings
 
 from . import access
 
@@ -21,17 +21,7 @@ SITE_SIDE = {access.CUSTOMER, access.SHIPPER, access.CONSIGNEE}
 
 def ratings(carrier_ids) -> dict[int, dict]:
     """Рейтинги перевізників (як trips.models.carrier_rating) одним запитом."""
-    ids = set(carrier_ids)
-    out = {i: {"average": None, "count": 0} for i in ids}
-    if not ids:
-        return out
-    rows = Review.objects.filter(carrier_id__in=ids).values("carrier_id").annotate(
-        avg=Avg("rating"), n=Count("id"),
-    )
-    for r in rows:
-        out[r["carrier_id"]] = {"average": round(float(r["avg"]), 1) if r["avg"] is not None else None,
-                                "count": r["n"]}
-    return out
+    return carrier_ratings(carrier_ids)
 
 
 # --- Рейси ---------------------------------------------------------------------------------
