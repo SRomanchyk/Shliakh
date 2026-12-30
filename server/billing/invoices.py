@@ -26,6 +26,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import Max
 from django.utils import timezone
 
+from integrations import outbox as integration_outbox  # інтеграції
 from orders.models import Order, num
 from trips.models import Trip
 from trips.services import idle_time
@@ -145,10 +146,12 @@ def _create(trip: Trip, kind: str, issuer, payer, **fields) -> Invoice:
         seq = _next_seq(issuer, date.year)
         try:
             with transaction.atomic():
-                return Invoice.objects.create(
+                invoice = Invoice.objects.create(
                     trip=trip, kind=kind, issuer=issuer, payer=payer, year=date.year, seq=seq,
                     number=f"{seq}/{date:%y}", date=date, **snapshot_requisites(issuer, payer), **fields,
                 )
+                integration_outbox.invoice_event(invoice)  # інтеграції: «рахунок виставлено»
+                return invoice
         except IntegrityError:
             existing = Invoice.objects.filter(trip=trip, kind=kind).first()
             if existing:  # рахунок уже виставив паралельний запит

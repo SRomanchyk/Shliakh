@@ -1093,3 +1093,51 @@ export type CustomerReviews = {
   can_reply: boolean;
   reviews: CustomerReview[];
 };
+
+// --- інтеграції: облікові системи (хвиля 4, server/integrations/cabinet.py) ---------------------
+export type IntegrationKey = {
+  id: number;
+  name: string;
+  scope: "read";
+  scope_display: string;
+  prefix: string;
+  created_at: string;
+  created_by: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
+  is_active: boolean;
+};
+
+export type IntegrationWebhook = {
+  id: number;
+  url: string;
+  events: string[];
+  is_active: boolean;
+  secret_hint: string;
+  created_at: string;
+  created_by: string;
+};
+
+export type IntegrationDelivery = {
+  id: number;
+  event: string;
+  event_display: string;
+  url: string;
+  state: "pending" | "sent" | "failed";
+  state_display: string;
+  attempts: number;
+  created_at: string;
+  next_attempt_at: string;
+  sent_at: string | null;
+  last_status: number | null;
+  last_error: string;
+};
+
+export type IntegrationsOverview = {
+  /** Чи ввімкнено відправку подій на платформі (INTEGRATION_WEBHOOKS_ENABLED) */
+  webhooks_enabled: boolean;
+  events: { value: string; label: string }[];
+  keys: IntegrationKey[];
+  webhooks: IntegrationWebhook[];
+  deliveries: IntegrationDelivery[];
+};

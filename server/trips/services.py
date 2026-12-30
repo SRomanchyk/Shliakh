@@ -16,6 +16,7 @@ from audit.services import log
 from companies.models import Company
 from integrations.base import IntegrationError
 from integrations.signature import SignatureRequest, get_signer
+from integrations import outbox as integration_outbox  # інтеграції: події для облікових систем
 from notifications import events as notify
 from orders.models import Offer, Order, num
 
@@ -36,6 +37,7 @@ def _move(trip: Trip, expected: str, new: str, user=None, note: str = "", at=Non
     trip.status = new
     TripEvent.objects.create(trip=trip, kind=TripEvent.Kind.STATUS, status=new,
                              at=at or timezone.now(), note=note, created_by=user)
+    integration_outbox.trip_event(trip, "trip.status_changed")  # інтеграції
     return trip
 
 
@@ -61,6 +63,7 @@ def load(trip: Trip, loaded_t: Decimal, ticket: str = "", user=None, at=None, et
     trip.ttn_data = trip.build_ttn()
     trip.save(update_fields=["status", "loaded_t", "loading_ticket", "departed_loading_at",
                              "eta_unloading_at", "ttn_data"])
+    integration_outbox.trip_event(trip, "trip.weight_recorded")  # інтеграції
     return trip
 
 
@@ -95,6 +98,7 @@ def deliver(trip: Trip, unloaded_t: Decimal, ticket: str = "", user=None, at=Non
         trip.incident_since, trip.incident_note = None, ""
         fields += ["incident_since", "incident_note"]
     trip.save(update_fields=fields)
+    integration_outbox.trip_event(trip, "trip.weight_recorded")  # інтеграції
     complete_order_if_done(trip.order, at=at, notify_parties=notify_parties)
     return trip
 
@@ -155,6 +159,7 @@ def _close(order: Order, status: str, reason: str, user=None, at=None) -> Order:
     order.closed_by = user if getattr(user, "is_authenticated", False) else None
     order.close_reason = reason[:500]
     order.save(update_fields=["status", "closed_at", "closed_by", "close_reason", "updated_at"])
+    integration_outbox.order_event(order, f"order.{status}")  # інтеграції: order.completed / order.cancelled
     return order
 
 
@@ -373,6 +378,8 @@ def sign_ttn(trip: Trip, side: str, user=None) -> Trip:
     setattr(trip, field, at)
     trip.save(update_fields=[field])
     TripEvent.objects.create(trip=trip, kind=TripEvent.Kind.NOTE, at=at, note=label, created_by=user)
+    if side == "consignee":  # інтеграції: одержувач підписав е-ТТН і акт приймання
+        integration_outbox.trip_event(trip, "act.signed")
     return trip
 
 

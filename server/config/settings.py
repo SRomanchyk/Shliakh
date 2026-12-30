@@ -61,6 +61,7 @@ INSTALLED_APPS = [
     'market',  # карта замовлень: збережені пошуки перевізника й сповіщення про нові замовлення
     'queues',  # черга: електронна черга й слоти на точках (хвиля 2)
     'ops',  # службове: backup/restore, /api/health/, номер запиту (без моделей)
+    'integrations',  # інтеграції: зовнішні коди, ключі API, події для облікових систем (хвиля 4)
 ]
 
 AUTH_USER_MODEL = 'accounts.User'
@@ -438,3 +439,14 @@ WEB_PUSH_SUBJECT = env.str('WEB_PUSH_SUBJECT', default='')
 # точки приймається з позначкою «далеко від точки»; місць у слоті, якщо точка не вказала пропускну здатність.
 QUEUE_FAR_FROM_POINT_M = env.int('QUEUE_FAR_FROM_POINT_M', default=2000)
 QUEUE_DEFAULT_THROUGHPUT = env.int('QUEUE_DEFAULT_THROUGHPUT', default=4)
+
+# --- інтеграції: облікові системи клієнтів (рішення 30.12.2026, docs/integrations.md «Облікові системи») ---
+# Відправка подій (вебхуків) у системи клієнтів. Поки False — події лише накопичуються в черзі.
+INTEGRATION_WEBHOOKS_ENABLED = env.bool('INTEGRATION_WEBHOOKS_ENABLED', default=False)
+# Адаптер облікової системи (integrations/accounting.py): stub | bas | medoc | odoo
+INTEGRATION_ACCOUNTING_BACKEND = env.str('INTEGRATION_ACCOUNTING_BACKEND', default='stub')
+if INTEGRATION_WEBHOOKS_ENABLED:
+    CELERY_BEAT_SCHEDULE['integrations-webhooks'] = {
+        'task': 'integrations.tasks.send_webhooks',
+        'schedule': 60,
+    }

@@ -8,6 +8,8 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 
+from integrations import outbox as integration_outbox  # інтеграції
+
 from .models import Allocation, Offer, Order
 
 
@@ -22,6 +24,7 @@ def publish(order: Order) -> Order:
             "компенсацію недостачі."]})
     order.status = Order.Status.PUBLISHED
     order.save(update_fields=["status", "updated_at"])
+    integration_outbox.order_event(order, "order.published")  # інтеграції: подія для облікових систем
     return order
 
 

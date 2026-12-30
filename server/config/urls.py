@@ -3,6 +3,7 @@ from django.urls import include, path
 
 from accounts.views import admin_login
 from api import media_views
+from integrations import urls as integrations_urls  # інтеграції
 from ops import views as ops_views
 
 admin.site.site_header = "Шлях — адміністрування"
@@ -16,6 +17,9 @@ urlpatterns = [
     path('admin/login/', admin_login, name='admin-login'),
     path('admin/', admin.site.urls),
     path('api/health/', ops_views.health, name='health'),  # моніторинг, без входу
+    # інтеграції: дані для облікових систем за ключем API (/api/v1/) і налаштування в кабінеті — до 'api/'
+    path('api/v1/', include(integrations_urls.v1_urls)),
+    path('api/integrations/', include(integrations_urls.cabinet_urls)),
     path('api/', include('api.urls')),  # дані для кабінетів
     path('t/', include('tracking.urls')),  # П-6: трекінг рейсу за посиланням
 ]

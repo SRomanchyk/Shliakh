@@ -22,6 +22,7 @@ from billing import tariffs
 from companies import roles as perm
 from companies.models import Company
 from fleet.models import BodyType, LicenseCategory, Trailer, catalog_entries
+from integrations import outbox as integration_outbox  # інтеграції
 from notifications import driver as driver_push  # push водію
 from market import services as market_services
 from notifications import events as notify
@@ -448,6 +449,7 @@ def cancel_trip(request, pk):
         # останній незавершений рейс скасовано, а обсяг уже доставлено — замовлення завершується
         trip_services.complete_order_if_done(trip.order)
         driver_push.trip_cancelled(trip, "скасовано перевізником")  # push водію
+        integration_outbox.trip_event(trip, "trip.status_changed")  # інтеграції: подія для облікових систем
     return Response({"ok": True})
 
 

@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import CompanyForm from "@/components/CompanyForm";
+import CompanyTabs from "@/components/CompanyTabs"; // інтеграції
 import { CustomerReviewsList } from "@/components/CustomerReviews";
 import { CarrierReviewsList } from "@/components/Reviews";
 import { Badge, ControlPanel, Empty, Field, Loading } from "@/components/ui";
@@ -66,6 +67,7 @@ export default function CompanyView() {
       <ControlPanel title={company.title}>
         <Badge code={company.accreditation ? "approved" : "pending"}>{company.accreditation_display}</Badge>
       </ControlPanel>
+      <CompanyTabs active="profile" />{/* інтеграції: вкладка «Інтеграції» для адміністратора */}
       <div className="grid gap-3 p-3 sm:gap-4 sm:p-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
         <section className="sheet">
           <div className="mb-2 flex items-center">
