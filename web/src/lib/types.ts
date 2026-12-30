@@ -113,7 +113,15 @@ export type Order = {
   progress: Progress;
   my_roles: Role[];
   carriers: string[];
-} & IdleTerms & Insurance & CompensationTerms;
+} & IdleTerms & Insurance & CompensationTerms & LoadingHours;
+
+/** Хвиля 4: години вікна завантаження («з 08:00 до 14:00»); null — у години роботи точки.
+ *  loading_window_display — період і години одним рядком. */
+export type LoadingHours = {
+  loading_time_from: string | null;
+  loading_time_to: string | null;
+  loading_window_display: string;
+};
 
 /** Компенсації недовозу (задача 2.7): норма убутку (null — з довідника), чинна норма, похибка ваг, %;
  *  за якою вагою фрахт за тонну. */
@@ -177,7 +185,7 @@ export type IdleTerms = {
 export type Allocation = {
   id: number;
   carrier: CompanyBrief;
-  carrier_rating: CarrierRating;
+  carrier_rating: CarrierRatingFull;
   trips: number;
   volume_t: number;
   rate: number | null;
@@ -195,7 +203,7 @@ export type Allocation = {
 export type Offer = {
   id: number;
   carrier: CompanyBrief;
-  carrier_rating: CarrierRating;
+  carrier_rating: CarrierRatingFull;
   rate: number;
   trips: number;
   comment: string;
@@ -276,6 +284,8 @@ export type Ttn = {
   shipper: TtnCompany;
   consignee: TtnCompany;
   loading_point: string;
+  /** Години вікна завантаження (хвиля 4); у зафіксованих раніше ТТН немає. */
+  loading_hours?: string;
   unloading_point: string;
   cargo: {
     name: string;
@@ -377,6 +387,8 @@ export type TripDetail = Trip & {
   can_open_dispute: boolean;
   /** Причини, з яких ще можна відкрити спір (з тієї самої двох відкритих не буває). */
   dispute_reasons: { value: string; label: string }[];
+  /** Хвиля 4: до коли можна відкрити спір про недостачу (hours після приймання); null — приймання ще не було. */
+  shortage_dispute?: { until: string; hours: number; expired: boolean } | null;
   /** Заморожено за відкритими спорами, грн (лише тим, хто бачить ціну фрахту). */
   disputed_amount: number | null;
   can_clear_incident: boolean;
@@ -473,6 +485,8 @@ export type Review = {
   cargo_name: string;
   /** Відповідь перевізника (одна на відгук) або null */
   reply: { text: string; created_at: string } | null;
+  /** Хвиля 4: оцінки за критеріями (null — не оцінено; у старих відгуках усі null) */
+  criteria?: CarrierCriteria;
   // лише замовнику-автору й самому перевізнику
   customer?: string;
   ttn_number?: string;
@@ -486,12 +500,14 @@ export type TripReviewState = {
   is_customer: boolean;
   /** Перевізник рейсу може відповісти на відгук (ще не відповідав) */
   can_reply: boolean;
-  rating: CarrierRating;
+  rating: CarrierRatingFull;
+  criteria?: CarrierCriterionLabel[];
 };
 
 export type CarrierReviews = {
   carrier: { id: number; title: string };
-  rating: CarrierRating;
+  rating: CarrierRatingFull;
+  criteria?: CarrierCriterionLabel[];
   /** Це відгуки про мою компанію: можна відповідати */
   can_reply: boolean;
   reviews: Review[];
@@ -676,7 +692,7 @@ export type Counterparty = {
   orders_count: number;
   trips_count: number;
   last_trip: string | null;
-  rating: CarrierRating | null;
+  rating: CarrierRatingFull | null;
 };
 
 export type CounterpartyDetail = Counterparty & {
@@ -1072,7 +1088,7 @@ export type QueueScreen = {
 export type CustomerCriterion = "payment" | "idle" | "weight";
 export type CustomerRating = CarrierRating & { criteria: Record<CustomerCriterion, number | null> };
 
-export type CustomerReview = Omit<Review, "customer"> & {
+export type CustomerReview = Omit<Review, "customer" | "criteria"> & {
   criteria: Record<CustomerCriterion, number | null>;
   /** Перевізник-автор — лише самому замовнику */
   carrier?: string;
@@ -1146,6 +1162,7 @@ export type IntegrationsOverview = {
   keys: IntegrationKey[];
   webhooks: IntegrationWebhook[];
   deliveries: IntegrationDelivery[];
+};
 
 // --- посилання на замовлення для знайомих перевізників (рішення 30.12.2026) -----------------------
 
@@ -1236,3 +1253,10 @@ export type SharedOrder = {
     my_offer: { status: string; status_display: string; trips: number } | null;
   } | null;
 };
+
+// --- Хвиля 4: критерії у відгуку замовника про перевізника (вчасність, стан вантажу, документи) ---
+export type CarrierCriterion = "punctuality" | "cargo_condition" | "documents";
+export type CarrierCriteria = Record<CarrierCriterion, number | null>;
+export type CarrierCriterionLabel = { key: CarrierCriterion; label: string };
+/** Рейтинг перевізника із середніми за критеріями (null — критерій ще ніхто не оцінив). */
+export type CarrierRatingFull = CarrierRating & { criteria?: CarrierCriteria };

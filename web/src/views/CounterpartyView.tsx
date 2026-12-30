@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { CustomerReviewsList } from "@/components/CustomerReviews";
-import { CarrierReviewsList, RatingBadge } from "@/components/Reviews";
+import { CarrierRatingLine, CarrierReviewsList } from "@/components/Reviews";
 import { Badge, ControlPanel, Empty, Field, Loading } from "@/components/ui";
 import { useApi } from "@/lib/api";
 import { fmtDate, fmtPeriod, fmtT } from "@/lib/format";
@@ -45,7 +45,7 @@ export default function CounterpartyView() {
               <Field label="Акредитація">{c.accreditation_display}</Field>
               <Field label="Ролі на платформі">{c.platform_roles.join(", ")}</Field>
               <Field label="Щодо нас">{c.roles.map((r) => r.label).join(", ")}</Field>
-              {c.rating && <Field label="Рейтинг"><RatingBadge rating={c.rating} /></Field>}
+              {c.rating && <Field label="Рейтинг"><CarrierRatingLine rating={c.rating} /></Field>}
             </dl>
           </section>
           {c.reviews_visible ? (

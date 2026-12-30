@@ -303,6 +303,8 @@ class Trip(models.Model):
             "customer": company(o.customer),
             "shipper": company(o.shipper),
             "consignee": company(self.cur_consignee),  # з урахуванням переадресації до завантаження
+            # години вікна завантаження замовлення (хвиля 4); у зафіксованих раніше ТТН ключа немає
+            "loading_hours": o.loading_hours,
             "loading_point": self.cur_loading_point.address,
             "unloading_point": self.cur_unloading_point.address,
             "cargo": {
@@ -391,6 +393,20 @@ def dispute_acceptance_days() -> int:
     """Скільки днів сторона може заперечити рішення оператора; мовчання — прийнято
     (DISPUTE_ACCEPTANCE_DAYS, за замовчуванням 5; ПС-9)."""
     return _days_setting("DISPUTE_ACCEPTANCE_DAYS", 5)
+
+
+def shortage_dispute_hours() -> int:
+    """Скільки годин після приймання вантажу можна відкрити спір про недостачу (SHORTAGE_DISPUTE_HOURS,
+    за замовчуванням 24; рішення 29.12.2026, хвиля 2 — разом із правилами спорів)."""
+    return _days_setting("SHORTAGE_DISPUTE_HOURS", 24)
+
+
+def shortage_dispute_until(trip):
+    """До коли можна відкрити спір про недостачу: SHORTAGE_DISPUTE_HOURS від приймання (delivered_at).
+    До приймання строку ще немає — None. Інші види спорів цим строком не обмежені."""
+    if trip.delivered_at is None:
+        return None
+    return trip.delivered_at + timedelta(hours=shortage_dispute_hours())
 
 
 class Dispute(models.Model):
@@ -574,10 +590,14 @@ class Review(models.Model):
     """Відгук замовника про перевізника після доставленого рейсу: оцінка 1–5 і короткий коментар.
     Один відгук на рейс; змінити можна протягом EDIT_DAYS днів після створення.
     Рейтинг перевізника — середня оцінка всіх його відгуків.
-    Перевізник може один раз відповісти на відгук; відповідь показується під відгуком."""
+    Перевізник може один раз відповісти на відгук; відповідь показується під відгуком.
+    Хвиля 4 (рішення 29.12.2026, хвиля 3): необов'язкові оцінки 1–5 за критеріями — вчасність, стан вантажу,
+    документи — на додачу до загальної. Старі відгуки — без критеріїв (порожньо)."""
 
     EDIT_DAYS = 7
     REPLY_MAX = 1000
+    # (поле, назва) — кабінет показує критерії в цьому порядку
+    CRITERIA = [("punctuality", "Вчасність"), ("cargo_condition", "Стан вантажу"), ("documents", "Документи")]
 
     trip = models.OneToOneField(Trip, on_delete=models.CASCADE, related_name="review", verbose_name="рейс")
     carrier = models.ForeignKey(
@@ -592,6 +612,18 @@ class Review(models.Model):
     )
     rating = models.PositiveSmallIntegerField(
         "оцінка", validators=[MinValueValidator(1), MaxValueValidator(5)],
+    )
+    punctuality = models.PositiveSmallIntegerField(
+        "вчасність", null=True, blank=True, validators=[MinValueValidator(1), MaxValueValidator(5)],
+        help_text="Подача на завантаження й доставка вчасно",
+    )
+    cargo_condition = models.PositiveSmallIntegerField(
+        "стан вантажу", null=True, blank=True, validators=[MinValueValidator(1), MaxValueValidator(5)],
+        help_text="Без недостачі, пошкоджень і змішування",
+    )
+    documents = models.PositiveSmallIntegerField(
+        "документи", null=True, blank=True, validators=[MinValueValidator(1), MaxValueValidator(5)],
+        help_text="ТТН, талони, акти — вчасно й без помилок",
     )
     comment = models.CharField("коментар", max_length=500, blank=True)
     created_at = models.DateTimeField("створено", auto_now_add=True)
@@ -622,11 +654,28 @@ class Review(models.Model):
         return (now or timezone.now()) <= self.editable_until
 
 
+def _avg(value):
+    return round(float(value), 1) if value is not None else None
+
+
+def carrier_ratings(carrier_ids) -> dict[int, dict]:
+    """Рейтинги перевізників одним запитом: середня загальна оцінка (до десятих), кількість відгуків і середні
+    за критеріями (хвиля 4; лише з відгуків, де критерій оцінено, — старі відгуки їх не тягнуть униз)."""
+    ids = set(carrier_ids)
+    out = {i: {"average": None, "count": 0, "criteria": {k: None for k, _ in Review.CRITERIA}} for i in ids}
+    if not ids:
+        return out
+    aggs = {"avg": models.Avg("rating"), "n": models.Count("id")}
+    aggs |= {f"c_{k}": models.Avg(k) for k, _ in Review.CRITERIA}
+    for r in Review.objects.filter(carrier_id__in=ids).values("carrier_id").annotate(**aggs):
+        out[r["carrier_id"]] = {"average": _avg(r["avg"]), "count": r["n"],
+                                "criteria": {k: _avg(r[f"c_{k}"]) for k, _ in Review.CRITERIA}}
+    return out
+
+
 def carrier_rating(carrier_id) -> dict:
-    """Рейтинг перевізника: середня оцінка (до десятих) і кількість відгуків."""
-    agg = Review.objects.filter(carrier_id=carrier_id).aggregate(avg=models.Avg("rating"), n=models.Count("id"))
-    avg = agg["avg"]
-    return {"average": round(float(avg), 1) if avg is not None else None, "count": agg["n"]}
+    """Рейтинг перевізника: середня оцінка (до десятих), кількість відгуків і середні за критеріями."""
+    return carrier_ratings([carrier_id])[carrier_id]
 
 
 # --- карта: координати й відгуки — відгук перевізника про замовника (рішення 29.12.2026, хвиля 2) -------

@@ -31,6 +31,7 @@ const EMPTY: Form = {
   cargo_price_per_t: "", packaging: "Навалом", accompanying_docs: "", total_t: "", trip_t: "25", body: "",
   temperature: "", date_from: "", date_to: "", rate_unit: "per_t", budget_rate: "", distance_km: "", notes: "",
   loading_point_note: "", unloading_point_note: "",
+  loading_time_from: "", loading_time_to: "",  // години вікна завантаження (хвиля 4)
   loading_free_hours: "3", loading_idle_rate: "0", unloading_free_hours: "3", unloading_idle_rate: "0",
   idle_run_percent: "",
   // компенсації недовозу (задача 2.7): норма убутку, похибка ваг, вага для фрахту
@@ -255,6 +256,12 @@ export default function NewOrderView() {
             </Row>
             <Row label="Завантаження по" error={err("date_to")}>
               <input className="field" type="date" value={f.date_to} onChange={(e) => set("date_to", e.target.value)} />
+            </Row>
+            <Row label="Години завантаження" error={err("loading_time_from") || err("loading_time_to")} hint="Щодня в межах періоду, напр. з 08:00 до 14:00. Порожньо — у години роботи точки">
+              <span className="flex items-center gap-2">
+                з <input className="field w-28" type="time" aria-label="Завантаження з (година)" value={f.loading_time_from} onChange={(e) => set("loading_time_from", e.target.value)} />
+                до <input className="field w-28" type="time" aria-label="Завантаження до (година)" value={f.loading_time_to} onChange={(e) => set("loading_time_to", e.target.value)} />
+              </span>
             </Row>
             <Row label="Ставка" error={err("rate_unit")}>
               <span className="flex gap-4 pt-1">

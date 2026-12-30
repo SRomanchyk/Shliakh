@@ -153,6 +153,8 @@ class RedirectInTransitTests(RedirectBase):
         doc = self.client.get(url).json()
         self.assertEqual(doc["number"], req.addendum_number)
         self.assertEqual(Decimal(doc["surcharge_rate"]), Decimal("40"))
+        # хвиля 4: доплата за тонну — остаточно за вагою на вивантаженні
+        self.assertIn("остаточно — за вагою на вивантаженні", doc["surcharge_terms"])
         self.assertTrue(doc["can_sign"])
         self.assertEqual(self.act(req, "sign-addendum").status_code, 200)
         self.assertEqual(self.act(req, "sign-addendum").status_code, 403)  # двічі не можна

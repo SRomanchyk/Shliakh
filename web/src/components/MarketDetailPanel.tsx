@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { idleTerms } from "@/components/IdleTime";
+import { loadingWindow } from "@/components/LoadingWindow";
 import { CustomerRatingLine, CustomerReviewsList } from "@/components/CustomerReviews";
 import { MapsLink, VerifiedBadge } from "@/components/PointBits";
 import { Field, Loading } from "@/components/ui";
@@ -102,7 +103,7 @@ export function MarketDetailPanel({
             <Field label="Обсяг">
               {fmtNum(o.total_t, 2)} т · {o.planned_trips} рейсів по {fmtNum(o.trip_t, 2)} т · вільно <b>{o.free_trips}</b>
             </Field>
-            <Field label="Завантаження">{fmtPeriod(o.date_from, o.date_to)}</Field>
+            <Field label="Завантаження">{loadingWindow(o)}</Field>
             <Field label="Кузов">{o.body_display}{o.temperature && `, ${o.temperature}`}</Field>
             <Field label="Простій">{idleTerms(o)}</Field>
             {o.accompanying_docs && <Field label="Документи">{o.accompanying_docs}</Field>}

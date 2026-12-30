@@ -58,6 +58,7 @@ class OrderAdmin(admin.ModelAdmin):
         ]}),
         ("Обсяг і перевезення", {"fields": [
             ("total_t", "trip_t", "planned_trips_display"), ("body", "temperature"), ("date_from", "date_to"),
+            ("loading_time_from", "loading_time_to"),  # години вікна завантаження (хвиля 4)
         ]}),
         ("Ставка", {"fields": [("rate_unit", "budget_rate")]}),
         ("Простої", {"fields": [("loading_free_hours", "loading_idle_rate"), ("unloading_free_hours", "unloading_idle_rate")]}),

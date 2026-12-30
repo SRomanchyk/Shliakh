@@ -42,7 +42,8 @@ def later(days):
 
 
 @override_settings(PLATFORM_FEE_PER_T="10", MEDIA_ROOT=MEDIA, MEDIA_SERVE="django",
-                   DISPUTE_RESPONSE_DAYS=3, DISPUTE_ACCEPTANCE_DAYS=5)
+                   DISPUTE_RESPONSE_DAYS=3, DISPUTE_ACCEPTANCE_DAYS=5,
+                   SHORTAGE_DISPUTE_HOURS=24 * 3650)  # демо-рейси доставлено давно; строк — test_shortage_deadline
 class DisputeTests(TestCase):
     @classmethod
     def setUpTestData(cls):

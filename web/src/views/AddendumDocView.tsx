@@ -15,6 +15,8 @@ type Addendum = {
   kind: string; kind_display: string; stage: string; ttn_number: string; after_loading: boolean;
   customer: Party; carrier: Party; changes: ChangeRow[]; reason: string; point_note: string; extra_km: number | null;
   surcharge_unit: string; surcharge_unit_display: string;
+  /** Хвиля 4: умова доплати за тонну («остаточно — за вагою на вивантаженні»); порожньо для доплати за рейс */
+  surcharge_terms?: string;
   /** null — посада не бачить сум (диспетчер) */
   surcharge_rate: number | string | null; surcharge_amount: number | string | null; tonnes: number | string;
   idle_hours: number | string | null; idle_amount: number | string | null; sees_money: boolean;
@@ -48,7 +50,7 @@ export default function AddendumDocView() {
   const surcharge = !a.surcharge_unit ? "без доплати"
     : rate == null ? HIDDEN
       : a.surcharge_unit === "per_t"
-        ? `${fmtNum(rate)} ${unit} × ${fmtNum(n(a.tonnes), 3)} т = ${fmtUah(n(a.surcharge_amount))} (з ПДВ; остаточно — за вагою на вивантаженні)`
+        ? `${fmtNum(rate)} ${unit} × ${fmtNum(n(a.tonnes), 3)} т = ${fmtUah(n(a.surcharge_amount))} (з ПДВ, попередньо)`
         : `${fmtUah(rate)} за рейс (з ПДВ)`;
   const rows: [string, React.ReactNode][] = [
     ["Договір-заявка", `№ ${a.contract_number || "—"} від ${fmtDate(a.contract_date.slice(0, 10))}`],
@@ -60,6 +62,9 @@ export default function AddendumDocView() {
     ["Додатковий пробіг", a.extra_km != null ? `${a.extra_km} км` : ""],
     ["Доплата до фрахту", surcharge],
   ];
+  // Для доплати за тонну — окрема умова угоди, видна й посадам без сум (рішення 29.12.2026, хвиля 3)
+  const perTTerms = a.surcharge_terms || (a.surcharge_unit === "per_t" ? "Доплата за тонну остаточно — за вагою на вивантаженні." : "");
+  if (perTTerms) rows.push(["Вага для доплати", perTTerms]);
   if (n(a.idle_hours) != null) {
     rows.push(["Простій на попередній точці понад норму", `${fmtNum(n(a.idle_hours))} год`
       + (a.sees_money ? (n(a.idle_amount) != null ? ` = ${fmtUah(n(a.idle_amount))}` : "") : `; сума — ${HIDDEN}`)

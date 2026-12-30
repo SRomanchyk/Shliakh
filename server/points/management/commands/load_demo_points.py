@@ -37,13 +37,16 @@ DEMO = [
     ("99000105", "Зерновий термінал, порт Чорноморськ", K.TERMINAL, U.UNLOADING,
      "DEMO51010201", "вул. Транспортна", "1", "46.293600", "30.661400", H24, 8, True, 12,
      "Диспетчерська терміналу", "В'їзд №3. Без запису в чергу на територію не пускають."),
-    ("99000106", "Столичний млин, приймання зерна", K.MILL, U.UNLOADING,
+    ("99000106", "Столичний млин, Київ", K.MILL, U.BOTH,
      "DEMO80", "вул. Електродна", "4", "50.401200", "30.634500", WORKDAYS, 2, False, 4,
-     "Приймальна лабораторія", ""),
+     "Приймальна лабораторія", "Ворота №1 — приймання зерна (лабораторія), ворота №2 — склад борошна."),
     ("99000107", "Дунай-Агротермінал, Ізмаїл", K.TERMINAL, U.UNLOADING,
      "DEMO51020101", "вул. Портова", "7", "45.340200", "28.847100", H24, 4, True, 6,
      "Чергова зміна", ""),
 ]
+
+# Перейменовані демо-точки: повторний запуск на старій базі оновлює ту саму точку, а не створює дубль
+OLD_NAMES = {"Столичний млин, Київ": ["Столичний млин, приймання зерна"]}
 
 # черга (хвиля 2): точки із записом на час, але без обов'язкового запису — тік показує чергу на завантаженні
 SLOTS_OPTIONAL = {"Тік ПСП «Нива Полтавщини», с. Мачухи"}
@@ -60,6 +63,16 @@ TWO_FLOWS = {
                     "schedule": {**{d: [["08:00", "18:00"]] for d in ("mon", "tue", "wed", "thu", "fri")},
                                  "sat": [["08:00", "13:00"]], "sun": []}},
     },
+    # Млин (хвиля 4): приймає зерно за записом (слоти, без обов'язкового запису) у години роботи точки,
+    # а борошно відвантажує живою чергою по буднях 09:00–17:00 — 2 машини на годину (палети, навантажувач).
+    "Столичний млин, Київ": {
+        "unloading": {"queue_mode": "slots", "queue_required": False, "throughput_per_hour": 4,
+                      "late_tolerance_min": 30, "schedule": {}},
+        "loading": {"queue_mode": "live", "queue_required": False, "throughput_per_hour": 2,
+                    "late_tolerance_min": 30,
+                    "schedule": {**{d: [["09:00", "17:00"]] for d in ("mon", "tue", "wed", "thu", "fri")},
+                                 "sat": [], "sun": []}},
+    },
 }
 
 
@@ -73,7 +86,8 @@ class Command(BaseCommand):
         for i, row in enumerate(DEMO, 1):
             (code, name, kind, use, settlement, street, building, lat, lng, schedule, ramps, queue,
              throughput, contact, note) = row
-            point = Point.objects.filter(name=name).first() or Point(name=name)
+            point = Point.objects.filter(name__in=[name, *OLD_NAMES.get(name, [])]).first() or Point(name=name)
+            point.name = name
             owner = Company.objects.get(code=code)
             point.company, point.added_by = owner, owner
             point.kind, point.use = kind, use

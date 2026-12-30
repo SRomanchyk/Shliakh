@@ -79,6 +79,15 @@ def _money(value) -> Decimal | None:
     return d.quantize(Decimal("0.01"))
 
 
+# Умова додаткової угоди для доплати за тонну (рішення 29.12.2026, хвиля 3): у рахунок іде вага за умовами
+# договору (billing.services — після вивантаження), тож у документі це сказано прямо.
+PER_T_FINAL_TERMS = "Доплата за тонну остаточно — за вагою на вивантаженні (талон зважування одержувача)."
+
+
+def surcharge_terms(unit: str) -> str:
+    return PER_T_FINAL_TERMS if unit == R.SurchargeUnit.PER_T else ""
+
+
 def surcharge_tonnes(trip: Trip) -> Decimal:
     """Тонни для доплати за тонну: фактично завантажено, а до завантаження — план рейсу."""
     return trip.loaded_t or trip.planned_t or Decimal(0)

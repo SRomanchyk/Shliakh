@@ -5,15 +5,16 @@ import { Fragment, useState } from "react";
 import { useParams } from "next/navigation";
 import AssignTrip from "@/components/AssignTrip";
 import { idleTerms } from "@/components/IdleTime";
+import { LoadingWindowForm, loadingWindow } from "@/components/LoadingWindow";
 import { cancelTerms } from "@/components/TripChanges";
 import OrderInsurance from "@/components/OrderInsurance";
 import OrderShareLinks from "@/components/OrderShareLinks"; // посилання на замовлення для знайомих перевізників
 import { PointLine } from "@/components/PointBits";
-import { CarrierReviewsList, RatingBadge } from "@/components/Reviews";
+import { CarrierRatingLine, CarrierReviewsList } from "@/components/Reviews";
 import TripsTable from "@/components/TripsTable";
 import { Badge, ControlPanel, Empty, Field, Loading, ProgressBar } from "@/components/ui";
 import { useApi } from "@/lib/api";
-import { fmtDateTime, fmtNum, fmtPeriod, fmtUah } from "@/lib/format";
+import { fmtDateTime, fmtNum, fmtUah } from "@/lib/format";
 import { CanDo, useAccess, useSession } from "@/lib/session";
 import { useAction } from "@/lib/useAction";
 import type { OrderDetail, Trip } from "@/lib/types";
@@ -37,6 +38,7 @@ export default function OrderView() {
   const [ownForm, setOwnForm] = useState(false);
   const [ownTrips, setOwnTrips] = useState("");
   const [releaseTrips, setReleaseTrips] = useState<Record<number, string>>({});
+  const [windowOpen, setWindowOpen] = useState(false); // хвиля 4: зміна вікна завантаження
   const refresh = () => {
     reload();
     trips.reload();
@@ -92,6 +94,11 @@ export default function OrderView() {
             <button className="btn-secondary" onClick={() => setClosing(closing === "complete" ? null : "complete")}>Завершити замовлення</button>
           </CanDo>
         )}
+        {isCustomer && !["completed", "cancelled"].includes(o.status) && (
+          <CanDo hide action="orders">
+            <button className="btn-secondary" onClick={() => setWindowOpen(!windowOpen)}>Змінити вікно завантаження</button>
+          </CanDo>
+        )}
         {o.closing.can_cancel && (
           <CanDo hide>
             <button className="btn-secondary" onClick={() => setClosing(closing === "cancel" ? null : "cancel")}>Скасувати замовлення</button>
@@ -99,6 +106,7 @@ export default function OrderView() {
         )}
       </ControlPanel>
       {action.error && <p role="alert" className="border-b border-red-200 bg-red-50 px-4 py-2 text-red-800">{action.error}</p>}
+      {windowOpen && <LoadingWindowForm order={o} onDone={refresh} onCancel={() => setWindowOpen(false)} />}
       {closing && (
         <form
           className="flex flex-wrap items-end gap-2 border-b border-line bg-amber-50 px-4 py-3"
@@ -194,7 +202,7 @@ export default function OrderView() {
                 <PointLine p={o.unloading_point} note={o.unloading_point_note} />
               </Field>
               <Field label="Відстань">{o.distance_km ? `${o.distance_km} км` : ""}</Field>
-              <Field label="Період завантаження">{fmtPeriod(o.date_from, o.date_to)}</Field>
+              <Field label="Вікно завантаження">{loadingWindow(o)}</Field>
               <Field label="Кузов">{o.body_display}{o.temperature && `, ${o.temperature}`}</Field>
               <Field label="Ставка">{o.rate_unit_display}</Field>
               {isCustomer && seesMoney && <Field label="Бюджет">{o.budget_rate ? `${fmtNum(o.budget_rate)} ${suffix}` : "запит цін"}</Field>}
@@ -263,7 +271,7 @@ export default function OrderView() {
                     <tr>
                       <td>
                         {own ? <span className="font-semibold">Свій транспорт</span> : a.carrier.title}
-                        <div>{own ? <span className="text-[12px] text-quiet">{a.carrier.title}</span> : <RatingBadge rating={a.carrier_rating} />}</div>
+                        <div>{own ? <span className="text-[12px] text-quiet">{a.carrier.title}</span> : <CarrierRatingLine rating={a.carrier_rating} />}</div>
                       </td>
                       <td className="num">{a.trips}</td>
                       <td className="num">{fmtNum(a.volume_t, 3)}</td>
@@ -367,7 +375,7 @@ export default function OrderView() {
                       <td>
                         {f.carrier.title}
                         <div className="flex items-center gap-2">
-                          <RatingBadge rating={f.carrier_rating} />
+                          <CarrierRatingLine rating={f.carrier_rating} />
                           {isCustomer && f.carrier_rating.count > 0 && (
                             <button className="text-[12px] text-teal underline" onClick={() => setReviewsOf(reviewsOf === f.id ? null : f.id)}>
                               {reviewsOf === f.id ? "сховати" : "відгуки"}

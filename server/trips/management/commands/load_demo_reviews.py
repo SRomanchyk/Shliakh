@@ -10,12 +10,13 @@ from django.db import transaction
 
 from trips.models import Review, Trip
 
-# ТТН → (оцінка, коментар). Тексти — тестові, для перевірки екрана.
+# ТТН → (оцінка, коментар, критерії: вчасність, стан вантажу, документи — None: не оцінено, як у старих
+# відгуках). Тексти — тестові, для перевірки екрана.
 DEMO = {
-    "1036/01": (5, "Демо-відгук: приїхали вчасно, документи в порядку."),
-    "1036/02": (4, "Демо-відгук: невелике запізнення на вивантаження, попередили заздалегідь."),
-    "1042/01": (5, "Демо-відгук: без зауважень."),
-    "1042/02": (3, "Демо-відгук: довго чекали на завантаження, водій не відповідав на дзвінки."),
+    "1036/01": (5, "Демо-відгук: приїхали вчасно, документи в порядку.", (5, 5, 5)),
+    "1036/02": (4, "Демо-відгук: невелике запізнення на вивантаження, попередили заздалегідь.", (3, 5, 5)),
+    "1042/01": (5, "Демо-відгук: без зауважень.", None),
+    "1042/02": (3, "Демо-відгук: довго чекали на завантаження, водій не відповідав на дзвінки.", (2, 4, 4)),
 }
 
 
@@ -28,10 +29,11 @@ class Command(BaseCommand):
         trips = Trip.objects.filter(ttn_number__in=DEMO, status=Trip.Status.DELIVERED).select_related(
             "allocation__order")
         for trip in trips:
-            rating, comment = DEMO[trip.ttn_number]
+            rating, comment, criteria = DEMO[trip.ttn_number]
+            scores = dict(zip((k for k, _ in Review.CRITERIA), criteria or (None, None, None)))
             _, new = Review.objects.get_or_create(trip=trip, defaults={
                 "carrier_id": trip.allocation.carrier_id, "customer_id": trip.allocation.order.customer_id,
-                "rating": rating, "comment": comment,
+                "rating": rating, "comment": comment, **scores,
             })
             created += new
         self.stdout.write(self.style.SUCCESS(f"Демо-відгуків: {created}"))

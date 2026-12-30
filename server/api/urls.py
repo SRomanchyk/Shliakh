@@ -80,6 +80,8 @@ urlpatterns = [
     # Завершення й скасування замовлення, звіти CSV (агент 1, хвиля В)
     path("orders/<int:pk>/complete/", actions.complete_order, name="order-complete"),
     path("orders/<int:pk>/cancel/", actions.cancel_order, name="order-cancel"),
+    # Хвиля 4 (погоджене): зміна вікна завантаження замовником
+    path("orders/<int:pk>/window/", actions.change_order_window, name="order-window"),
     path("reports/<slug:kind>/", report_views.report, name="report"),
     path("offers/<int:pk>/accept/", actions.accept_offer, name="offer-accept"),
     path("offers/<int:pk>/withdraw/", actions.withdraw_offer, name="offer-withdraw"),

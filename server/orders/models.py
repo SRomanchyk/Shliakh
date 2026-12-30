@@ -116,6 +116,10 @@ class Order(models.Model):
     )
     date_from = models.DateField("завантаження з")
     date_to = models.DateField("завантаження по")
+    # Години вікна завантаження (рішення 29.12.2026, хвиля 3): «з 08:00 до 14:00» у кожен день періоду.
+    # Необов'язкові: порожньо — у години роботи точки. Змінює замовник окремою дією (services.change_window).
+    loading_time_from = models.TimeField("завантаження з (година)", null=True, blank=True)
+    loading_time_to = models.TimeField("завантаження до (година)", null=True, blank=True)
 
     rate_unit = models.CharField("ставка", max_length=8, choices=RateUnit.choices, default=RateUnit.PER_T)
     budget_rate = models.DecimalField(
@@ -232,6 +236,8 @@ class Order(models.Model):
         errors = {}
         if self.date_from and self.date_to and self.date_to < self.date_from:
             errors["date_to"] = "Дата «по» не може бути раніше дати «з»."
+        if self.loading_time_from and self.loading_time_to and self.loading_time_to <= self.loading_time_from:
+            errors["loading_time_to"] = "Година «до» має бути пізніше години «з»."
         if self.total_t and self.trip_t and self.trip_t > self.total_t:
             errors["trip_t"] = "Обсяг рейсу більший за обсяг замовлення."
         if self.pk is None:
@@ -271,6 +277,23 @@ class Order(models.Model):
     @property
     def free_trips(self) -> int:
         return max(self.planned_trips - self.allocated_trips, 0)
+
+    # ── Вікно завантаження ──
+    @property
+    def loading_hours(self) -> str:
+        """Години вікна: «з 08:00 до 14:00», «з 08:00», «до 14:00» або порожньо."""
+        f, t = self.loading_time_from, self.loading_time_to
+        parts = [f"з {f:%H:%M}" if f else "", f"до {t:%H:%M}" if t else ""]
+        return " ".join(p for p in parts if p)
+
+    @property
+    def loading_window_display(self) -> str:
+        """Вікно завантаження одним рядком: «12.01–15.01.2027, з 08:00 до 14:00»."""
+        if not (self.date_from and self.date_to):
+            return ""
+        period = (f"{self.date_from:%d.%m.%Y}" if self.date_from == self.date_to
+                  else f"{self.date_from:%d.%m}–{self.date_to:%d.%m.%Y}")
+        return f"{period}, {self.loading_hours}" if self.loading_hours else period
 
     @property
     def rate_suffix(self) -> str:

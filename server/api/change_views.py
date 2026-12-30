@@ -455,6 +455,8 @@ def addendum(request, pk):
         "surcharge_rate": req.surcharge_rate if money else None,
         "surcharge_amount": req.surcharge_amount if money else None,
         "tonnes": redirect.surcharge_tonnes(trip),
+        # хвиля 4: умова для доплати за тонну — показується всім, хто бачить угоду (і без сум)
+        "surcharge_terms": redirect.surcharge_terms(req.surcharge_unit),
         "idle_hours": req.idle_hours, "idle_amount": req.idle_amount if money else None,
         "sees_money": money,
         "customer_signed_at": req.addendum_customer_signed_at, "carrier_signed_at": req.addendum_carrier_signed_at,

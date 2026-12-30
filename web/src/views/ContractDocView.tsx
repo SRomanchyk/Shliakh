@@ -3,10 +3,11 @@
 import { useParams } from "next/navigation";
 import DocSheet, { DocTable, Signatures } from "@/components/DocSheet";
 import { idleTerms } from "@/components/IdleTime";
+import { loadingWindow } from "@/components/LoadingWindow";
 import { cancelTerms } from "@/components/TripChanges";
 import { Loading } from "@/components/ui";
 import { useApi } from "@/lib/api";
-import { fmtDate, fmtNum, fmtPeriod, fmtUah } from "@/lib/format";
+import { fmtDate, fmtNum, fmtUah } from "@/lib/format";
 import type { Order } from "@/lib/types";
 
 type Party = { title: string; code: string; address: string; iban: string; bank: string; vat: string; phone: string; email: string };
@@ -58,7 +59,7 @@ export default function ContractDocView() {
         ["Вантажоодержувач", o.consignee.title],
         ["Пункт розвантаження", `${o.unloading_point.name}, ${o.unloading_point.address}`],
         ["Відстань", o.distance_km ? `${o.distance_km} км` : ""],
-        ["Період завантаження", fmtPeriod(o.date_from, o.date_to)],
+        ["Період завантаження", loadingWindow(o)],
         ["Тип кузова", `${o.body_display}${o.temperature ? `, ${o.temperature}` : ""}`],
         ["Кількість рейсів", `${c.trips} по ${fmtNum(o.trip_t, 3)} т (разом ${fmtNum(c.volume_t, 3)} т)`],
         ["Ставка", c.rate == null ? HIDDEN : `${fmtNum(c.rate)} ${unit} (${c.rate_unit_display})`],
