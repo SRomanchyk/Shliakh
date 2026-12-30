@@ -389,6 +389,20 @@ def dispute_acceptance_days() -> int:
     return _days_setting("DISPUTE_ACCEPTANCE_DAYS", 5)
 
 
+def shortage_dispute_hours() -> int:
+    """Скільки годин після приймання вантажу можна відкрити спір про недостачу (SHORTAGE_DISPUTE_HOURS,
+    за замовчуванням 24; рішення 29.12.2026, хвиля 2 — разом із правилами спорів)."""
+    return _days_setting("SHORTAGE_DISPUTE_HOURS", 24)
+
+
+def shortage_dispute_until(trip):
+    """До коли можна відкрити спір про недостачу: SHORTAGE_DISPUTE_HOURS від приймання (delivered_at).
+    До приймання строку ще немає — None. Інші види спорів цим строком не обмежені."""
+    if trip.delivered_at is None:
+        return None
+    return trip.delivered_at + timedelta(hours=shortage_dispute_hours())
+
+
 class Dispute(models.Model):
     """Спір за рейсом (ОП-3, docs/exception-processes.md розділ 3).
 

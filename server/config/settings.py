@@ -305,6 +305,9 @@ PLATFORM_WELCOME_FREE_MONTHS = env.int('PLATFORM_WELCOME_FREE_MONTHS', default=1
 # заперечити рішення оператора (мовчання — прийнято). Перевіряє фонова задача trips.tasks.expire_disputes.
 DISPUTE_RESPONSE_DAYS = env.int('DISPUTE_RESPONSE_DAYS', default=3)
 DISPUTE_ACCEPTANCE_DAYS = env.int('DISPUTE_ACCEPTANCE_DAYS', default=5)
+# Спір про недостачу — не пізніше стількох годин після приймання вантажу одержувачем (рішення 29.12.2026,
+# хвиля 2); далі вага на вивантаженні вважається погодженою. Інші види спорів цим строком не обмежені.
+SHORTAGE_DISPUTE_HOURS = env.int('SHORTAGE_DISPUTE_HOURS', default=24)
 
 # Звідки дозволено надсилати форми й запити з токеном CSRF: адреса кабінетів Next.js.
 CSRF_TRUSTED_ORIGINS = env.list(

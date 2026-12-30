@@ -35,6 +35,7 @@ class Command(BaseCommand):
             trip, order.customer, Dispute.Role.CUSTOMER, Dispute.Reason.SHORTAGE,
             f"Недостача {trip.shortage_t} т за талонами {trip.loading_ticket} і {trip.unloading_ticket}: "
             "понад норму природного убутку. Пломби на місці, у дорозі машина зупинялася на 40 хв поза маршрутом.",
+            late_ok=True,  # демо-рейс доставлено «в минулому» відносно дня показу — строк 24 год не перевіряємо
         )
         services.respond_dispute(dispute, trip.carrier, agree=True,
                                  text="Погоджуємося: недостача понад норму, компенсуємо утриманням з фрахту.")

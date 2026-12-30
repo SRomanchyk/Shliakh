@@ -381,6 +381,8 @@ export type TripDetail = Trip & {
   can_open_dispute: boolean;
   /** Причини, з яких ще можна відкрити спір (з тієї самої двох відкритих не буває). */
   dispute_reasons: { value: string; label: string }[];
+  /** Хвиля 4: до коли можна відкрити спір про недостачу (hours після приймання); null — приймання ще не було. */
+  shortage_dispute?: { until: string; hours: number; expired: boolean } | null;
   /** Заморожено за відкритими спорами, грн (лише тим, хто бачить ціну фрахту). */
   disputed_amount: number | null;
   can_clear_incident: boolean;

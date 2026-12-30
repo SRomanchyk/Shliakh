@@ -21,7 +21,8 @@ TERMINAL = "terminal@chzt.example"       # одержувач 1042
 ZL = "dispatch@zernolog.example"         # інший перевізник
 
 
-@override_settings(PLATFORM_FEE_PER_T="10")
+# демо-рейси доставлено давно; строк спору про недостачу (24 год) перевіряє api/test_shortage_deadline.py
+@override_settings(PLATFORM_FEE_PER_T="10", SHORTAGE_DISPUTE_HOURS=24 * 3650)
 class CompensationApiTests(TestCase):
     @classmethod
     def setUpTestData(cls):

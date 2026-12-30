@@ -11,6 +11,7 @@ from orders.models import Allocation, Offer, Order
 from points.models import Point, PointCorrection, Territory
 from tracking.services import VISIBLE, estimate_eta, last_position, remaining_km
 from trips.models import Dispute, SiteReport, Trip, TripEvent, carrier_rating, order_progress
+from trips.models import shortage_dispute_hours, shortage_dispute_until  # строк спору про недостачу (хвиля 4)
 from trips.services import completion_state, idle_time, loading_delay_since
 
 from . import access
@@ -693,6 +694,7 @@ class TripDetailSerializer(TripListSerializer):
     dispute_reasons = serializers.SerializerMethodField()
     disputed_amount = serializers.SerializerMethodField()
     can_clear_incident = serializers.SerializerMethodField()
+    shortage_dispute = serializers.SerializerMethodField()  # строк спору про недостачу (хвиля 4)
 
     def get_disputes(self, obj):
         items = obj.disputes.select_related("opened_company", "responded_company", "objected_company") \
@@ -700,9 +702,24 @@ class TripDetailSerializer(TripListSerializer):
         return DisputeSerializer(items, many=True, context=self.context).data
 
     def get_dispute_reasons(self, obj):
-        """Причини, з яких можна відкрити новий спір: з тієї самої причини двох відкритих не буває."""
+        """Причини, з яких можна відкрити новий спір: з тієї самої причини двох відкритих не буває;
+        недостача — лише протягом SHORTAGE_DISPUTE_HOURS після приймання (хвиля 4)."""
         busy = {d.reason for d in obj.disputes.all() if d.is_active}
+        if self._shortage_expired(obj):
+            busy.add(Dispute.Reason.SHORTAGE)
         return [{"value": v, "label": label} for v, label in Dispute.Reason.choices if v not in busy]
+
+    # --- Строк спору про недостачу (хвиля 4): підказка «до коли» і чесна відмова після ---
+    def _shortage_expired(self, obj) -> bool:
+        until = shortage_dispute_until(obj)
+        return until is not None and timezone.now() > until
+
+    def get_shortage_dispute(self, obj):
+        """{until, hours, expired} — до коли можна відкрити спір про недостачу; None до приймання вантажу."""
+        until = shortage_dispute_until(obj)
+        if until is None:
+            return None
+        return {"until": until, "hours": shortage_dispute_hours(), "expired": timezone.now() > until}
 
     def get_disputed_amount(self, obj):
         """Заморожено за відкритими спорами (сума вимог) — лише тим, хто бачить ціну фрахту."""
@@ -788,6 +805,7 @@ class TripDetailSerializer(TripListSerializer):
             "track", "remaining_km", "route", "my_roles", "damage_note",
             "signed_shipper_at", "signed_driver_at", "signed_consignee_at", "disputes", "can_open_dispute",
             "dispute_reasons", "disputed_amount", "can_clear_incident", "insurance", "idle", "site_reports",
+            "shortage_dispute",
         ]
 
 

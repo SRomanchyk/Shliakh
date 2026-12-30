@@ -90,7 +90,8 @@ class FormulaTests(TestCase):
         self.assertIn("cargo_price_per_t", e.exception.message_dict)
 
 
-@override_settings(PLATFORM_FEE_PER_T="10", DISPUTE_ACCEPTANCE_DAYS=5)
+# демо-рейси доставлено давно; строк спору про недостачу (24 год) перевіряє api/test_shortage_deadline.py
+@override_settings(PLATFORM_FEE_PER_T="10", DISPUTE_ACCEPTANCE_DAYS=5, SHORTAGE_DISPUTE_HOURS=24 * 3650)
 class FlowTests(TestCase):
     @classmethod
     def setUpTestData(cls):

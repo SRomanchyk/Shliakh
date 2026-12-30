@@ -20,6 +20,7 @@ from notifications import events as notify
 from orders.models import Offer, Order, num
 
 from .models import Dispute, SiteReport, Trip, TripEvent, dispute_acceptance_days, dispute_response_days, order_progress
+from .models import shortage_dispute_hours, shortage_dispute_until  # строк спору про недостачу (хвиля 4)
 
 # Норма природної втрати (недостачі) зерна при перевезенні — 0,5 % від обсягу
 SHORTAGE_NORM = Decimal("0.005")
@@ -459,10 +460,11 @@ def _after_close(dispute: Dispute) -> None:
 
 @transaction.atomic
 def open_dispute(trip: Trip, company, role: str, reason: str, description: str, user=None,
-                 claim_amount=None, files=()) -> Dispute:
+                 claim_amount=None, files=(), late_ok: bool = False) -> Dispute:
     """Учасник рейсу відкриває спір. Рейс не зупиняється — з'являється позначка «спір».
     Друга сторона договору має відповісти за DISPUTE_RESPONSE_DAYS днів. Хто має право (роль у
-    рейсі, посада) — перевіряє виклик."""
+    рейсі, посада) — перевіряє виклик. Спір про недостачу — не пізніше SHORTAGE_DISPUTE_HOURS після
+    приймання (late_ok — лише для демо-даних із минулими датами)."""
     trip = Trip.objects.select_for_update().get(pk=trip.pk)
     if trip.status not in Dispute.ALLOWED_TRIP_STATUSES:
         raise ValidationError(
@@ -471,6 +473,14 @@ def open_dispute(trip: Trip, company, role: str, reason: str, description: str, 
         )
     if reason not in Dispute.Reason.values:
         raise ValidationError("Оберіть причину спору.")
+    until = shortage_dispute_until(trip)
+    if reason == Dispute.Reason.SHORTAGE and until is not None and timezone.now() > until and not late_ok:
+        local = timezone.localtime(until)
+        raise ValidationError(
+            f"Спір про недостачу відкривають протягом {shortage_dispute_hours()} год після приймання вантажу — "
+            f"строк минув {local:%d.%m.%Y о %H:%M}. Вага на вивантаженні вважається погодженою; інші питання "
+            "(пошкодження, документи тощо) можна винести спором з іншої причини."
+        )
     if trip.disputes.filter(state__in=Dispute.ACTIVE, reason=reason).exists():
         raise ValidationError(f"За цим рейсом уже відкрито спір з причини «{Dispute.Reason(reason).label}».")
     if role not in Dispute.Role.values:

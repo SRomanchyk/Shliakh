@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { SiteReportButtons, siteKinds } from "@/components/SiteReports";
-import { fmtNum } from "@/lib/format";
+import { fmtDateTime, fmtNum } from "@/lib/format";
 import { ROLE_HINTS, useAccess } from "@/lib/session";
 import { useAction } from "@/lib/useAction";
 import type { TripDetail } from "@/lib/types";
@@ -130,6 +130,13 @@ export default function TripActions({ t, onDone }: { t: TripDetail; onDone: () =
               {t.dispute_reasons.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
             </select>
           </label>
+          {t.shortage_dispute && (
+            <p className={`text-[11px] ${t.shortage_dispute.expired ? "text-red-800" : "text-quiet"}`}>
+              {t.shortage_dispute.expired
+                ? `Строк спору про недостачу минув ${fmtDateTime(t.shortage_dispute.until)} (${t.shortage_dispute.hours} год після приймання): вага на вивантаженні вважається погодженою. Інші причини — доступні.`
+                : `Спір про недостачу можна відкрити до ${fmtDateTime(t.shortage_dispute.until)} — ${t.shortage_dispute.hours} год після приймання вантажу.`}
+            </p>
+          )}
           <label className="flex flex-col gap-0.5">
             <span className="label">Що сталося</span>
             <textarea className="field h-16 py-1" required minLength={5} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Напр. недостача 0,4 т понад норму, талон В-0006" />
