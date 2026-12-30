@@ -132,3 +132,5 @@ VERIFY_TOKEN_IP = Limiter("verify-token-ip", limit=20)  # недійсні по�
 RESET_EMAIL = Limiter("reset-email", limit=3)       # «Забули пароль?» — 3 листи на пошту за 15 хв
 RESET_IP = Limiter("reset-ip", limit=10)            # і 10 запитів з однієї IP
 RESET_TOKEN_IP = Limiter("reset-token-ip", limit=20)  # недійсні посилання відновлення
+# Посилання на замовлення: недійсні коди сторінки `/o/<код>` і «Погоджуюсь» з однієї IP
+ORDER_SHARE_IP = Limiter("order-share-ip", limit=30)

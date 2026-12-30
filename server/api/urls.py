@@ -213,3 +213,13 @@ urlpatterns += [
     path("customer-reviews/<int:pk>/reply/", customer_review_views.customer_review_reply,
          name="customer-review-reply"),
 ]
+
+# --- посилання на замовлення для знайомих перевізників (рішення 30.12.2026) ----------------------
+from . import order_share_views  # noqa: E402 — окремим блоком, щоб не конфліктувати з іншими гілками
+
+urlpatterns = [
+    path("orders/<int:pk>/share-links/", order_share_views.order_share_links, name="order-share-links"),
+    path("order-share-links/<int:pk>/revoke/", order_share_views.revoke_share_link, name="order-share-link-revoke"),
+    path("share/<str:token>/", order_share_views.share_page, name="order-share-page"),
+    path("share/<str:token>/accept/", order_share_views.share_accept, name="order-share-accept"),
+] + urlpatterns
