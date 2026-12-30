@@ -671,7 +671,7 @@ class TripListSerializer(serializers.ModelSerializer):
             return None
         if obj.status == Trip.Status.IN_TRANSIT:
             p = self._last_position(obj)
-            return estimate_eta(obj, p) if p else obj.eta_unloading_at
+            return estimate_eta(obj, p, self.context.setdefault("_road_routes", {})) if p else obj.eta_unloading_at
         return obj.eta_unloading_at
 
     class Meta:

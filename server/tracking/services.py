@@ -31,13 +31,21 @@ def distance_km(lat1, lng1, lat2, lng2) -> float:
     return 2 * r * math.asin(math.sqrt(a))
 
 
-def road_path(trip: Trip, fetch: bool = False) -> list:
+def road_path(trip: Trip, fetch: bool = False, routes: dict | None = None) -> list:
     """Лінія доріг між поточними точками рейсу (з урахуванням переадресації). fetch=False — лише збережений
-    маршрут, без зовнішнього запиту (його робить картка рейсу, а не кожна GPS-точка)."""
+    маршрут, без зовнішнього запиту (його робить картка рейсу, а не кожна GPS-точка). routes — пам'ять
+    «пара точок → лінія» на один запит (списки рейсів: один запит до бази на пару, а не на рейс)."""
     from points.routes import road_route
 
+    key = (trip.loading_point_override_id or trip.order.loading_point_id,
+           trip.unloading_point_override_id or trip.order.unloading_point_id)
+    if routes is not None and key in routes:
+        return routes[key]
     route = road_route(trip.cur_loading_point, trip.cur_unloading_point, fetch=fetch)
-    return route.path if route else []
+    path = route.path if route else []
+    if routes is not None:
+        routes[key] = path
+    return path
 
 
 def remaining_road_km(path: list, lat, lng) -> float:
@@ -50,8 +58,8 @@ def remaining_road_km(path: list, lat, lng) -> float:
     return km
 
 
-def _remaining(trip: Trip, position) -> float:
-    path = road_path(trip)
+def _remaining(trip: Trip, position, routes: dict | None = None) -> float:
+    path = road_path(trip, routes=routes)
     if len(path) > 1:
         return remaining_road_km(path, position.lat, position.lng)
     up = trip.cur_unloading_point  # з урахуванням переадресації
@@ -62,12 +70,12 @@ def last_position(trip: Trip):
     return trip.positions.order_by("-at").first()
 
 
-def estimate_eta(trip: Trip, position=None):
+def estimate_eta(trip: Trip, position=None, routes: dict | None = None):
     """Очікуваний час прибуття на вивантаження від останньої GPS-точки."""
     position = position or last_position(trip)
     if position is None:
         return trip.eta_unloading_at
-    return position.at + datetime.timedelta(hours=_remaining(trip, position) / TRUCK_SPEED_KMH)
+    return position.at + datetime.timedelta(hours=_remaining(trip, position, routes) / TRUCK_SPEED_KMH)
 
 
 def remaining_km(trip: Trip):
