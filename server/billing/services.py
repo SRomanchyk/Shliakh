@@ -63,6 +63,13 @@ def amounts(trip: Trip, fees: dict | None = None) -> dict:
     allocation = trip.allocation
     final = trip.unloaded_t is not None
     weight = trip.unloaded_t if final else trip.planned_t
+    if allocation.own_fleet:
+        # власний транспорт: без фрахту, плати платформи, оплати простою й доплат (рішення 30.12.2026)
+        zero = Decimal("0.00")
+        return {"weight_t": weight, "final": final, "freight": zero, "fee_per_t": zero, "percent": None,
+                "freight_weight_t": weight, "commission": zero, "total": zero,
+                "idle_hours": idle_time(trip)["over_hours"], "idle": zero, "idle_final": True,
+                "redirect": zero, "own_fleet": True}
     # компенсації (ПС-14): фрахт за тонну — за вагою, обраною в замовленні (типово — менша з двох);
     # плата платформи — як і досі, за вагою на вивантаженні (weight)
     freight_weight_t = freight_weight(trip) if final else weight
@@ -85,7 +92,7 @@ def amounts(trip: Trip, fees: dict | None = None) -> dict:
             "commission": commission, "total": freight + commission,
             "idle_hours": idle["over_hours"], "idle": idle["amount"], "idle_final": idle["final"],
             # переадресація: доплата — окремо від total (резервується окремою сумою), без плати платформи
-            "redirect": redirect_total(trip)}
+            "redirect": redirect_total(trip), "own_fleet": False}
 
 
 # --- переадресація: доплата -------------------------------------------------------------------
@@ -171,6 +178,8 @@ def reserve_redirect(trip: Trip, user=None) -> tuple[TripPayment, Decimal]:
 
     trip = Trip.objects.select_for_update().select_related("allocation__order").get(pk=trip.pk)
     payment = payment_of(trip)
+    if trip.allocation.own_fleet:
+        raise ValidationError("Свій транспорт: доплати й резерв не потрібні.")
     if payment is None:
         raise ValidationError("Спершу зарезервуйте оплату рейсу — доплата зарезервується разом із нею.")
     if trip.status == Trip.Status.CANCELLED:
@@ -190,6 +199,7 @@ def reserve_redirect(trip: Trip, user=None) -> tuple[TripPayment, Decimal]:
 
 AWAITING, RESERVED, PAID, REFUND, NOT_NEEDED = "awaiting", "reserved", "paid", "refund", "not_needed"
 DISPUTE = "dispute"
+OWN = "own"  # власний транспорт: оплати немає
 STATUS_DISPLAY = {
     AWAITING: "Очікує резерву",
     RESERVED: "У резерві",
@@ -197,6 +207,7 @@ STATUS_DISPLAY = {
     PAID: "Виплачено перевізнику",
     REFUND: "Повертається замовнику",
     NOT_NEEDED: "Рейс скасовано",
+    OWN: "Свій транспорт — без оплати",
 }
 
 
@@ -205,6 +216,8 @@ def status(trip: Trip) -> tuple[str, object]:
     payment = payment_of(trip)
     if trip.status == Trip.Status.CANCELLED:
         return (REFUND if payment else NOT_NEEDED), None
+    if trip.allocation.own_fleet:
+        return OWN, None
     if not payment:
         return AWAITING, None
     if trip.open_disputes:  # позначка «спір»: заморожено суму вимог (frozen), решта — як звичайно
@@ -236,6 +249,7 @@ def status_display(trip: Trip, code: str | None = None) -> str:
 def can_reserve(trip: Trip) -> bool:
     return (
         trip.status != Trip.Status.CANCELLED
+        and not trip.allocation.own_fleet  # власний транспорт: резерв не потрібен
         and trip.allocation.contract_status == Allocation.ContractStatus.SIGNED
         and payment_of(trip) is None
     )
@@ -253,6 +267,8 @@ def reserve(trip: Trip, user=None) -> TripPayment:
         raise ValidationError("Оплату цього рейсу вже зарезервовано.")
     if trip.status == Trip.Status.CANCELLED:
         raise ValidationError("Рейс скасовано — резерв не потрібен.")
+    if trip.allocation.own_fleet:
+        raise ValidationError("Свій транспорт: резерв оплати й плата платформи не потрібні.")
     if trip.allocation.contract_status != Allocation.ContractStatus.SIGNED:
         raise ValidationError("Спершу обидві сторони мають підписати договір-заявку.")
     a = amounts(trip)

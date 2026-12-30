@@ -142,6 +142,11 @@ class Trip(models.Model):
     def carrier(self):
         return self.allocation.carrier
 
+    @property
+    def own_fleet(self) -> bool:
+        """Свій транспорт замовника: без договору-заявки, рахунків, резерву й плати платформи."""
+        return self.allocation.own_fleet
+
     # --- переадресація: поточні точки й одержувач рейсу (власні поля рейсу поверх замовлення) ---
     @property
     def cur_loading_point(self):
@@ -227,7 +232,8 @@ class Trip(models.Model):
                 errors.append("Рейси можна планувати лише після підписання договору-заявки обома сторонами.")
             used = a.trips_set.exclude(status=self.Status.CANCELLED).count()
             if used >= a.trips:
-                errors.append(f"За договором {a.trips} рейсів, усі вже заплановано.")
+                errors.append(f"Своїм транспортом — {a.trips} рейсів, усі вже заплановано." if a.own_fleet
+                              else f"За договором {a.trips} рейсів, усі вже заплановано.")
         if not (order.date_from <= self.date <= order.date_to):
             errors.append(f"Дата поза періодом замовлення ({order.date_from:%d.%m}–{order.date_to:%d.%m.%Y}).")
         if self.tractor.carrier_id != a.carrier_id:

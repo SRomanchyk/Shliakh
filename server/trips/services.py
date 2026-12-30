@@ -161,7 +161,7 @@ def _close(order: Order, status: str, reason: str, user=None, at=None) -> Order:
 def order_carriers(order: Order, with_offers: bool = False):
     """Перевізники з частиною замовлення (договором); with_offers — ще й ті, хто подав пропозицію
     (крім відкликаних). Без повторів."""
-    ids = set(order.allocations.values_list("carrier_id", flat=True))
+    ids = set(order.allocations.filter(own_fleet=False).values_list("carrier_id", flat=True))  # без свого транспорту
     if with_offers:
         ids |= set(order.offers.exclude(status=Offer.Status.WITHDRAWN).values_list("carrier_id", flat=True))
     return list(Company.objects.filter(pk__in=ids).order_by("name"))
@@ -475,6 +475,9 @@ def open_dispute(trip: Trip, company, role: str, reason: str, description: str, 
         raise ValidationError(f"За цим рейсом уже відкрито спір з причини «{Dispute.Reason(reason).label}».")
     if role not in Dispute.Role.values:
         raise ValidationError("Невідома роль у рейсі.")
+    if trip.allocation.own_fleet and role in (Dispute.Role.CUSTOMER, Dispute.Role.CARRIER):
+        # власний транспорт: замовник і перевізник — та сама компанія, спору між ними немає
+        raise ValidationError("Свій транспорт: замовник і перевізник — одна компанія, спір між ними не відкривається.")
     description = (description or "").strip()
     if len(description) < 5:
         raise ValidationError("Опишіть, що сталося.")

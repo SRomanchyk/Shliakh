@@ -186,6 +186,10 @@ export type Allocation = {
   contract_status: string;
   contract_status_display: string;
   signed_at: string | null;
+  /** власний транспорт замовника: без договору-заявки, рахунків і плати платформи */
+  own_fleet?: boolean;
+  /** скільки рейсів уже заплановано (крім скасованих) */
+  used_trips?: number;
 };
 
 export type Offer = {
@@ -243,6 +247,8 @@ export type Trip = {
   incident: { since: string; note: string } | null;
   /** Запити на зміну рейсу, що чекають відповіді */
   pending_changes?: number;
+  /** власний транспорт замовника: без договору, рахунків і плати платформи */
+  own_fleet?: boolean;
 };
 
 export type TripEvent = {

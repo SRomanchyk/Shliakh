@@ -127,8 +127,8 @@ def vat_of(total: Decimal, vat_payer: bool) -> Decimal:
 
 
 def can_issue(trip: Trip) -> bool:
-    """Рахунки виставляються на доставлений рейс (фактична вага відома)."""
-    return trip.status == Trip.Status.DELIVERED and trip.delivered_at is not None
+    """Рахунки виставляються на доставлений рейс (фактична вага відома). Свій транспорт — без рахунків."""
+    return trip.status == Trip.Status.DELIVERED and trip.delivered_at is not None and not trip.allocation.own_fleet
 
 
 def _next_seq(issuer, year: int) -> int:
@@ -248,6 +248,8 @@ def visible_kinds(trip: Trip, company_ids: set[int]) -> list[str]:
     """Хто бачить рахунок: виставник і платник. Фрахт — перевізник і замовник; комісію — замовник
     (платформа бачить усе в адмінці)."""
     kinds = []
+    if trip.allocation.own_fleet:  # власний транспорт: рахунків немає
+        return kinds
     customer, carrier = trip.allocation.order.customer_id, trip.allocation.carrier_id
     if customer in company_ids or carrier in company_ids:
         kinds.append(Invoice.Kind.FREIGHT)

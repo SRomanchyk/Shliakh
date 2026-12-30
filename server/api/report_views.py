@@ -121,6 +121,7 @@ def trips_report(request) -> Export:
         Col("Недостача, т", TONNES),
         Col("Простій понад норму на завантаженні, год", HOURS), Col("Простій понад норму на вивантаженні, год", HOURS),
         Col("Статус", width=14), Col("Відкриті спори", INT), Col("Інцидент з", DATETIME),
+        Col("Свій транспорт", width=10),  # власний транспорт замовника: без договору й фрахту
     ]
     if money:
         cols += [Col("Ставка, грн", UAH), Col("Одиниця ставки", width=10), Col("Фрахт, грн", UAH),
@@ -139,9 +140,10 @@ def trips_report(request) -> Export:
                 t.planned_t, t.loaded_t, t.unloaded_t, t.shortage_t,
                 idle["loading"]["over_hours"], idle["unloading"]["over_hours"], t.get_status_display(),
                 t.open_disputes, t.incident_since,
+                "так" if t.allocation.own_fleet else "",  # власний транспорт
             ]
             if money:
-                if access.sees_freight_price(user, o, t.allocation):
+                if access.sees_freight_price(user, o, t.allocation) and not t.allocation.own_fleet:
                     a = billing.amounts(t, fees)
                     row += [t.allocation.rate, o.rate_suffix, a["freight"], idle["loading"]["amount"],
                             idle["unloading"]["amount"], idle["amount"]]
@@ -184,6 +186,7 @@ def finance_report(request) -> Export:
         Col("Заморожено за спором, грн", UAH),
         # переадресація: доплата — погоджена доплата за зміну маршруту й простій на попередній точці
         Col("Доплата за зміну маршруту, грн", UAH), Col("Доплату зарезервовано, грн", UAH),
+        Col("Свій транспорт", width=10),  # власний транспорт: без фрахту, плати платформи й резерву
     ]
 
     def rows():
@@ -195,6 +198,14 @@ def finance_report(request) -> Export:
                 continue
             o = t.allocation.order
             as_customer = o.customer_id in ids
+            if t.allocation.own_fleet:  # власний транспорт: рядок без сум
+                yield [
+                    t.ttn_number, t.date, o.number, "замовник", "Свій транспорт", t.get_status_display(),
+                    t.unloaded_t if t.unloaded_t is not None else t.planned_t, t.unloaded_t is not None,
+                    "", "", "", "", "", "", "", "", None, billing.status_display(t, code), None, "", "", "", "",
+                    "так",
+                ]
+                continue
             a = billing.amounts(t, fees)
             payment = billing.payment_of(t)
             kinds = visible_kinds(t, ids)
@@ -210,6 +221,7 @@ def finance_report(request) -> Export:
                 payment.reserved_at if payment else None, billing.status_display(t, code), paid_at, numbers,
                 billing.frozen(t) if code == billing.DISPUTE else "",
                 a["redirect"], payment.redirect_reserved if payment else "",  # переадресація: доплата
+                "",  # власний транспорт
             ]
 
     return Export("finansy", [Sheet("Фінанси", cols, rows())])
@@ -323,7 +335,7 @@ def orders_report(request) -> Export:
                     o.unloading_point.name, o.unloading_point.address, o.customer, o.shipper, o.consignee,
                     o.date_from, o.date_to, o.total_t, o.trip_t, o.planned_trips, sum(a.trips for a in visible),
                     p["delivered_t"], p["delivered_trips"], p["active_trips"], p["percent"],
-                    ", ".join(str(a.carrier) for a in visible), o.get_body_display(), o.temperature,
+                    ", ".join(a.carrier_label for a in visible), o.get_body_display(), o.temperature,
                     o.distance_km, o.get_rate_unit_display(), o.insured, o.created_at,
                 ]
                 if money:

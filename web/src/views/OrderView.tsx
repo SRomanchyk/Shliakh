@@ -22,7 +22,7 @@ type Tab = "allocations" | "offers" | "trips";
 /** З-3. Картка замовлення: що веземо, звідки й куди, хто везе, рейси й прогрес за вагою. */
 export default function OrderView() {
   const { id } = useParams<{ id: string }>();
-  const { me } = useSession();
+  const { me, company } = useSession();
   const { can, seesMoney } = useAccess();
   const { data: o, error, loading, reload } = useApi<OrderDetail>(`orders/${id}`);
   const trips = useApi<Trip[]>(`trips?order=${id}`);
@@ -32,6 +32,10 @@ export default function OrderView() {
   const [reviewsOf, setReviewsOf] = useState<number | null>(null); // пропозиція, для якої відкрито відгуки
   const [closing, setClosing] = useState<"complete" | "cancel" | null>(null); // форма причини закриття
   const [reason, setReason] = useState("");
+  // власний транспорт: форма «Везти своїм транспортом» і «Повернути на ринок» (рейсів)
+  const [ownForm, setOwnForm] = useState(false);
+  const [ownTrips, setOwnTrips] = useState("");
+  const [releaseTrips, setReleaseTrips] = useState<Record<number, string>>({});
   const refresh = () => {
     reload();
     trips.reload();
@@ -50,6 +54,9 @@ export default function OrderView() {
   const isCustomer = o.my_roles.includes("customer");
   const myIds = new Set(me.memberships.map((m) => m.company.id));
   const freeTrips = o.planned_trips - o.allocated_trips;
+  // власний транспорт: замовник, що водночас перевізник, забирає вільні рейси під свій автопарк
+  const canTakeOwn =
+    isCustomer && company.is_carrier && freeTrips > 0 && ["published", "contracting", "in_progress"].includes(o.status);
   // Поки обсяг не розподілено, а пропозиції вже є, — одразу показуємо пропозиції
   const tab: Tab = chosenTab ?? (o.allocations.length === 0 && o.offers.length > 0 ? "offers" : "allocations");
   const suffix = o.rate_unit === "per_t" ? "грн/т" : "грн/рейс";
@@ -66,6 +73,17 @@ export default function OrderView() {
         {isCustomer && o.status === "draft" && (
           <CanDo trade action="orders">
             <button className="btn" disabled={action.busy} onClick={() => action.run(`orders/${o.id}/publish`)}>Опублікувати</button>
+          </CanDo>
+        )}
+        {canTakeOwn && (
+          <CanDo trade action="orders">
+            <button
+              className="btn-secondary"
+              title="Частину рейсів везе ваш автопарк: без договору-заявки, рахунків і плати платформи"
+              onClick={() => setOwnForm(!ownForm)}
+            >
+              Везти своїм транспортом
+            </button>
           </CanDo>
         )}
         {o.closing.can_complete && (
@@ -101,6 +119,35 @@ export default function OrderView() {
             {closing === "complete" ? "Завершити" : "Скасувати замовлення"}
           </button>
           <button type="button" className="btn-secondary" onClick={() => setClosing(null)}>Не зараз</button>
+        </form>
+      )}
+      {ownForm && canTakeOwn && (
+        <form
+          className="flex flex-wrap items-end gap-2 border-b border-line bg-teal-50 px-4 py-3"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (await action.run(`orders/${o.id}/own-trips`, { trips: ownTrips || String(freeTrips) })) {
+              setOwnForm(false);
+              setOwnTrips("");
+              setTab("allocations");
+            }
+          }}
+        >
+          <label className="flex flex-col gap-1 text-[12px]">
+            Скільки рейсів везе ваш автопарк (вільних {freeTrips})
+            <input
+              className="field w-24 text-right"
+              inputMode="numeric"
+              value={ownTrips || String(freeTrips)}
+              onChange={(e) => setOwnTrips(e.target.value)}
+            />
+          </label>
+          <p className="max-w-md text-[12px] text-quiet">
+            Для власних рейсів немає договору-заявки, рахунків, резерву й плати платформи. ТТН, водій, трекінг і вага — як завжди.
+            Решта рейсів лишається на ринку для перевізників.
+          </p>
+          <button className="btn" disabled={action.busy}>Взяти рейси</button>
+          <button type="button" className="btn-secondary" onClick={() => setOwnForm(false)}>Не зараз</button>
         </form>
       )}
       {o.closing.closed_at && (
@@ -203,27 +250,33 @@ export default function OrderView() {
                 <tbody>
                   {o.allocations.map((a) => {
                     const mine = myIds.has(a.carrier.id);
+                    const own = !!a.own_fleet; // власний транспорт замовника
+                    const unused = own ? a.trips - (a.used_trips ?? 0) : 0;
                     const canSign =
                       (isCustomer && a.contract_status === "draft") || (mine && a.contract_status === "signed_customer");
                     return (
                     <Fragment key={a.id}>
                     <tr>
                       <td>
-                        {a.carrier.title}
-                        <div><RatingBadge rating={a.carrier_rating} /></div>
+                        {own ? <span className="font-semibold">Свій транспорт</span> : a.carrier.title}
+                        <div>{own ? <span className="text-[12px] text-quiet">{a.carrier.title}</span> : <RatingBadge rating={a.carrier_rating} />}</div>
                       </td>
                       <td className="num">{a.trips}</td>
                       <td className="num">{fmtNum(a.volume_t, 3)}</td>
                       <td className="num whitespace-nowrap">{a.rate == null ? <span className="text-quiet">прихована</span> : `${fmtNum(a.rate)} ${suffix}`}</td>
                       <td className="num whitespace-nowrap">{a.amount == null ? "—" : fmtUah(a.amount)}</td>
                       <td>
-                        {a.contract_number && (isCustomer || mine) ? (
+                        {own ? <span className="text-quiet">без договору</span> : a.contract_number && (isCustomer || mine) ? (
                           <Link href={`/cabinet/orders/${o.id}/contract/${a.id}`} title="Відкрити для друку або PDF">{a.contract_number}</Link>
                         ) : (a.contract_number || "—")}
                       </td>
                       <td>
-                        <Badge code={a.contract_status}>{a.contract_status_display}</Badge>
-                        {a.signed_at && <span className="ml-2 text-[12px] text-quiet">{fmtDateTime(a.signed_at)}</span>}
+                        {own ? (
+                          <span className="text-[12px] text-quiet">заплановано {a.used_trips ?? 0} з {a.trips}</span>
+                        ) : (
+                          <Badge code={a.contract_status}>{a.contract_status_display}</Badge>
+                        )}
+                        {a.signed_at && !own && <span className="ml-2 text-[12px] text-quiet">{fmtDateTime(a.signed_at)}</span>}
                       </td>
                       <td className="text-right whitespace-nowrap">
                         {canSign && (
@@ -240,6 +293,28 @@ export default function OrderView() {
                             <button className="btn-secondary" onClick={() => setAssigning(assigning === a.id ? null : a.id)}>
                               {assigning === a.id ? "Сховати" : "Призначити рейс"}
                             </button>
+                          </CanDo>
+                        )}
+                        {/* власний транспорт: невикористані рейси — назад на ринок */}
+                        {own && isCustomer && unused > 0 && !["completed", "cancelled"].includes(o.status) && (
+                          <CanDo hide action="orders">
+                            <span className="ml-2 inline-flex items-center gap-1">
+                              <input
+                                className="field w-14 text-right"
+                                aria-label="Скільки рейсів повернути на ринок"
+                                inputMode="numeric"
+                                value={releaseTrips[a.id] ?? String(unused)}
+                                onChange={(e) => setReleaseTrips((s) => ({ ...s, [a.id]: e.target.value }))}
+                              />
+                              <button
+                                className="btn-secondary"
+                                disabled={action.busy}
+                                title={`Невикористаних власних рейсів: ${unused}. Вони знову стануть доступні перевізникам.`}
+                                onClick={() => action.run(`allocations/${a.id}/release`, { trips: releaseTrips[a.id] ?? unused })}
+                              >
+                                Повернути на ринок
+                              </button>
+                            </span>
                           </CanDo>
                         )}
                       </td>

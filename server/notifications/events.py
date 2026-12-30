@@ -52,6 +52,16 @@ def offers_decided(accepted, allocation, rejected, actor=None):
                _order_link(o), exclude=actor)
 
 
+# --- власний транспорт (рішення 30.12.2026) ---
+
+def offer_rejected_volume(offer, actor=None):
+    """Замовник забрав решту рейсів під власний транспорт → нові пропозиції відхилено, їхнім перевізникам."""
+    o = offer.order
+    notify(offer.carrier, K.OFFER_REJECTED,
+           f"Пропозицію до замовлення №{o.number} відхилено: обсяг замовлення вже розподілено.",
+           _order_link(o), exclude=actor)
+
+
 def order_closed(order, carriers, actor=None):
     """Замовлення завершено (само чи замовником) або скасовано → перевізникам з договорами й
     пропозиціями: логіст і диспетчер мають знати, що рейсів за ним більше не буде; вантажовідправнику

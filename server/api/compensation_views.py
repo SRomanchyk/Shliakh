@@ -28,7 +28,7 @@ CONTRACT = {access.CUSTOMER, access.CARRIER}
 
 def _sides(user, trip) -> set:
     """Ролі користувача як сторони договору цього рейсу, якщо він бачить суми; інакше — порожньо."""
-    if not access.sees_money(user):
+    if not access.sees_money(user) or trip.own_fleet:  # власний транспорт: компенсацій немає
         return set()
     return trip_roles(user, trip) & CONTRACT
 

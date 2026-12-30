@@ -47,10 +47,12 @@ def _row(trip: Trip, as_customer: bool, fees: dict | None = None) -> dict:
         "trip_status": trip.status,
         "trip_status_display": trip.get_status_display(),
         "order": {"id": order.id, "number": order.number},
-        "partner": str(trip.allocation.carrier if as_customer else order.customer),
+        "partner": ("Свій транспорт" if trip.allocation.own_fleet
+                    else str(trip.allocation.carrier if as_customer else order.customer)),
+        "own_fleet": trip.allocation.own_fleet,  # власний транспорт: без фрахту й плати платформи
         "weight_t": a["weight_t"],
         "final": a["final"],
-        "rate": trip.allocation.rate,
+        "rate": None if trip.allocation.own_fleet else trip.allocation.rate,
         "rate_suffix": order.rate_suffix,
         "freight": a["freight"],
         "idle": a["idle"],  # простій понад норму: доплата понад резерв
@@ -85,7 +87,8 @@ def _row(trip: Trip, as_customer: bool, fees: dict | None = None) -> dict:
 
 # Рейси, що не скасовані: їхній простій доплачується за рахунком на фрахт
 LIVE = {billing.AWAITING, billing.RESERVED, billing.DISPUTE, billing.PAID}
-PAY_STATUSES = {billing.AWAITING, billing.RESERVED, billing.DISPUTE, billing.PAID, billing.REFUND}
+PAY_STATUSES = {billing.AWAITING, billing.RESERVED, billing.DISPUTE, billing.PAID, billing.REFUND,
+                billing.OWN}  # власний транспорт — окрема вкладка, без сум
 
 
 def _sum(items, key, statuses):
@@ -176,7 +179,9 @@ def finance(request):
     if side in (None, "", "customer"):
         data["customer"] = _section(request, TRIPS.filter(allocation__order__customer_id__in=ids), True)
     if side in (None, "", "carrier"):
-        data["carrier"] = _section(request, TRIPS.filter(allocation__carrier_id__in=ids), False)
+        # власний транспорт — лише в розділі замовника (та сама компанія), без повтору в розділі перевізника
+        data["carrier"] = _section(request, TRIPS.filter(allocation__carrier_id__in=ids, allocation__own_fleet=False),
+                                   False)
     if data["customer"] and not access.can(request.user, perm.RESERVE):  # резервує керівник або бухгалтер
         for row in data["customer"]["rows"]:
             row["can_reserve"] = False

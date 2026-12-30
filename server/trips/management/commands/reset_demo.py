@@ -173,6 +173,8 @@ class Command(BaseCommand):
             call_command("load_demo_colleagues", stdout=self.stdout)
             # Карта замовлень: відкриті замовлення з різних областей (market/management/commands)
             call_command("load_demo_market", day=day, stdout=self.stdout)
+            # власний транспорт замовника: частина рейсів замовлення — своїм автопарком (рішення 30.12.2026)
+            call_command("load_demo_own_fleet", day=day, stdout=self.stdout)
             # автопарк і водій: скани-заглушки документів ТЗ — черга оператора «документи на перевірці» не порожня
             from fleet.management.commands.load_demo_fleet import load_demo_scans
             self.stdout.write(f"Скани документів ТЗ (заглушки): {load_demo_scans()}")
