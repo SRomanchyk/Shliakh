@@ -144,6 +144,7 @@ def _trip(t: Trip) -> dict:
     return {
         "id": t.id, "ttn_number": t.ttn_number, "date": t.date, "status": t.status,
         "status_display": t.get_status_display(), "cargo": o.cargo_name, "planned_t": t.planned_t,
+        "loading_hours": o.loading_hours,  # години вікна завантаження (хвиля 4)
         "loaded_t": t.loaded_t, "unloaded_t": t.unloaded_t, "tractor": t.tractor.plate,
         "trailer": t.trailer.plate if t.trailer else None, "from": _point(t.cur_loading_point, "loading", t.cur_loading_note),
         "to": _point(t.cur_unloading_point, "unloading", t.cur_unloading_note), "eta": eta, "distance_km": o.distance_km,

@@ -47,6 +47,8 @@ export default function TripDocView({ doc }: { doc: "ttn" | "act" }) {
           ["Вантажовідправник", co(ttn.shipper)],
           ["Вантажоодержувач", co(ttn.consignee)],
           ["Пункт навантаження", ttn.loading_point],
+          // години вікна завантаження замовлення (хвиля 4); у старих ТТН їх немає
+          ...(ttn.loading_hours ? [["Час завантаження", `${fmtDate(ttn.date)}, ${ttn.loading_hours}`] as [string, string]] : []),
           ["Пункт розвантаження", ttn.unloading_point],
           ["Страхування вантажу", t.insurance.insured
             ? `Застраховано${t.insurance.insured_sum != null ? ` на ${fmtUah(t.insurance.insured_sum)}` : ""}: ${t.insurance.insurer}, поліс № ${t.insurance.policy_number}`

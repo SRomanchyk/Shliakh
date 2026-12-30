@@ -24,6 +24,8 @@ type DTrip = {
   planned_t: number; loaded_t: number | null; unloaded_t: number | null; tractor: string; trailer: string | null;
   from: DPoint; to: DPoint; eta: string | null; incident_since?: string | null; distance_km: number | null; customer: string; consignee: string;
   signed_driver_at: string | null; ttn_fixed: boolean;
+  /** Години вікна завантаження замовлення (хвиля 4): «з 08:00 до 14:00» або порожньо. */
+  loading_hours?: string;
   /** Заміни екіпажу в рейсі (запити на зміну): лише нові значення */
   crew_changes?: { at: string; text: string; reason: string }[];
   /** Черга (хвиля 2): слот, № у черзі, виклик «заїжджайте» */
@@ -329,7 +331,7 @@ export default function DriverView() {
           <>
             <section className="rounded-lg border border-line bg-white p-3">
               <div className="flex items-center justify-between">
-                <span className="text-[13px] text-quiet">ТТН {trip.ttn_number} · {fmtDate(trip.date)}</span>
+                <span className="text-[13px] text-quiet">ТТН {trip.ttn_number} · {fmtDate(trip.date)}{trip.loading_hours && `, ${trip.loading_hours}`}</span>
                 <Badge code={trip.status}>{trip.status_display}</Badge>
               </div>
               <div className="mt-1 text-[17px] font-semibold">{trip.cargo}</div>
@@ -503,7 +505,7 @@ export default function DriverView() {
             <ul className="flex flex-col gap-2">
               {data.trips.slice(1).map((t) => (
                 <li key={t.id} className="rounded-lg border border-line bg-white p-3 text-[14px]">
-                  <div className="flex justify-between"><b>{fmtDate(t.date)}</b><span className="text-quiet">ТТН {t.ttn_number}</span></div>
+                  <div className="flex justify-between"><b>{fmtDate(t.date)}{t.loading_hours && `, ${t.loading_hours}`}</b><span className="text-quiet">ТТН {t.ttn_number}</span></div>
                   {t.from.name} → {t.to.name}
                 </li>
               ))}

@@ -4,6 +4,7 @@ import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { MarketDetailPanel, MarketGroupList } from "@/components/MarketDetailPanel";
 import { activeCount, MarketFilters, SavedSearches, type FilterLabels } from "@/components/MarketFilters";
 import MarketMap, { type MarketCenter, type MarketRoute } from "@/components/MarketMap";
+import { loadingHours } from "@/components/LoadingWindow";
 import {
   Budget, MyOffers, OfferButton, OfferForm, type MarketOrder, type OfferButtonProps,
 } from "@/components/MarketBits";
@@ -26,7 +27,7 @@ function MarketCard(props: OfferButtonProps & { onDone: () => void; onMap: () =>
         <div className="flex items-baseline gap-2">
           <span className="text-[15px] font-semibold">№{o.number}</span>
           <span className="min-w-0 truncate">{o.cargo_name}</span>
-          <span className="ml-auto text-[12px] whitespace-nowrap text-quiet">{fmtPeriod(o.date_from, o.date_to)}</span>
+          <span className="ml-auto text-[12px] whitespace-nowrap text-quiet">{fmtPeriod(o.date_from, o.date_to)}{loadingHours(o) && `, ${loadingHours(o)}`}</span>
         </div>
         <div>
           {o.loading_point.name} → {o.unloading_point.name}
@@ -235,7 +236,10 @@ export default function MarketView() {
                                 <button type="button" className="text-teal hover:underline" onClick={() => showOnMap(o.id)}>на карті</button>
                               </div>
                             </td>
-                            <td className="whitespace-nowrap">{fmtPeriod(o.date_from, o.date_to)}</td>
+                            <td className="whitespace-nowrap">
+                              {fmtPeriod(o.date_from, o.date_to)}
+                              {loadingHours(o) && <div className="text-[12px] text-quiet">{loadingHours(o)}</div>}
+                            </td>
                             <td className="num">{o.free_trips} з {o.planned_trips}</td>
                             <td className="num whitespace-nowrap"><Budget o={o} /></td>
                             <td>

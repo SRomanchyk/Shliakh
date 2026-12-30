@@ -32,6 +32,9 @@ class Notification(models.Model):
         MARKET_MATCH = "market_match", "Нове замовлення за пошуком"
         # карта: координати й відгуки — перевізник залишив відгук про замовника (api/customer_review_views.py)
         CUSTOMER_REVIEW = "customer_review", "Відгук про замовника"
+        # хвиля 4 (погоджене): зміна вікна завантаження замовником; відгук замовника про перевізника
+        ORDER_WINDOW = "order_window", "Вікно завантаження змінено"
+        CARRIER_REVIEW = "carrier_review", "Відгук про перевізника"
 
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="notifications", verbose_name="кому",

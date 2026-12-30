@@ -422,6 +422,8 @@ class OrderListSerializer(serializers.ModelSerializer):
             # компенсації (задача 2.7): норма убутку, похибка ваг, вага для фрахту
             "natural_loss_percent", "loss_norm_percent", "scale_tolerance_percent", "freight_weight",
             "freight_weight_display",
+            # години вікна завантаження (хвиля 4)
+            "loading_time_from", "loading_time_to", "loading_window_display",
         ]
 
 

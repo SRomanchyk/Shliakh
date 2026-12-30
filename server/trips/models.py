@@ -297,6 +297,8 @@ class Trip(models.Model):
             "customer": company(o.customer),
             "shipper": company(o.shipper),
             "consignee": company(self.cur_consignee),  # з урахуванням переадресації до завантаження
+            # години вікна завантаження замовлення (хвиля 4); у зафіксованих раніше ТТН ключа немає
+            "loading_hours": o.loading_hours,
             "loading_point": self.cur_loading_point.address,
             "unloading_point": self.cur_unloading_point.address,
             "cargo": {

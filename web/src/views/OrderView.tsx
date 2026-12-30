@@ -5,6 +5,7 @@ import { Fragment, useState } from "react";
 import { useParams } from "next/navigation";
 import AssignTrip from "@/components/AssignTrip";
 import { idleTerms } from "@/components/IdleTime";
+import { LoadingWindowForm, loadingWindow } from "@/components/LoadingWindow";
 import { cancelTerms } from "@/components/TripChanges";
 import OrderInsurance from "@/components/OrderInsurance";
 import { PointLine } from "@/components/PointBits";
@@ -12,7 +13,7 @@ import { CarrierReviewsList, RatingBadge } from "@/components/Reviews";
 import TripsTable from "@/components/TripsTable";
 import { Badge, ControlPanel, Empty, Field, Loading, ProgressBar } from "@/components/ui";
 import { useApi } from "@/lib/api";
-import { fmtDateTime, fmtNum, fmtPeriod, fmtUah } from "@/lib/format";
+import { fmtDateTime, fmtNum, fmtUah } from "@/lib/format";
 import { CanDo, useAccess, useSession } from "@/lib/session";
 import { useAction } from "@/lib/useAction";
 import type { OrderDetail, Trip } from "@/lib/types";
@@ -32,6 +33,7 @@ export default function OrderView() {
   const [reviewsOf, setReviewsOf] = useState<number | null>(null); // пропозиція, для якої відкрито відгуки
   const [closing, setClosing] = useState<"complete" | "cancel" | null>(null); // форма причини закриття
   const [reason, setReason] = useState("");
+  const [windowOpen, setWindowOpen] = useState(false); // хвиля 4: зміна вікна завантаження
   const refresh = () => {
     reload();
     trips.reload();
@@ -73,6 +75,11 @@ export default function OrderView() {
             <button className="btn-secondary" onClick={() => setClosing(closing === "complete" ? null : "complete")}>Завершити замовлення</button>
           </CanDo>
         )}
+        {isCustomer && !["completed", "cancelled"].includes(o.status) && (
+          <CanDo hide action="orders">
+            <button className="btn-secondary" onClick={() => setWindowOpen(!windowOpen)}>Змінити вікно завантаження</button>
+          </CanDo>
+        )}
         {o.closing.can_cancel && (
           <CanDo hide>
             <button className="btn-secondary" onClick={() => setClosing(closing === "cancel" ? null : "cancel")}>Скасувати замовлення</button>
@@ -80,6 +87,7 @@ export default function OrderView() {
         )}
       </ControlPanel>
       {action.error && <p role="alert" className="border-b border-red-200 bg-red-50 px-4 py-2 text-red-800">{action.error}</p>}
+      {windowOpen && <LoadingWindowForm order={o} onDone={refresh} onCancel={() => setWindowOpen(false)} />}
       {closing && (
         <form
           className="flex flex-wrap items-end gap-2 border-b border-line bg-amber-50 px-4 py-3"
@@ -146,7 +154,7 @@ export default function OrderView() {
                 <PointLine p={o.unloading_point} note={o.unloading_point_note} />
               </Field>
               <Field label="Відстань">{o.distance_km ? `${o.distance_km} км` : ""}</Field>
-              <Field label="Період завантаження">{fmtPeriod(o.date_from, o.date_to)}</Field>
+              <Field label="Вікно завантаження">{loadingWindow(o)}</Field>
               <Field label="Кузов">{o.body_display}{o.temperature && `, ${o.temperature}`}</Field>
               <Field label="Ставка">{o.rate_unit_display}</Field>
               {isCustomer && seesMoney && <Field label="Бюджет">{o.budget_rate ? `${fmtNum(o.budget_rate)} ${suffix}` : "запит цін"}</Field>}

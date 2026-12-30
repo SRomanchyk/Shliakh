@@ -796,3 +796,32 @@ def compensation_signed(comp, actor=None):
     money_text = f"{head}: {_uah(comp.amount)}, {how}."
     for company in (trip.order.customer, trip.carrier):
         _money_split(company, K.DISPUTE_DECIDED, money_text, f"{head}.", _compensation_link(comp, "act"), actor)
+
+
+# --- Хвиля 4 (погоджене): зміна вікна завантаження, відгук про перевізника -----------------------
+
+def order_window_changed(order, change: dict, carriers, actor=None):
+    """Замовник змінив вікно завантаження → перевізникам із договорами (логіст і диспетчер переплановують
+    машини) і вантажовідправнику (чекати машини в інший час); водіям запланованих рейсів — на телефон.
+    Звук водію — лише якщо змінилися години (рішення 29.12.2026, хвиля 2: звук — коли змінюється час)."""
+    why = f" Причина: {change['reason']}." if change.get("reason") else ""
+    text = (f"Замовник {order.customer} змінив вікно завантаження замовлення №{order.number} ({order.cargo_name}): "
+            f"було {change['old']}, тепер {change['new']}.{why}")
+    shipper = [order.shipper] if order.shipper_id != order.customer_id else []
+    notify_companies(list(carriers) + shipper, K.ORDER_WINDOW, text, _order_link(order), exclude=actor)
+    for trip in change.get("trips", []):
+        hours = order.loading_hours or "у години роботи точки"
+        driver_push.notify_driver(
+            trip, "loading_window",
+            f"Змінено вікно завантаження (ТТН {trip.ttn_number}, {trip.date:%d.%m}, "
+            f"{trip.cur_loading_point.name}): {hours}.{why}",
+            sound=change["hours_changed"])
+
+
+def carrier_reviewed(review, actor=None):
+    """Замовник залишив відгук про перевізника → перевізнику (керівник і логісти — ті, хто веде відгуки;
+    компанія з однієї людини — їй). Рішення 29.12.2026, хвиля 3."""
+    notify(review.carrier, K.CARRIER_REVIEW,
+           f"Замовник {review.customer} залишив відгук про вашу компанію за рейсом {review.trip.ttn_number}: "
+           f"{review.rating} з 5.", _trip_link(review.trip),
+           users=roles.users_with(review.carrier, roles.REVIEW), exclude=actor)

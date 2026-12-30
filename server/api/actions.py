@@ -152,6 +152,8 @@ def catalog_parties(request):
 ORDER_FIELDS = [
     "cargo_name", "cargo_price_per_t", "packaging", "accompanying_docs", "total_t", "trip_t", "body",
     "temperature", "date_from", "date_to", "rate_unit", "budget_rate", "distance_km", "notes",
+    # години вікна завантаження (хвиля 4)
+    "loading_time_from", "loading_time_to",
     # умови простою (розділ 5): окремо для завантаження й вивантаження
     "loading_free_hours", "loading_idle_rate", "unloading_free_hours", "unloading_idle_rate",
     # компенсація холостої подачі при скасуванні рейсу замовником (ПС-19)
@@ -263,6 +265,28 @@ def cancel_order(request, pk):
         if not was_draft:
             notify.order_closed(order, trip_services.order_carriers(order, with_offers=True), request.user)
     return Response({"ok": True, "status": order.status})
+
+
+@api_view(["POST"])
+@validation_errors
+def change_order_window(request, pk):
+    """Замовник змінює вікно завантаження (дати й/або години) з причиною — окрема дія (хвиля 4).
+    Тіло: {date_from, date_to, loading_time_from, loading_time_to, reason}; відсутнє поле — без змін.
+    Журнал дій; сповіщення перевізникам із договорами, відправнику й водіям запланованих рейсів."""
+    order = _own_order(request, pk)
+    access.require_writable(request.user)
+    values = {f: request.data[f] for f in order_services.WINDOW_FIELDS if f in request.data}
+    with transaction.atomic():
+        change = order_services.change_window(order, values, request.data.get("reason") or "")
+        order.refresh_from_db()
+        why = f" Причина: {change['reason']}" if change["reason"] else ""
+        log(request.user, "order_window_changed", order,
+            f"Змінено вікно завантаження замовлення №{order.number}: {change['old']} → {change['new']}.{why}",
+            company=order.customer)
+        if order.status != Order.Status.DRAFT:
+            carriers = [a.carrier for a in order.allocations.select_related("carrier")]
+            notify.order_window_changed(order, change, carriers, request.user)
+    return Response(s.OrderDetailSerializer(order, context={"request": request}).data)
 
 
 @api_view(["POST"])

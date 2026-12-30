@@ -113,7 +113,15 @@ export type Order = {
   progress: Progress;
   my_roles: Role[];
   carriers: string[];
-} & IdleTerms & Insurance & CompensationTerms;
+} & IdleTerms & Insurance & CompensationTerms & LoadingHours;
+
+/** Хвиля 4: години вікна завантаження («з 08:00 до 14:00»); null — у години роботи точки.
+ *  loading_window_display — період і години одним рядком. */
+export type LoadingHours = {
+  loading_time_from: string | null;
+  loading_time_to: string | null;
+  loading_window_display: string;
+};
 
 /** Компенсації недовозу (задача 2.7): норма убутку (null — з довідника), чинна норма, похибка ваг, %;
  *  за якою вагою фрахт за тонну. */
@@ -270,6 +278,8 @@ export type Ttn = {
   shipper: TtnCompany;
   consignee: TtnCompany;
   loading_point: string;
+  /** Години вікна завантаження (хвиля 4); у зафіксованих раніше ТТН немає. */
+  loading_hours?: string;
   unloading_point: string;
   cargo: {
     name: string;
