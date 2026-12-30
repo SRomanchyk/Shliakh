@@ -48,10 +48,12 @@ function DriverApp({ d, onChange }: { d: Driver; onChange: () => void }) {
   const [link, setLink] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const revoke = useAction(onChange);
+  const revoke = useAction(() => { setLink(null); onChange(); });
+  // Щойно видане посилання діє одразу, навіть поки список водіїв перечитується
+  const active = !!link || !!d.app_access?.active;
 
   async function invite() {
-    if (d.app_access?.active && !window.confirm(`Створити нове посилання для ${d.full_name}? Старе перестане діяти.`)) return;
+    if (active && !window.confirm(`Створити нове посилання для ${d.full_name}? Старе перестане діяти.`)) return;
     setProblem(null);
     try {
       const r = await api<{ path: string }>(`drivers/${d.id}/invite`, { method: "POST" });
@@ -65,7 +67,9 @@ function DriverApp({ d, onChange }: { d: Driver; onChange: () => void }) {
   return (
     <div className="flex flex-col gap-1">
       <div className="text-[12px]">
-        {!d.app_access ? (
+        {link ? (
+          <span className="text-teal-dark">запрошено щойно · ще не заходив</span>
+        ) : !d.app_access ? (
           <span className="text-quiet">не запрошено</span>
         ) : d.app_access.active ? (
           <span className="text-teal-dark">
@@ -79,9 +83,9 @@ function DriverApp({ d, onChange }: { d: Driver; onChange: () => void }) {
       <CanDo hide action="trips">
         <div className="flex gap-2">
           <button className="btn-secondary h-6 px-2 text-[12px] pointer-coarse:h-9 pointer-coarse:px-3" onClick={invite} disabled={!d.is_active}>
-            {d.app_access?.active ? "Нове посилання" : "Запросити"}
+            {active ? "Нове посилання" : "Запросити"}
           </button>
-          {d.app_access?.active && (
+          {active && (
             <button className="btn-secondary h-6 px-2 text-[12px] pointer-coarse:h-9 pointer-coarse:px-3" disabled={revoke.busy}
               onClick={() => window.confirm(`Відкликати доступ ${d.full_name}?`) && revoke.run(`drivers/${d.id}/revoke`)}>
               Відкликати

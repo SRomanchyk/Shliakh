@@ -18,6 +18,7 @@ from market import services as market_services
 from market.models import SavedSearch
 from orders.models import Offer, Order
 from points.models import distance_m
+from points.routes import road_route
 from trips.models import Trip, customer_rating
 
 from . import access, bulk, serializers as s
@@ -94,7 +95,8 @@ def _customer_info(company, user) -> dict:
 @api_view(["GET"])
 def market_detail(request, pk):
     """Деталі угоди для панелі на карті: те саме, що рядок списку, плюс точки з примітками, відстань
-    по прямій, посилання на маршрут у Google Maps і відомості про замовника."""
+    по прямій і дорогами (якщо підключено сервіс маршрутів), посилання на маршрут у Google Maps і відомості
+    про замовника."""
     order = get_object_or_404(
         market_services.orders_for(request.user, {}).select_related(
             "loading_point__settlement__parent__parent__parent", "unloading_point__settlement__parent__parent__parent",
@@ -105,11 +107,14 @@ def market_detail(request, pk):
     ctx = {"request": request, "bulk": bulk.orders_context(request.user, [order], my_offers=True)}
     data = dict(s.MarketOrderSerializer(order, context=ctx).data)
     lp, up = order.loading_point, order.unloading_point
+    road = road_route(lp, up)
     data.update({
         "notes": order.notes,
         "loading_info": _point_info(lp),
         "unloading_info": _point_info(up),
         "straight_km": round(distance_m(lp.lat, lp.lng, up.lat, up.lng) / 1000, 1),
+        "road_km": float(road.km) if road else None,
+        "road_path": road.path if road else [],
         "route_url": _route_url(lp, up),
         "customer_info": _customer_info(order.customer, request.user),
     })

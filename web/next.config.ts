@@ -32,8 +32,9 @@ const SECURITY_HEADERS = [
   { key: "Content-Security-Policy", value: CSP },
   { key: "X-Frame-Options", value: "DENY" }, // не вбудовувати кабінет у чужі сайти (клікджекінг)
   { key: "X-Content-Type-Options", value: "nosniff" },
-  // Посилання водія /d/<код> не має витікати чужим сайтам (напр. Google Maps з кнопки «Навігація»)
-  { key: "Referrer-Policy", value: "same-origin" },
+  // Чужим сайтам іде лише адреса сайту без шляху: посилання водія /d/<код> не витікає (напр. у Google Maps),
+  // а сервери плиток OpenStreetMap бачать, звідки запит (без Referer вони відповідають «403 Access blocked»)
+  { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
   // Геолокація й камера — лише самому сайту (сторінка водія); решта вимкнена
   { key: "Permissions-Policy", value: "geolocation=(self), camera=(self), microphone=(), payment=(), usb=()" },
   { key: "Cross-Origin-Opener-Policy", value: "same-origin" },

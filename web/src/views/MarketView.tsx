@@ -140,7 +140,8 @@ export default function MarketView() {
     () => (d ? {
       from: { lat: Number(d.loading_point.lat), lng: Number(d.loading_point.lng) },
       to: { lat: Number(d.unloading_point.lat), lng: Number(d.unloading_point.lng) },
-      km: d.straight_km,
+      km: d.road_km ?? d.straight_km,
+      path: d.road_path,
     } : null),
     [d],
   );

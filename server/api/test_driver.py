@@ -93,6 +93,19 @@ class DriverAppTests(DriverTestBase):
         self.client.logout()
         self.assertEqual(self.home(new).status_code, 404)
 
+    def test_reinvite_after_revoke_is_active_with_new_date(self):
+        """Повторне запрошення після відкликання: доступ знову діє, дата — нового посилання."""
+        self.token()
+        DriverAccess.objects.filter(driver=self.driver).update(
+            is_active=False, created_at=timezone.now() - datetime.timedelta(days=10))
+        self.client.force_login(get_user_model().objects.get(email=ZL))
+        r = self.client.post(reverse("api:driver-invite", args=[self.driver.id]))
+        self.assertEqual(r.status_code, 200, r.content)
+        acc = next(d for d in self.client.get(reverse("api:driver-list")).json()
+                   if d["id"] == self.driver.id)["app_access"]
+        self.assertTrue(acc["active"])
+        self.assertEqual(acc["created_at"][:10], timezone.localdate().isoformat())
+
     def test_inactive_driver_loses_access(self):
         token = self.token()
         Driver.objects.filter(pk=self.driver.pk).update(is_active=False)

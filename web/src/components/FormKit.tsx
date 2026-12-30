@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "@/lib/api";
 
 /** Значення форми: рядки, прапорці або порожньо. Файли — окремо. */
@@ -85,7 +85,8 @@ export function ScanInput({
   );
 }
 
-/** Вікно поверх списку з формою (як діалог в Odoo). Esc — закрити. */
+/** Вікно поверх списку з формою (як діалог в Odoo). Esc — закрити. На комп'ютері вікно перетягують за заголовок,
+ * щоб побачити список під ним; на телефоні воно на весь екран і не рухається. */
 export function Dialog({
   title,
   onClose,
@@ -105,11 +106,34 @@ export function Dialog({
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
+  // Зсув вікна від центру, коли його перетягли за заголовок
+  const [offset, setOffset] = useState({ x: 0, y: 0 });
+  const drag = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null);
+
+  function startDrag(e: React.PointerEvent<HTMLDivElement>) {
+    if (e.button !== 0 || (e.target as HTMLElement).closest("button") || !window.matchMedia("(min-width: 640px)").matches) return;
+    drag.current = { x: e.clientX, y: e.clientY, ox: offset.x, oy: offset.y };
+    e.currentTarget.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  }
+
+  function moveDrag(e: React.PointerEvent<HTMLDivElement>) {
+    const d = drag.current;
+    if (!d) return;
+    // Заголовок не виїжджає за край екрана, щоб вікно завжди можна було повернути
+    const x = Math.max(-window.innerWidth / 2 + 80, Math.min(window.innerWidth / 2 - 80, d.ox + e.clientX - d.x));
+    const y = Math.max(-24, Math.min(window.innerHeight - 100, d.oy + e.clientY - d.y));
+    setOffset({ x, y });
+  }
+
   return (
     <div className="fixed inset-0 z-[2000] flex items-start justify-center overflow-y-auto bg-black/30 sm:p-8" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       {/* На телефоні вікно — на весь екран; кнопки внизу завжди видно */}
-      <div role="dialog" aria-modal="true" aria-label={title} className={`flex min-h-full w-full flex-col bg-white shadow-lg sm:block sm:min-h-0 sm:rounded sm:border sm:border-line ${wide ? "max-w-4xl" : "max-w-2xl"}`}>
-        <div className="sticky top-0 z-10 flex items-center border-b border-line bg-white px-3 py-2 sm:static sm:px-4">
+      <div role="dialog" aria-modal="true" aria-label={title} className={`flex min-h-full w-full flex-col bg-white shadow-lg sm:block sm:min-h-0 sm:rounded sm:border sm:border-line ${wide ? "max-w-4xl" : "max-w-2xl"}`}
+        style={offset.x || offset.y ? { transform: `translate(${offset.x}px, ${offset.y}px)` } : undefined}>
+        <div className="sticky top-0 z-10 flex items-center border-b border-line bg-white px-3 py-2 select-none sm:static sm:cursor-move sm:px-4"
+          title="Перетягніть, щоб посунути вікно" onPointerDown={startDrag} onPointerMove={moveDrag}
+          onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }}>
           <h2 className="text-[15px] font-semibold">{title}</h2>
           <button type="button" className="-my-1 ml-auto flex h-9 w-9 items-center justify-center text-[22px] leading-none text-quiet hover:text-neutral-900 sm:h-auto sm:w-auto sm:text-[18px]" onClick={onClose} aria-label="Закрити">×</button>
         </div>

@@ -16,7 +16,8 @@ const UKRAINE: [number, number] = [48.6, 31.2];
 const PLUM = "#5f3f58";
 const TEAL = "#00777d";
 
-export type MarketRoute = { from: { lat: number; lng: number }; to: { lat: number; lng: number }; km: number };
+/** path — лінія доріг із сервісу маршрутів; порожня — малюємо пунктир по прямій. */
+export type MarketRoute = { from: { lat: number; lng: number }; to: { lat: number; lng: number }; km: number; path: [number, number][] };
 export type MarketCenter = { lat: number; lng: number; radiusKm: number | null };
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[ch]!);
@@ -193,7 +194,7 @@ export default function MarketMap({
     if (ready) draw();
   }, [selected, group, ready, draw]);
 
-  // Маршрут: лінія від завантаження до вивантаження з відстанню по прямій
+  // Маршрут: лінія доріг від завантаження до вивантаження (або пунктир по прямій, якщо маршрут невідомий)
   useEffect(() => {
     const r = refs.current;
     if (!ready || !r) return;
@@ -202,18 +203,21 @@ export default function MarketMap({
     const { Lf, map } = r;
     const a: [number, number] = [route.from.lat, route.from.lng];
     const b: [number, number] = [route.to.lat, route.to.lng];
-    Lf.polyline([a, b], { color: PLUM, weight: 4, opacity: 0.85, dashArray: "8 8" }).addTo(r.route);
+    const road = route.path.length > 1;
+    const line = road ? route.path : [a, b];
+    Lf.polyline(line, road ? { color: PLUM, weight: 5, opacity: 0.85 } : { color: PLUM, weight: 4, opacity: 0.85, dashArray: "8 8" }).addTo(r.route);
+    const mid = road ? route.path[Math.floor(route.path.length / 2)] : [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
     Lf.marker(a, { icon: dotIcon(Lf, PLUM), interactive: false }).addTo(r.route);
     Lf.marker(b, { icon: dotIcon(Lf, TEAL), title: "Вивантаження" }).addTo(r.route);
-    Lf.marker([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], {
+    Lf.marker(mid, {
       interactive: false,
       icon: Lf.divIcon({
-        html: `<div style="position:absolute;transform:translate(-50%,-50%);white-space:nowrap;background:#fffffff0;border-radius:4px;padding:1px 6px;font:600 12px Segoe UI,Roboto,Arial,sans-serif;color:#333;box-shadow:0 1px 3px #0004">${esc(`${route.km.toLocaleString("uk-UA")} км по прямій`)}</div>`,
+        html: `<div style="position:absolute;transform:translate(-50%,-50%);white-space:nowrap;background:#fffffff0;border-radius:4px;padding:1px 6px;font:600 12px Segoe UI,Roboto,Arial,sans-serif;color:#333;box-shadow:0 1px 3px #0004">${esc(`${Math.round(route.km).toLocaleString("uk-UA")} км ${road ? "дорогами" : "по прямій"}`)}</div>`,
         className: "",
         iconSize: [0, 0],
       }),
     }).addTo(r.route);
-    map.fitBounds(Lf.latLngBounds([a, b]), { paddingTopLeft: [40, 40], paddingBottomRight: [40, 40 + bottomInset], maxZoom: 11 });
+    map.fitBounds(Lf.latLngBounds(line), { paddingTopLeft: [40, 40], paddingBottomRight: [40, 40 + bottomInset], maxZoom: 11 });
   }, [route, ready, bottomInset]);
 
   // Центр і радіус пошуку

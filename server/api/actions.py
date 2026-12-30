@@ -28,6 +28,7 @@ from notifications import events as notify
 from orders import services as order_services
 from orders.models import Allocation, CargoType, Offer, Order
 from points.models import Point, PointLink
+from points.routes import road_route
 from queues import alerts as queue_alerts, services as queue_services  # черга (хвиля 2)
 from trips import change_services as trip_changes
 from trips import services as trip_services
@@ -221,7 +222,19 @@ def publish_order(request, pk):
         _log_published(request.user, order)
         tariffs.grant_welcome(order, request.user)  # пільговий перший місяць новому замовнику
         market_services.order_published_later(order)  # карта замовлень: збережені пошуки
+    _fill_road_distance(order)
     return Response({"ok": True})
+
+
+def _fill_road_distance(order: Order) -> None:
+    """Відстань дорогами — із сервісу маршрутів, якщо замовник її не вказав. Поза транзакцією: зовнішній
+    запит не тримає базу, а збій сервісу не скасовує публікацію."""
+    if order.distance_km:
+        return
+    route = road_route(order.loading_point, order.unloading_point)
+    if route:
+        order.distance_km = round(route.km)
+        order.save(update_fields=["distance_km"])
 
 
 @api_view(["POST"])

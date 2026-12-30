@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { DateRange } from "@/components/ui";
 import { api, ApiError, useApi, useDebounced, withParams } from "@/lib/api";
 import type { MarketFilterParams, Point, SavedSearch, Territory } from "@/lib/types";
 
@@ -223,30 +222,64 @@ export function MarketFilters({
   const catalog = useApi<Catalog>("catalog");
   const oblasts = useApi<Territory[]>("territories");
   return (
-    <div className="flex flex-col gap-2 border-b border-line bg-white px-3 py-2 text-[13px]">
-      <div className="flex flex-wrap items-center gap-2">
-        <input type="search" placeholder="Пошук: номер, вантаж, точка, замовник…" aria-label="Пошук замовлень"
-          className="field w-full sm:w-64" value={value.q ?? ""} onChange={(e) => onChange({ q: e.target.value })} />
-        <DateRange label="Завантаження" from={value.date_from ?? ""} to={value.date_to ?? ""}
-          onChange={(from, to) => onChange({ date_from: from, date_to: to })} />
-        <select className="field" aria-label="Вантаж" value={value.cargo_type ?? ""} onChange={(e) => onChange({ cargo_type: e.target.value })}>
-          <option value="">усі вантажі</option>
-          {catalog.data?.cargo_types.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-        </select>
-        <select className="field" aria-label="Тип кузова" value={value.body ?? ""} onChange={(e) => onChange({ body: e.target.value })}>
-          <option value="">усі кузови автопарку</option>
-          {catalog.data?.bodies.map((b) => <option key={b.value} value={b.value}>{b.label}</option>)}
-        </select>
+    <div className="flex flex-col gap-3 border-b border-line bg-white px-3 py-3 text-[13px]">
+      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1fr)_auto]">
+        <Group title="Пошук">
+          <input type="search" placeholder="Номер, вантаж, точка, замовник…" aria-label="Пошук замовлень"
+            className="field" value={value.q ?? ""} onChange={(e) => onChange({ q: e.target.value })} />
+        </Group>
+        <Group title="Вантаж">
+          <select className="field" aria-label="Вантаж" value={value.cargo_type ?? ""} onChange={(e) => onChange({ cargo_type: e.target.value })}>
+            <option value="">усі вантажі</option>
+            {catalog.data?.cargo_types.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+        </Group>
+        <Group title="Кузов">
+          <select className="field" aria-label="Тип кузова" value={value.body ?? ""} onChange={(e) => onChange({ body: e.target.value })}>
+            <option value="">усі кузови автопарку</option>
+            {catalog.data?.bodies.map((b) => <option key={b.value} value={b.value}>{b.label}</option>)}
+          </select>
+        </Group>
+        <Group title="Дата завантаження">
+          <span className="flex items-center gap-1">
+            <input type="date" className="field w-[8.5rem]" aria-label="Завантаження з" value={value.date_from ?? ""}
+              onChange={(e) => onChange({ date_from: e.target.value })} />
+            <span className="text-quiet">–</span>
+            <input type="date" className="field w-[8.5rem]" aria-label="Завантаження по" value={value.date_to ?? ""}
+              onChange={(e) => onChange({ date_to: e.target.value })} />
+          </span>
+        </Group>
       </div>
-      <div className="flex flex-col gap-1">
-        <span className="label">Завантаження: область, громада, населений пункт</span>
-        <AreaPicker key={`load-${rev}`} value={value.load_area ?? ""} label={labels.load_area ?? ""}
-          onChange={(id, label, center) => onChange({ load_area: id }, { load_area: label, load_area_center: center })} />
+
+      <div className="flex flex-wrap items-start gap-x-6 gap-y-2">
+        <Group title="Звідки: область, громада, населений пункт">
+          <AreaPicker key={`load-${rev}`} value={value.load_area ?? ""} label={labels.load_area ?? ""}
+            onChange={(id, label, center) => onChange({ load_area: id }, { load_area: label, load_area_center: center })} />
+        </Group>
+        <Group title="Радіус від центру">
+          <span className="flex flex-wrap items-center gap-1.5">
+            <select className="field w-32" aria-label="Радіус від центру, км" value={value.radius_km ?? ""}
+              onChange={(e) => {
+                onChange({ radius_km: e.target.value });
+                // центр — обраний населений пункт (є координати) або натиск на карті
+                if (e.target.value && !value.lat && !labels.load_area_center) onPickOnMap();
+              }}>
+              <option value="">без радіуса</option>
+              {RADII.map((r) => <option key={r} value={r}>{r} км</option>)}
+            </select>
+            {value.radius_km && (
+              <CenterPicker label={labels.center} hasCenter={!!value.lat} onPickOnMap={onPickOnMap}
+                areaLabel={value.load_area ? labels.load_area : undefined} areaHasCoords={!!(value.load_area && labels.load_area_center)}
+                onSet={(lat, lng, label) => onChange({ lat: String(lat), lng: String(lng) }, { center: label })}
+                onClear={() => onChange({ lat: "", lng: "" }, { center: "" })} />
+            )}
+          </span>
+        </Group>
       </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <label className="flex items-center gap-1">
-          <span className="text-[12px] text-quiet">Вивантаження</span>
-          <select className="field" aria-label="Область вивантаження" value={value.unload_area ?? ""}
+
+      <div className="flex flex-wrap items-end gap-3">
+        <Group title="Куди: область вивантаження">
+          <select className="field w-56" aria-label="Область вивантаження" value={value.unload_area ?? ""}
             onChange={(e) => onChange({ unload_area: e.target.value }, {
               unload_area: oblasts.data?.find((o) => String(o.id) === e.target.value)?.label ?? "",
             })}>
@@ -256,27 +289,21 @@ export function MarketFilters({
               <option value={value.unload_area}>{labels.unload_area || "обрано"}</option>
             )}
           </select>
-        </label>
-        <label className="flex items-center gap-1">
-          <span className="text-[12px] text-quiet">Радіус</span>
-          <select className="field" aria-label="Радіус від центру, км" value={value.radius_km ?? ""}
-            onChange={(e) => {
-              onChange({ radius_km: e.target.value });
-              // центр — обраний населений пункт (є координати) або натиск на карті
-              if (e.target.value && !value.lat && !labels.load_area_center) onPickOnMap();
-            }}>
-            <option value="">без радіуса</option>
-            {RADII.map((r) => <option key={r} value={r}>{r} км</option>)}
-          </select>
-        </label>
-        {value.radius_km && (
-          <CenterPicker label={labels.center} hasCenter={!!value.lat} onPickOnMap={onPickOnMap}
-            areaLabel={value.load_area ? labels.load_area : undefined} areaHasCoords={!!(value.load_area && labels.load_area_center)}
-            onSet={(lat, lng, label) => onChange({ lat: String(lat), lng: String(lng) }, { center: label })}
-            onClear={() => onChange({ lat: "", lng: "" }, { center: "" })} />
+        </Group>
+        {activeCount(value) > 0 && (
+          <button type="button" className="btn-secondary ml-auto" onClick={onReset}>Скинути фільтри ({activeCount(value)})</button>
         )}
-        {activeCount(value) > 0 && <button type="button" className="ml-auto text-[12px] text-quiet underline" onClick={onReset}>Скинути фільтри</button>}
       </div>
+    </div>
+  );
+}
+
+/** Група фільтра: підпис зверху, поле під ним. */
+function Group({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <span className="label">{title}</span>
+      {children}
     </div>
   );
 }

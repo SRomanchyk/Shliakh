@@ -951,6 +951,9 @@ export type MarketDetail = Order & {
   loading_info: MarketPointInfo;
   unloading_info: MarketPointInfo;
   straight_km: number;
+  /** Відстань і лінія доріг із сервісу маршрутів; null і [] — сервіс не підключено чи недоступний. */
+  road_km: number | null;
+  road_path: [number, number][];
   route_url: string;
   customer_info: {
     accreditation: number;

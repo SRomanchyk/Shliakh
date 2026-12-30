@@ -519,3 +519,30 @@ class PointCorrection(models.Model):
 
     def __str__(self):
         return f"{self.point}: {self.text[:50]}"
+
+
+class Route(models.Model):
+    """Маршрут дорогами між двома точками (integrations/routing.py): запитуємо один раз і зберігаємо.
+    Координати точок на момент запиту — щоб перерахувати маршрут, якщо мітку на карті пересунули."""
+
+    from_point = models.ForeignKey(Point, on_delete=models.CASCADE, related_name="+", verbose_name="звідки")
+    to_point = models.ForeignKey(Point, on_delete=models.CASCADE, related_name="+", verbose_name="куди")
+    from_lat = models.DecimalField(max_digits=9, decimal_places=6)
+    from_lng = models.DecimalField(max_digits=9, decimal_places=6)
+    to_lat = models.DecimalField(max_digits=9, decimal_places=6)
+    to_lng = models.DecimalField(max_digits=9, decimal_places=6)
+    km = models.DecimalField("відстань дорогами, км", max_digits=7, decimal_places=1)
+    path = models.JSONField("лінія доріг", default=list, blank=True)
+    provider = models.CharField("сервіс", max_length=20)
+    created_at = models.DateTimeField("пораховано", auto_now=True)
+
+    class Meta:
+        verbose_name = "маршрут дорогами"
+        verbose_name_plural = "маршрути дорогами"
+        constraints = [models.UniqueConstraint(fields=["from_point", "to_point"], name="route_unique_pair")]
+
+    def __str__(self):
+        return f"{self.from_point} → {self.to_point}: {self.km} км"
+
+    def matches(self, a: Point, b: Point) -> bool:
+        return (self.from_lat, self.from_lng, self.to_lat, self.to_lng) == (a.lat, a.lng, b.lat, b.lng)

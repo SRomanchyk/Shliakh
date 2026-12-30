@@ -582,6 +582,7 @@ class DriverAccess(models.Model):
         cls.objects.update_or_create(
             driver=driver,
             defaults={"token_hash": cls.hash(token), "is_active": True, "created_by": user, "last_seen_at": None,
+                      "created_at": timezone.now(),  # дата саме цього посилання, а не першого запрошення
                       "method": method, "expires_at": expires},
         )
         return token
