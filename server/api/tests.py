@@ -220,7 +220,7 @@ class AccessTests(TestCase):
         self.assertTrue(data["ttn_fixed"])
         self.assertEqual(data["ttn"]["consignee"]["code"], "99000105")
         self.assertTrue(data["events"])
-        self.assertEqual(set(data["route"]), {"from", "to", "distance_km"})
+        self.assertEqual(set(data["route"]), {"from", "to", "distance_km", "road_path"})
         self.assertIsNotNone(data["route"]["to"]["lat"])
 
 
