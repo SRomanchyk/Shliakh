@@ -75,8 +75,14 @@ export default function TripView() {
         <Badge code={t.status}>{t.status_display}</Badge>
         {t.disputes_open > 0 && <Badge code="dispute">{t.disputes_open > 1 ? `Спорів: ${t.disputes_open}` : "Спір"}</Badge>}
         {!!t.pending_changes && <span className="badge bg-amber-100 text-amber-900">запит на зміну</span>}
+        {/* власний транспорт замовника */}
+        {t.own_fleet && (
+          <span className="badge bg-teal-50 text-teal-dark" title="Замовник везе своїм автопарком: договору-заявки, рахунків, акта, резерву й плати платформи немає">
+            свій транспорт
+          </span>
+        )}
         <Link className="btn-secondary" href={`/cabinet/trips/${t.id}/ttn`}>ТТН для друку</Link>
-        {t.status === "delivered" && <Link className="btn-secondary" href={`/cabinet/trips/${t.id}/act`}>Акт приймання</Link>}
+        {t.status === "delivered" && !t.own_fleet && <Link className="btn-secondary" href={`/cabinet/trips/${t.id}/act`}>Акт приймання</Link>}
         {t.status === "planned" && me.memberships.some((m) => m.company.id === t.carrier.id) && (
           <CanDo hide action="trip_cancel">
             <button

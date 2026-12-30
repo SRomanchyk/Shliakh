@@ -294,6 +294,8 @@ def sign_contract(request, pk):
     allocation = get_object_or_404(Allocation.objects.select_related("order"), pk=pk)
     ids = access.company_ids(request.user)
     S = Allocation.ContractStatus
+    if allocation.own_fleet and allocation.order.customer_id in ids:  # власний транспорт
+        raise ValidationError("Свій транспорт: договору-заявки немає, підписувати нічого.")
     if allocation.order.customer_id in ids and allocation.contract_status == S.DRAFT:
         side = "customer"
     elif allocation.carrier_id in ids and allocation.contract_status == S.SIGNED_CUSTOMER:
@@ -528,6 +530,8 @@ def contract(request, pk):
     ids = access.company_ids(request.user)
     if allocation.order.customer_id not in ids and allocation.carrier_id not in ids:
         return Response({"detail": "Договір-заявку бачать лише замовник і перевізник."}, status=status.HTTP_404_NOT_FOUND)
+    if allocation.own_fleet:  # власний транспорт: договору сам із собою немає
+        return Response({"detail": "Свій транспорт: договору-заявки немає."}, status=status.HTTP_404_NOT_FOUND)
     o = allocation.order
     money = access.sees_money(request.user)  # диспетчер бачить договір без сум (рішення 28.12.2026)
     party = lambda c: {  # noqa: E731

@@ -189,6 +189,7 @@ def can_claim(dispute: Dispute) -> bool:
     """Претензію перевізнику можна сформувати зі спору про недостачу чи пошкодження, поки спір триває,
     якщо вимога — до перевізника, її сума відома й претензії ще немає."""
     return (dispute.reason in CLAIM_REASONS and dispute.is_active and dispute.opened_role != Dispute.Role.CARRIER
+            and not dispute.trip.allocation.own_fleet  # власний транспорт: претензії самому собі немає
             and bool(dispute.claim_amount) and not Compensation.objects.filter(dispute=dispute).exists())
 
 
@@ -199,6 +200,8 @@ def form_claim(dispute: Dispute, user=None) -> Compensation:
     dispute = Dispute.objects.select_for_update().select_related("trip__allocation__order").get(pk=dispute.pk)
     if dispute.reason not in CLAIM_REASONS:
         raise ValidationError("Претензію формують за спором про недостачу чи пошкодження вантажу.")
+    if dispute.trip.allocation.own_fleet:
+        raise ValidationError("Свій транспорт: замовник і перевізник — одна компанія, претензія не формується.")
     if dispute.opened_role == Dispute.Role.CARRIER:
         raise ValidationError("Претензію замовник пред'являє перевізнику, а цей спір відкрив перевізник.")
     if not dispute.is_active:
@@ -240,7 +243,7 @@ def _settlement_amount(dispute: Dispute) -> Decimal | None:
 def on_dispute_closed(dispute: Dispute, user=None) -> Compensation | None:
     """Спір закрито: із сумою — акт врегулювання (або коригування простою); без суми чи вимогу
     відхилено — претензія закривається. Викликається з trips.services._after_close."""
-    if dispute.reason not in KIND_OF:
+    if dispute.reason not in KIND_OF or dispute.trip.allocation.own_fleet:  # свій транспорт — без компенсацій
         return None
     comp = Compensation.objects.select_for_update().filter(dispute=dispute).first()
     amount = _settlement_amount(dispute)

@@ -21,14 +21,17 @@ type Row = {
   partner: string;
   weight_t: number | null;
   final: boolean;
-  rate: number;
+  /** null — свій транспорт (без ставки) */
+  rate: number | null;
   rate_suffix: string;
+  /** власний транспорт замовника: без фрахту, плати платформи, резерву й рахунків */
+  own_fleet?: boolean;
   freight: number;
   /** Простій понад норму: доплата понад резерв за рахунком на фрахт, без плати платформи. */
   idle: number;
   idle_hours: number;
   idle_final: boolean;
-  status: "awaiting" | "reserved" | "paid" | "refund" | "dispute";
+  status: "awaiting" | "reserved" | "paid" | "refund" | "dispute" | "own";
   status_display: string;
   /** Спір: заморожено лише суму вимог (не весь резерв). */
   frozen?: number;
@@ -70,13 +73,14 @@ function Tile({ label, value, hint }: { label: string; value: string; hint?: str
   );
 }
 
-const FILTERS = { all: "Усі", awaiting: "Очікують резерву", reserved: "У резерві", paid: "Виплачено" } as const;
+const FILTERS = { all: "Усі", awaiting: "Очікують резерву", reserved: "У резерві", paid: "Виплачено", own: "Свій транспорт" } as const;
 // «У резерві» показує й заморожені спором
 const PAY: Record<keyof typeof FILTERS, string[] | null> = {
   all: null,
   awaiting: ["awaiting"],
   reserved: ["reserved", "dispute"],
   paid: ["paid"],
+  own: ["own"], // власний транспорт: без оплати
 };
 
 /** З-5 (замовник): фрахт, плата платформи, резерви. Р-4 (перевізник): виплати й резерв. */
@@ -112,7 +116,10 @@ export default function FinanceView() {
     <>
       <ControlPanel title={asCustomer ? "Фінанси" : "Виплати"}>
         <div className="flex flex-wrap gap-1" role="group" aria-label="Фільтр оплат">
-          {Object.entries(FILTERS).map(([k, label]) => (
+          {Object.entries(FILTERS)
+            // власний транспорт — вкладка лише тим, у кого такі рейси є
+            .filter(([k]) => k !== "own" || filter === "own" || (c.own ?? 0) > 0)
+            .map(([k, label]) => (
             <button
               key={k}
               aria-pressed={filter === k}
@@ -211,8 +218,14 @@ export default function FinanceView() {
                       {r.weight_t == null ? "—" : fmtNum(r.weight_t, 3)}
                       {!r.final && <span className="text-quiet"> план</span>}
                     </td>
-                    <td className="num whitespace-nowrap">{fmtNum(r.rate)} {r.rate_suffix}</td>
-                    <td className="num whitespace-nowrap">{fmtUah(r.freight)}</td>
+                    {r.own_fleet ? (
+                      <td colSpan={2} className="text-center text-[12px] text-quiet" title="Власний транспорт: без договору-заявки, фрахту й плати платформи">свій транспорт</td>
+                    ) : (
+                      <>
+                        <td className="num whitespace-nowrap">{fmtNum(r.rate ?? 0)} {r.rate_suffix}</td>
+                        <td className="num whitespace-nowrap">{fmtUah(r.freight)}</td>
+                      </>
+                    )}
                     <td className="num whitespace-nowrap" title="понад норму; доплачується понад резерв">
                       {r.idle ? fmtUah(r.idle) : <span className="text-quiet">—</span>}
                       {r.idle > 0 && (
@@ -229,8 +242,9 @@ export default function FinanceView() {
                         </div>
                       )}
                     </td>
-                    {asCustomer && <td className="num whitespace-nowrap">{fmtUah(r.commission ?? 0)}</td>}
-                    {asCustomer && (
+                    {asCustomer && <td className="num whitespace-nowrap">{r.own_fleet ? <span className="text-quiet">—</span> : fmtUah(r.commission ?? 0)}</td>}
+                    {asCustomer && r.own_fleet && <td className="num text-quiet">—</td>}
+                    {asCustomer && !r.own_fleet && (
                       <td className="num whitespace-nowrap font-semibold">
                         {fmtUah(r.total ?? 0)}
                         {r.reserved_amount != null && r.reserved_amount !== r.total && (
@@ -266,7 +280,9 @@ export default function FinanceView() {
                     </td>
                     <td className="whitespace-nowrap">
                       {/* Рахунки виставляються, щойно рейс доставлено (сума — за вагою на вивантаженні) */}
-                      {r.trip_status === "delivered" ? (
+                      {r.own_fleet ? (
+                        <span className="text-[12px] text-quiet">не виставляються</span>
+                      ) : r.trip_status === "delivered" ? (
                         <span className="flex flex-col text-[12px]">
                           <Link href={`/cabinet/trips/${r.id}/invoice/freight`}>{asCustomer ? "на фрахт" : "рахунок"}</Link>
                           {asCustomer && <Link href={`/cabinet/trips/${r.id}/invoice/commission`}>на послуги платформи</Link>}

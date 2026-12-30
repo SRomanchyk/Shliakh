@@ -367,6 +367,12 @@ class Allocation(models.Model):
     )
     signed_at = models.DateTimeField("підписано", null=True, blank=True)
     created_at = models.DateTimeField("створено", auto_now_add=True)
+    # власний транспорт (рішення 30.12.2026): замовник везе частину рейсів своїм автопарком. Перевізник —
+    # сам замовник; договору-заявки, рахунків, акта, резерву й плати платформи немає (orders.services.take_own_trips).
+    own_fleet = models.BooleanField(
+        "свій транспорт", default=False, editable=False,
+        help_text="Рейси везе сам замовник власним автопарком: без договору-заявки, рахунків і плати платформи",
+    )
 
     class Meta:
         verbose_name = "розподіл на перевізника"
@@ -374,13 +380,23 @@ class Allocation(models.Model):
         ordering = ["order", "-trips"]
         constraints = [
             models.UniqueConstraint(fields=["order", "carrier"], name="one_allocation_per_carrier"),
+            # власний транспорт: без пропозиції (і, отже, без договору з кимось іншим)
+            models.CheckConstraint(
+                condition=Q(own_fleet=False) | Q(offer__isnull=True), name="own_fleet_without_offer",
+                violation_error_message="Свій транспорт не має пропозиції перевізника.",
+            ),
         ]
 
     def __str__(self):
+        if self.own_fleet:
+            return f"№{self.order.number} → свій транспорт ({self.carrier}): {self.trips} рейсів"
         return f"№{self.order.number} → {self.carrier}: {self.trips} рейсів"
 
     def clean(self):
         super().clean()
+        if self.own_fleet and self.order_id and self.carrier_id and self.carrier_id != self.order.customer_id:
+            # субпідрядники заборонені: свій транспорт — лише автопарк самої компанії-замовника
+            raise ValidationError({"carrier": "Свій транспорт — лише автопарк самого замовника."})
         if not self.order_id or not self.trips:
             return
         others = self.order.allocations.exclude(pk=self.pk).aggregate(s=Sum("trips"))["s"] or 0
@@ -394,8 +410,20 @@ class Allocation(models.Model):
         return self.trips * self.order.trip_t
 
     @property
+    def carrier_label(self) -> str:
+        """Хто везе — для списків: перевізник або «свій транспорт» замовника."""
+        return f"Свій транспорт ({self.carrier})" if self.own_fleet else str(self.carrier)
+
+    @property
+    def used_trips(self) -> int:
+        """Скільки рейсів уже заплановано (крім скасованих)."""
+        return self.trips_set.exclude(status="cancelled").count()
+
+    @property
     def amount(self) -> Decimal:
-        """Сума фрахту за договором (план)."""
+        """Сума фрахту за договором (план). Свій транспорт — без фрахту."""
+        if self.own_fleet:
+            return Decimal("0")
         if self.order.rate_unit == Order.RateUnit.PER_T:
             return self.rate * self.volume_t
         return self.rate * self.trips

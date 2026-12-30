@@ -73,7 +73,7 @@ function TripCards({ trips, showOrder }: { trips: Trip[]; showOrder: boolean }) 
             </div>
           )}
           <div className="flex flex-wrap gap-x-3 text-[12px] text-quiet">
-            <span>{t.carrier.title}</span>
+            <span>{t.carrier.title}{t.own_fleet && " · свій транспорт"}</span>
             <span className="ml-auto tabular-nums">
               план {fmtNum(t.planned_t, 3)} · завант. {fmtNum(t.loaded_t, 3)} · вивант. {fmtNum(t.unloaded_t, 3)} т
             </span>
@@ -120,7 +120,11 @@ export default function TripsTable({ trips, showOrder = true }: { trips: Trip[];
                   <div className="text-[12px] text-quiet">{t.order.from} → {t.order.to}</div>
                 </td>
               )}
-              <td>{t.carrier.title}</td>
+              <td>
+                {t.carrier.title}
+                {/* власний транспорт замовника */}
+                {t.own_fleet && <div className="text-[12px] text-quiet">свій транспорт</div>}
+              </td>
               <td className="whitespace-nowrap">
                 {t.tractor.plate}
                 {t.trailer && <span className="text-quiet"> + {t.trailer.plate}</span>}

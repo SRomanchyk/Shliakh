@@ -34,8 +34,8 @@ class OfferInline(admin.TabularInline):
 class AllocationInline(admin.TabularInline):
     model = Allocation
     extra = 0
-    fields = ["carrier", "trips", "rate", "contract_number", "contract_status", "signed_at"]
-    readonly_fields = ["contract_status", "signed_at"]
+    fields = ["carrier", "trips", "rate", "contract_number", "contract_status", "signed_at", "own_fleet"]
+    readonly_fields = ["contract_status", "signed_at", "own_fleet"]  # власний транспорт — лише з кабінету
     autocomplete_fields = ["carrier"]
 
 
@@ -121,11 +121,12 @@ class OfferAdmin(admin.ModelAdmin):
 
 @admin.register(Allocation)
 class AllocationAdmin(admin.ModelAdmin):
-    list_display = ["order", "carrier", "trips", "rate_display", "amount_display", "contract_number", "contract_status"]
-    list_filter = ["contract_status", "carrier"]
+    list_display = ["order", "carrier", "trips", "rate_display", "amount_display", "contract_number", "contract_status",
+                    "own_fleet"]
+    list_filter = ["contract_status", "own_fleet", "carrier"]  # власний транспорт
     search_fields = ["order__number", "carrier__name", "contract_number"]
     autocomplete_fields = ["order", "carrier"]
-    readonly_fields = ["offer", "contract_status", "signed_at"]
+    readonly_fields = ["offer", "contract_status", "signed_at", "own_fleet"]
     actions = ["action_sign_customer", "action_sign_carrier"]
 
     @admin.display(description="ставка")

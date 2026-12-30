@@ -124,7 +124,7 @@ def orders_context(user, orders, *, my_offers: bool = False) -> dict:
         ctx["allocated"][o.id] = sum(a.trips for a in allocs)
         roles = access.roles_in_order(user, o)  # уже з пам'яті
         visible = allocs if roles & SITE_SIDE else [a for a in allocs if a.carrier_id in ids]
-        ctx["carriers"][o.id] = [str(a.carrier) for a in visible]
+        ctx["carriers"][o.id] = [a.carrier_label for a in visible]  # власний транспорт — з позначкою
     if my_offers:
         offers = {}
         for f in Offer.objects.filter(order__in=orders, carrier_id__in=ids).select_related("carrier"):

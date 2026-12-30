@@ -76,6 +76,11 @@ def open_dispute(request, pk):
     roles = trip_roles(request.user, trip)
     if not roles:
         raise PermissionDenied("Спір відкриває лише учасник рейсу.")
+    if trip.own_fleet:  # власний транспорт: замовник і перевізник — одна компанія
+        roles = roles & {access.SHIPPER, access.CONSIGNEE}
+        if not roles:
+            raise ValidationError("Свій транспорт: замовник і перевізник — одна компанія, спір між ними не "
+                                  "відкривається.")
     access.require(request.user, perm.TRIPS)
     data = request.data
     wanted = data.get("role")

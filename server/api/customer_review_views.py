@@ -64,7 +64,9 @@ def _trip_state(user, trip: Trip) -> dict:
     return {
         "review": review_data(review, show_carrier=True) if review else None,
         "criteria": criteria_labels(),
-        "can_write": is_carrier and delivered and review is None and access.can(user, "review"),
+        # власний транспорт: відгук сам про себе не пишуть
+        "can_write": is_carrier and delivered and review is None and access.can(user, "review")
+        and not trip.own_fleet,
         "can_edit": is_carrier and review is not None and review.can_edit() and access.can(user, "review"),
         "is_carrier": is_carrier,
         "can_reply": is_customer and review is not None and review.replied_at is None,
@@ -119,6 +121,8 @@ def trip_customer_review(request, pk):
     access.require_writable(request.user)
     if trip.allocation.carrier_id not in access.company_ids(request.user):
         raise PermissionDenied("Відгук про замовника залишає перевізник рейсу.")
+    if trip.own_fleet:
+        raise ValidationError({"detail": "Свій транспорт: відгук про власну компанію не залишають."})
     access.require(request.user, "review")  # посада: керівник або логіст (companies/roles.py)
     values = _clean(request.data)
     order = trip.allocation.order

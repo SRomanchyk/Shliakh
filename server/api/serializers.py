@@ -333,7 +333,8 @@ class AllocationSerializer(serializers.ModelSerializer):
         return carrier_rating(obj.carrier_id)
 
     def _price_ok(self, obj):
-        return access.sees_freight_price(_user(self.context), obj.order, obj)
+        # власний транспорт: ставки й суми фрахту немає
+        return not obj.own_fleet and access.sees_freight_price(_user(self.context), obj.order, obj)
 
     def get_rate(self, obj):
         return obj.rate if self._price_ok(obj) else None
@@ -341,11 +342,15 @@ class AllocationSerializer(serializers.ModelSerializer):
     def get_amount(self, obj):
         return obj.amount if self._price_ok(obj) else None
 
+    # власний транспорт (рішення 30.12.2026): позначка й скільки рейсів уже заплановано
+    used_trips = serializers.IntegerField(read_only=True)
+
     class Meta:
         model = Allocation
         fields = [
             "id", "carrier", "carrier_rating", "trips", "volume_t", "rate", "amount",
             "contract_number", "contract_status", "contract_status_display", "signed_at",
+            "own_fleet", "used_trips",  # власний транспорт
         ]
 
 
@@ -392,7 +397,7 @@ class OrderListSerializer(serializers.ModelSerializer):
         bulk = _bulk(self.context, "carriers")
         if bulk is not None and obj.id in bulk:
             return bulk[obj.id]
-        return [str(a.carrier) for a in access.visible_allocations(_user(self.context), obj)]
+        return [a.carrier_label for a in access.visible_allocations(_user(self.context), obj)]  # власний транспорт
 
     def get_progress(self, obj):
         bulk = _bulk(self.context, "progress")
@@ -673,6 +678,7 @@ class TripListSerializer(serializers.ModelSerializer):
             "tractor", "trailer", "driver", "planned_t", "loaded_t", "unloaded_t",
             "arrived_loading_at", "departed_loading_at", "arrived_unloading_at", "delivered_at",
             "position", "eta", "disputes_open", "incident", "pending_changes",
+            "own_fleet",  # власний транспорт: без договору, рахунків і плати платформи
         ]
 
 
@@ -738,9 +744,12 @@ class TripDetailSerializer(TripListSerializer):
         return sorted(trip_roles(_user(self.context), obj))
 
     def get_can_open_dispute(self, obj):
+        roles = set(self.get_my_roles(obj))
+        if obj.own_fleet:  # власний транспорт: спір — лише від відправника чи одержувача
+            roles &= {access.SHIPPER, access.CONSIGNEE}
         return (
             obj.status in Dispute.ALLOWED_TRIP_STATUSES
-            and bool(self.get_my_roles(obj))
+            and bool(roles)
             and bool(self.get_dispute_reasons(obj))
             and access.can(_user(self.context), perm.TRIPS)
         )

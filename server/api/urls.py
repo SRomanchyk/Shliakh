@@ -18,6 +18,7 @@ from . import change_views  # запити на зміну рейсу (аген�
 from . import point_views  # спільний довідник точок і КАТОТТГ (агент 6, Д-1) — окремим рядком
 from . import queue_views  # черга: електронна черга й слоти на точках (хвиля 2) — окремим рядком
 from . import compensation_views  # компенсації недовозів і пошкоджень (задача 2.7) — окремим рядком
+from . import own_fleet_views  # власний транспорт замовника (рішення 30.12.2026) — окремим рядком
 
 app_name = "api"
 
@@ -84,6 +85,9 @@ urlpatterns = [
     path("offers/<int:pk>/withdraw/", actions.withdraw_offer, name="offer-withdraw"),
     path("allocations/<int:pk>/sign/", actions.sign_contract, name="allocation-sign"),
     path("allocations/<int:pk>/contract/", actions.contract, name="allocation-contract"),
+    # власний транспорт замовника (рішення 30.12.2026)
+    path("orders/<int:pk>/own-trips/", own_fleet_views.take_own_trips, name="order-own-trips"),
+    path("allocations/<int:pk>/release/", own_fleet_views.release_own_trips, name="allocation-release"),
     path("market/", actions.market, name="market"),
     path("market/<int:pk>/offer/", actions.make_offer, name="market-offer"),
     path("trips/new/", actions.create_trip, name="trip-create"),
