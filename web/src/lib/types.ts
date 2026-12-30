@@ -295,6 +295,9 @@ export type Ttn = {
     sum: string;
     packaging: string;
     accompanying_docs: string;
+    /** Ставка ПДВ вантажу, % (для ціни без ПДВ у формі № 1-ТН); у зафіксованих раніше ТТН немає. */
+    vat_percent?: string;
+    temperature?: string;
   };
 };
 

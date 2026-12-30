@@ -315,6 +315,10 @@ class Trip(models.Model):
                 "sum": num((self.loaded_t or self.planned_t) * o.cargo_price_per_t) if o.cargo_price_per_t else "",
                 "packaging": o.packaging,
                 "accompanying_docs": o.accompanying_docs,
+                # форма № 1-ТН: ціна без ПДВ і сума ПДВ рахуються зі ставки (CARGO_VAT_PERCENT); температура —
+                # для вантажів із температурним режимом. У зафіксованих раніше ТТН цих ключів немає.
+                "vat_percent": num(Decimal(str(getattr(settings, "CARGO_VAT_PERCENT", 20)))),
+                "temperature": o.temperature,
             },
         }
 

@@ -2,7 +2,7 @@
 
 import { useParams } from "next/navigation";
 import DocSheet, { DocTable, Signatures } from "@/components/DocSheet";
-import { TtnMarks } from "@/components/TripChanges";
+import TtnForm from "@/components/TtnForm";
 import { fmtHours, fmtMinutes, tripIdleTerms } from "@/components/IdleTime";
 import { Loading } from "@/components/ui";
 import { useApi } from "@/lib/api";
@@ -28,71 +28,10 @@ export default function TripDocView({ doc }: { doc: "ttn" | "act" }) {
   const back = { href: `/cabinet/trips/${t.id}`, label: `рейс ${t.ttn_number}` };
 
   if (doc === "ttn") {
+    // форма № 1-ТН за зразком ТТН-2026.xlsx (components/TtnForm.tsx)
     return (
       <DocSheet back={back}>
-        <div className="flex items-start justify-between">
-          <div className="text-[10px] text-neutral-600">Сформовано на платформі «Шлях»<br />{t.ttn_fixed ? "дані зафіксовано при виїзді" : "чернетка з поточних даних"}</div>
-          <div className="text-right text-[10px] text-neutral-600">Е-ТТН через Вчасно ЕДО —<br />після підключення інтеграції</div>
-        </div>
-        <h1 className="mt-4 text-center text-[16px] font-bold">ТОВАРНО-ТРАНСПОРТНА НАКЛАДНА № {ttn.number}</h1>
-        <p className="mb-4 text-center">від {fmtDate(ttn.date)}</p>
-        <DocTable rows={[
-          ["Автомобіль (тягач)", ttn.vehicle.tractor],
-          ["Причіп / напівпричіп", ttn.vehicle.trailer],
-          ["Вид перевезень", ttn.vehicle.transport_kind],
-          ["Автомобільний перевізник", co(ttn.carrier)],
-          // Номер посвідчення — як вимагає форма ТТН; у чернетці (до завантаження) його бачить лише перевізник
-          ["Водій", ttn.driver.license ? `${ttn.driver.name}, посвідчення ${ttn.driver.license}` : ttn.driver.name],
-          ["Замовник", co(ttn.customer)],
-          ["Вантажовідправник", co(ttn.shipper)],
-          ["Вантажоодержувач", co(ttn.consignee)],
-          ["Пункт навантаження", ttn.loading_point],
-          // години вікна завантаження замовлення (хвиля 4); у старих ТТН їх немає
-          ...(ttn.loading_hours ? [["Час завантаження", `${fmtDate(ttn.date)}, ${ttn.loading_hours}`] as [string, string]] : []),
-          ["Пункт розвантаження", ttn.unloading_point],
-          ["Страхування вантажу", t.insurance.insured
-            ? `Застраховано${t.insurance.insured_sum != null ? ` на ${fmtUah(t.insurance.insured_sum)}` : ""}: ${t.insurance.insurer}, поліс № ${t.insurance.policy_number}`
-            : "не застраховано"],
-        ]} />
-        <h2 className="mt-5 mb-1 font-bold">Відомості про вантаж</h2>
-        <table className="w-full border-collapse text-center">
-          <thead>
-            <tr className="bg-neutral-50">
-              {["Найменування", "Од.", "Кількість", "Ціна з ПДВ, грн", "Сума з ПДВ, грн", "Пакування", "Супровідні документи"].map((h) => (
-                <th key={h} className="border border-neutral-400 px-1 py-1 font-semibold">{h}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td className="border border-neutral-400 px-1 py-1 text-left">{ttn.cargo.name}</td>
-              <td className="border border-neutral-400 px-1 py-1">{ttn.cargo.unit}</td>
-              <td className="border border-neutral-400 px-1 py-1">{ttn.cargo.quantity}</td>
-              <td className="border border-neutral-400 px-1 py-1">{ttn.cargo.price_per_t || "—"}</td>
-              <td className="border border-neutral-400 px-1 py-1">{ttn.cargo.sum || "—"}</td>
-              <td className="border border-neutral-400 px-1 py-1">{ttn.cargo.packaging}</td>
-              <td className="border border-neutral-400 px-1 py-1 text-left">{ttn.cargo.accompanying_docs || "—"}</td>
-            </tr>
-          </tbody>
-        </table>
-        <h2 className="mt-5 mb-1 font-bold">Вантажно-розвантажувальні операції</h2>
-        <DocTable rows={[
-          ["Прибуття на завантаження", fmtDateTime(t.arrived_loading_at, true)],
-          ["Вибуття із завантаження", fmtDateTime(t.departed_loading_at, true)],
-          ["Простій на завантаженні", idleText(idle.loading)],
-          ["Вага на завантаженні (талон)", t.loaded_t != null ? `${fmtNum(t.loaded_t, 3)} т${t.loading_ticket ? `, талон ${t.loading_ticket}` : ""}` : ""],
-          ["Прибуття на вивантаження", fmtDateTime(t.arrived_unloading_at, true)],
-          ["Вивантажено", fmtDateTime(t.delivered_at, true)],
-          ["Простій на вивантаженні", idleText(idle.unloading)],
-          ["Вага на вивантаженні (талон)", t.unloaded_t != null ? `${fmtNum(t.unloaded_t, 3)} т${t.unloading_ticket ? `, талон ${t.unloading_ticket}` : ""}` : ""],
-          ["Умова простою", tripIdleTerms(idle)],
-        ]} />
-        <TtnMarks tripId={t.id} print />
-        <Signatures parties={[
-          { role: "Вантажовідправник", name: ttn.shipper.name, signedAt: t.signed_shipper_at },
-          { role: "Водій (прийняв вантаж)", name: ttn.driver.name, signedAt: t.signed_driver_at },
-          { role: "Вантажоодержувач", name: ttn.consignee.name, signedAt: t.signed_consignee_at },
-        ]} />
+        <TtnForm t={t} />
       </DocSheet>
     );
   }
