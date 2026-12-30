@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import Logo from "@/components/Logo";
 import { api, ApiError } from "@/lib/api";
+import { nextFromLocation } from "@/lib/nextPath";
 import type { DemoUser } from "@/lib/types";
 
 /** П-5. Вхід для компаній: пошта й пароль (КЕП — пізніше). Демо-вхід — лише в режимі розробки. */
@@ -25,7 +26,7 @@ export default function LoginPage() {
     setError(null);
     try {
       await api(path, { method: "POST", body });
-      router.replace("/cabinet");
+      router.replace(nextFromLocation() ?? "/cabinet"); // напр. назад до замовлення за посиланням
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Немає зв’язку із сервером.");
       setBusy(false);

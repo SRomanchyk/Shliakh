@@ -796,3 +796,21 @@ def compensation_signed(comp, actor=None):
     money_text = f"{head}: {_uah(comp.amount)}, {how}."
     for company in (trip.order.customer, trip.carrier):
         _money_split(company, K.DISPUTE_DECIDED, money_text, f"{head}.", _compensation_link(comp, "act"), actor)
+
+
+# --- Посилання на замовлення: перевізник погодився за особистим посиланням (рішення 30.12.2026) ---------
+
+def share_link_accepted(link, allocation, actor=None):
+    """→ замовнику: хто погодився й на скільки рейсів; ставку — лише посадам, що бачать суми. Вид — той
+    самий, що й «Пропозицію прийнято» (окремий вид означав би міграцію спільної таблиці)."""
+    o = link.order
+    head = (f"{allocation.carrier} погодився за особистим посиланням на замовлення №{o.number}: "
+            f"{allocation.trips} рейс(ів)")
+    tail = f"Договір-заявка {allocation.contract_number} чекає на ваш підпис."
+    target = f"/cabinet/orders/{o.pk}/contract/{allocation.pk}"
+    money = roles.users_with(o.customer, roles.MONEY)
+    notify(o.customer, K.OFFER_ACCEPTED, f"{head} за ставкою {num(allocation.rate)} {o.rate_suffix}. {tail}",
+           target, users=money, exclude=actor)
+    others = [u for u in roles.working(o.customer).values_list("user", flat=True) if u not in {m.pk for m in money}]
+    if others:
+        notify(o.customer, K.OFFER_ACCEPTED, f"{head}. {tail}", target, users=others, exclude=actor)

@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import Logo from "@/components/Logo";
 import { isRegistryCode, RegistryNote, useRegistryLookup } from "@/components/RegistryLookup";
 import { api, ApiError } from "@/lib/api";
+import { nextFromLocation } from "@/lib/nextPath";
 
 /** П-4. Реєстрація компанії: реквізити й ролі → перший користувач (адміністратор компанії) → кабінет.
  *  Реквізити можна підтягнути з ЄДР за кодом (якщо реєстр підключено) або ввести вручну; вхід через КЕП — згодом. */
@@ -78,6 +79,8 @@ export default function RegisterPage() {
   const [general, setGeneral] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<Registered | null>(null);
+  // Прийшли за посиланням на замовлення — після реєстрації повертаємо до нього (показуємо лише після реєстрації)
+  const [next] = useState(nextFromLocation);
 
   const isFop = company.legal_form === "ФОП";
   const setC = <K extends keyof CompanyForm>(key: K, value: CompanyForm[K]) => setCompany((c) => ({ ...c, [key]: value }));
@@ -156,6 +159,11 @@ export default function RegisterPage() {
             <button type="button" className="btn h-9 px-4" onClick={() => router.replace("/cabinet/company")}>
               Перейти до сторінки «Компанія»
             </button>
+            {next && (
+              <button type="button" className="btn-secondary h-9 px-4" onClick={() => router.replace(next)}>
+                Повернутися до замовлення
+              </button>
+            )}
           </div>
         </section>
       </main>

@@ -7,6 +7,7 @@ import AssignTrip from "@/components/AssignTrip";
 import { idleTerms } from "@/components/IdleTime";
 import { cancelTerms } from "@/components/TripChanges";
 import OrderInsurance from "@/components/OrderInsurance";
+import OrderShareLinks from "@/components/OrderShareLinks"; // посилання на замовлення для знайомих перевізників
 import { PointLine } from "@/components/PointBits";
 import { CarrierReviewsList, RatingBadge } from "@/components/Reviews";
 import TripsTable from "@/components/TripsTable";
@@ -168,6 +169,9 @@ export default function OrderView() {
             <ProgressBar percent={o.progress.percent} />
           </div>
         </section>
+
+        {/* посилання на замовлення для знайомих перевізників (рішення 30.12.2026) */}
+        {isCustomer && can("orders") && <OrderShareLinks orderId={o.id} />}
 
         <section className="sheet p-0">
           <div className="flex gap-1 overflow-x-auto border-b border-line px-1 sm:px-3" role="tablist">

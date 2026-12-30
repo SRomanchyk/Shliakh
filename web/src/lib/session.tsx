@@ -34,7 +34,10 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     api<MeWithNotice>("me")
       .then(setMe)
       .catch((e) => {
-        if (e instanceof ApiError && (e.status === 401 || e.status === 403)) router.replace("/login");
+        // Після входу — назад на ту саму сторінку кабінету (напр. замовлення за посиланням)
+        if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
+          router.replace(`/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+        }
         else setProblem("Сервер не відповідає. Перевірте, що Django запущено (manage.py runserver).");
       });
   }, [router]);

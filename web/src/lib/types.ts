@@ -1140,4 +1140,93 @@ export type IntegrationsOverview = {
   keys: IntegrationKey[];
   webhooks: IntegrationWebhook[];
   deliveries: IntegrationDelivery[];
+
+// --- посилання на замовлення для знайомих перевізників (рішення 30.12.2026) -----------------------
+
+/** Особисте посилання зі ставкою в блоці «Поділитися» картки замовлення (саме посилання — лише при створенні). */
+export type OrderShareLinkRow = {
+  id: number;
+  kind: "open" | "personal";
+  status: "active" | "accepted" | "revoked" | "expired";
+  status_display: string;
+  /** null — посада не бачить сум. */
+  rate: number | null;
+  trips: number | null;
+  company_code: string;
+  expires_at: string | null;
+  created_at: string;
+  created_by: string;
+  accepted_at: string | null;
+  accepted_company: string;
+  contract_id: number | null;
+  revoked_at: string | null;
+};
+
+export type OrderShareState = {
+  can_issue: boolean;
+  can_issue_personal: boolean;
+  free_trips: number;
+  rate_unit: "per_t" | "per_trip";
+  rate_suffix: string;
+  budget_rate: number | null;
+  max_days: number;
+  default_days: number;
+  /** Звичайне посилання — одне на замовлення; його можна скопіювати будь-коли. */
+  open: { path: string; created_at: string } | null;
+  personal: OrderShareLinkRow[];
+  /** Щойно видане посилання (у відповіді на створення). */
+  issued_path?: string;
+  issued_id?: number;
+};
+
+export type SharedPoint = { name: string; kind_display: string; settlement: string };
+
+/** Сторінка за посиланням `/o/<код>`: лише те, що можна показати без входу. */
+export type SharedOrder = {
+  kind: "open" | "personal";
+  closed: string | null;
+  order: {
+    number: number;
+    cargo_name: string;
+    cargo_type: string;
+    packaging: string;
+    total_t: number;
+    trip_t: number;
+    planned_trips: number;
+    free_trips: number;
+    body_display: string;
+    temperature: string;
+    date_from: string;
+    date_to: string;
+    rate_unit: "per_t" | "per_trip";
+    rate_unit_display: string;
+    budget_rate: number | null;
+    loading: SharedPoint;
+    unloading: SharedPoint;
+    distance_km: number | null;
+    straight_km: number;
+    loading_free_hours: number;
+    loading_idle_rate: number;
+    unloading_free_hours: number;
+    unloading_idle_rate: number;
+    idle_run_percent: number | null;
+    customer: string;
+    customer_accreditation: string;
+  };
+  offer: { rate: number; trips: number; volume_t: number; company_code: string; expires_at: string } | null;
+  /** null — гість без входу. */
+  viewer: {
+    logged_in: true;
+    has_company: boolean;
+    order_id: number | null;
+    own_order: boolean;
+    is_carrier: boolean;
+    in_market: boolean;
+    can_offer: boolean;
+    can_accept: boolean;
+    reason: string | null;
+    allocation_id: number | null;
+    accepted_by_me: boolean;
+    my_offer: { status: string; status_display: string; trips: number } | null;
+  } | null;
 };
