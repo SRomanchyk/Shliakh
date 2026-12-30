@@ -8,6 +8,11 @@
 демо-замовника «Агро-Схід» без пропозицій: зерно (зерновоз) і борошно чи цукор (тент), ставки за т
 і за рейс, одне — «запит цін». Повторний запуск перестворює саме ці замовлення (за позначкою в
 примітках), інших не чіпає. Замовлення проходять ту саму публікацію, що й справжні.
+
+Ще одне замовлення (хвиля 4) — борошно зі «Столичного млина» (точка з двома потоками черги: зерно приймає,
+борошно відвантажує) до Дунай-Агротерміналу, тент; його вже розподілено перевізнику «Південьтранс-Агро» з
+підписаним договором — на карті його немає, зате видно у відправника (млин), перевізника й у потоці
+«Відвантаження» черги млина, щойно перевізник призначить машини.
 """
 
 from decimal import Decimal
@@ -18,7 +23,7 @@ from django.db import transaction
 
 from companies.models import Company
 from orders import services
-from orders.models import CargoType, Order
+from orders.models import CargoType, Offer, Order
 from points.katottg import settlement_for_demo
 from points.models import Point, Territory, distance_m
 from trips.demo_clock import add_day_argument, clock
@@ -51,7 +56,7 @@ EXISTING = {
     "vorskla": "Ворскла-Елеватор, Полтава",
     "khp": "Придніпровський КХП, Кременчук",
     "terminal": "Зерновий термінал, порт Чорноморськ",
-    "mlyn": "Столичний млин, приймання зерна",
+    "mlyn": "Столичний млин, Київ",
     "dunai": "Дунай-Агротермінал, Ізмаїл",
 }
 
@@ -129,3 +134,42 @@ class Command(BaseCommand):
             order.save()
             services.publish(order)
         self.stdout.write(self.style.SUCCESS(f"Карта замовлень: відкритих демо-замовлень {len(ORDERS)}"))
+        flour = mill_flour_order(c, customer, points)
+        self.stdout.write(f"  Борошно з млина: №{flour.number}, {flour.get_status_display().lower()}")
+
+
+FLOUR_MARK = "[демо: борошно з млина]"
+PT = "99000108"  # Південьтранс-Агро — має тентовий причіп
+
+
+def mill_flour_order(c, customer, points) -> Order:
+    """Борошно зі «Столичного млина» (потік «Відвантаження») на експорт через Ізмаїл: розподілено й підписано."""
+    from django.apps import apps
+
+    old = Order.objects.filter(notes__startswith=FLOUR_MARK, customer=customer)
+    if apps.is_installed("trips"):  # рейси захищені від видалення разом із замовленням
+        apps.get_model("trips", "Trip").objects.filter(allocation__order__in=old).delete()
+    old.delete()
+    lp, up = points["mlyn"], points["dunai"]
+    km = distance_m(lp.lat, lp.lng, up.lat, up.lng) / 1000
+    order = Order(
+        customer=customer, shipper=lp.company, consignee=up.company, loading_point=lp, unloading_point=up,
+        cargo_type=CargoType.objects.get(name="Борошно"), cargo_name="Борошно пшеничне 1 ґатунок, мішки 50 кг",
+        cargo_price_per_t=Decimal(CARGO_PRICE["Борошно"]), packaging="Мішки по 50 кг на палетах",
+        accompanying_docs="Посвідчення про якість, декларація виробника",
+        total_t=Decimal(88), trip_t=Decimal(22), body="tent", date_from=c.offset(3), date_to=c.offset(10),
+        rate_unit=Order.RateUnit.PER_TRIP, budget_rate=Decimal(26000), distance_km=round(km * 1.25),
+        loading_point_note="Склад борошна, ворота №2; завантаження палет навантажувачем",
+        notes=f"{FLOUR_MARK} Відвантаження — жива черга складу борошна по буднях 09:00–17:00.",
+    )
+    order.full_clean()
+    order.save()
+    services.publish(order)
+    offer = Offer(order=order, carrier=Company.objects.get(code=PT), rate=Decimal(25500), trips=order.planned_trips)
+    offer.full_clean()
+    offer.save()
+    allocation = services.accept_offer(offer)
+    services.sign_contract(allocation, "customer")
+    services.sign_contract(allocation, "carrier")
+    order.refresh_from_db()
+    return order

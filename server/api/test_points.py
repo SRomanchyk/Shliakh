@@ -83,7 +83,7 @@ class SharedCatalogTests(TestCase):
         r = self.get("point-catalog", oblast=odesa.pk).json()
         self.assertEqual({p["settlement_label"].split(",")[0] for p in r["results"]}, {"м. Чорноморськ", "м. Ізмаїл"})
         self.assertEqual(self.get("point-catalog", q="Мачухи").json()["count"], 1)
-        self.assertEqual(self.get("point-catalog", use="loading").json()["count"], 3)
+        self.assertEqual(self.get("point-catalog", use="loading").json()["count"], 4)  # + млин (відвантажує борошно, хвиля 4)
         verified = self.get("point-catalog", verified="1").json()
         self.assertTrue(all(p["verified"] for p in verified["results"]))
         kyiv = Territory.objects.get(code="DEMO80")
@@ -252,6 +252,6 @@ class SharedCatalogTests(TestCase):
         data = self.client.get(reverse("api:catalog-parties")).json()
         nyva = next(c for c in data["shippers"] if c["id"] == self.nyva.id)
         self.assertEqual([p["id"] for p in nyva["points"]], [self.tik.id])  # термінал — лише вивантаження
-        self.assertEqual(len(data["loading_points"]), 3)
+        self.assertEqual(len(data["loading_points"]), 4)  # + млин (хвиля 4)
         self.assertEqual(len(data["unloading_points"]), 5)
         self.assertIn("verified", data["loading_points"][0])

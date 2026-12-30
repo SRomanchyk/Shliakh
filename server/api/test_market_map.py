@@ -110,7 +110,7 @@ class MarketMapTests(TestCase):
         kyiv_oblast = self.pins(unload_area=Territory.objects.get(name="Київ").pk)
         self.assertTrue(kyiv_oblast)
         for n in kyiv_oblast:
-            self.assertEqual(Order.objects.get(number=n).unloading_point.name, "Столичний млин, приймання зерна")
+            self.assertEqual(Order.objects.get(number=n).unloading_point.name, "Столичний млин, Київ")
         odesa = self.pins(unload_area=self.oblast("Одеська"))
         self.assertTrue(all(Order.objects.get(number=n).unloading_point.settlement.oblast.name == "Одеська"
                             for n in odesa))
