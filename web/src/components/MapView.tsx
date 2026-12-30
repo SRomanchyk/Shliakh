@@ -26,14 +26,19 @@ function icon(Lf: L, kind: MapMarker["kind"]) {
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[ch]!);
 
-/** Карта з точками, машинами й пройденим треком. */
+const NO_ROUTE: [number, number][] = [];
+
+/** Карта з точками, машинами, пройденим треком і (за наявності) запланованим маршрутом дорогами. */
 export default function MapView({
   markers,
-  track = [],
+  track = NO_ROUTE,
+  route = NO_ROUTE,
   height = 360,
 }: {
   markers: MapMarker[];
   track?: [number, number][];
+  /** Лінія доріг від завантаження до вивантаження (сервіс маршрутів); порожня — не малюємо. */
+  route?: [number, number][];
   height?: number;
 }) {
   const box = useRef<HTMLDivElement>(null);
@@ -55,6 +60,10 @@ export default function MapView({
           attribution: "© OpenStreetMap",
         }).addTo(map);
         const bounds: [number, number][] = [];
+        if (route.length > 1) {
+          Lf.polyline(route, { color: "#5f3f58", weight: 4, opacity: 0.55, dashArray: "6 8" }).addTo(map);
+          bounds.push(...route);
+        }
         if (track.length > 1) {
           Lf.polyline(track, { color: "#00777d", weight: 4, opacity: 0.8 }).addTo(map);
           bounds.push(...track);
@@ -76,7 +85,7 @@ export default function MapView({
       detach();
       if (map) map.remove();
     };
-  }, [markers, track, attach, detach]);
+  }, [markers, track, route, attach, detach]);
 
   return (
     // На телефоні карта не вища за ~60 % екрана, щоб під нею було видно дані рейсу

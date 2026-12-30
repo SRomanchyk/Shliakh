@@ -377,7 +377,8 @@ export type TripDetail = Trip & {
   events: TripEvent[];
   track: [number, number][];
   remaining_km: number | null;
-  route: { from: PointBrief; to: PointBrief; distance_km: number | null };
+  /** distance_km — дорогами (сервіс маршрутів) або оцінка замовника; road_path — лінія доріг для карти. */
+  route: { from: PointBrief; to: PointBrief; distance_km: number | null; road_path: [number, number][] };
   my_roles: Role[];
   damage_note: string;
   signed_shipper_at: string | null;

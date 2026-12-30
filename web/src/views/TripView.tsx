@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { TripIdle } from "@/components/IdleTime";
@@ -22,6 +22,9 @@ import { fmtDate, fmtDateTime, fmtNum, fmtT, fmtUah } from "@/lib/format";
 import { CanDo, useAccess, useSession } from "@/lib/session";
 import type { TripDetail } from "@/lib/types";
 import { useAction } from "@/lib/useAction";
+
+/** Вкладки картки рейсу: щоб не показувати все одразу. Дії, спори й етапи — завжди праворуч. */
+type Tab = "route" | "ttn" | "idle" | "docs" | "reviews" | "log";
 
 const STEPS: { status: string; label: string; at: keyof TripDetail }[] = [
   { status: "loading", label: "Прибув на завантаження", at: "arrived_loading_at" },
@@ -46,6 +49,7 @@ export default function TripView() {
   const { seesMoney } = useAccess();
   const { data: t, error, loading, reload } = useApi<TripDetail>(`trips/${id}`);
   const cancel = useAction(reload);
+  const [tab, setTab] = useState<Tab>("route");
 
   const markers = useMemo<MapMarker[]>(() => {
     if (!t) return [];
@@ -97,11 +101,32 @@ export default function TripView() {
       </ControlPanel>
       {cancel.error && <p role="alert" className="border-b border-red-200 bg-red-50 px-4 py-2 text-red-800">{cancel.error}</p>}
       <IncidentBanner t={t} onDone={reload} />
+      <div className="flex gap-1 overflow-x-auto border-b border-line bg-white px-2 sm:px-4" role="tablist">
+        {([
+          ["route", "Маршрут"],
+          ["ttn", "ТТН"],
+          ["idle", "Простої й черга"],
+          ["docs", seesMoney ? "Документи й оплата" : "Документи"],
+          ["reviews", "Відгуки"],
+          ["log", `Журнал ${t.events.length || ""}`],
+        ] as [Tab, string][]).map(([key, label]) => (
+          <button
+            key={key}
+            role="tab"
+            aria-selected={tab === key}
+            onClick={() => setTab(key)}
+            className={`-mb-px shrink-0 border-b-2 px-3 whitespace-nowrap pointer-coarse:py-2.5 py-1.5 text-[13px] ${tab === key ? "border-teal font-semibold text-teal" : "border-transparent text-neutral-600 hover:text-neutral-900"}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
 
       {/* Телефон і планшет: один стовпчик; спір і «Дії» (прибуття, вага, підпис) — нагорі, над картою.
           Бокова колонка тоді «розчиняється» (contents), і її блоки стають у загальний стовпчик. */}
-      <div className="grid gap-3 p-3 sm:gap-4 sm:p-4 xl:grid-cols-[minmax(0,1fr)_380px]">
+      <div className="grid gap-3 p-3 sm:gap-4 sm:p-4 xl:grid-cols-[minmax(0,1fr)_340px]">
         <div className="flex min-w-0 flex-col gap-3 sm:gap-4">
+          {tab === "route" && (<>
           <section className="sheet">
             <div className="mb-3 flex flex-wrap items-baseline gap-x-6 gap-y-1">
               <h2 className="text-[15px] font-semibold">
@@ -112,7 +137,7 @@ export default function TripView() {
                 {t.route.distance_km && ` · ${t.route.distance_km} км`}
               </span>
             </div>
-            <MapView markers={markers} track={t.track} />
+            <MapView markers={markers} track={t.track} route={t.route.road_path} />
             <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
               <div>
                 <div className="label">Очікуване прибуття</div>
@@ -136,8 +161,32 @@ export default function TripView() {
             </div>
           </section>
 
-          <TripIdle idle={t.idle} />
+          {t.site_reports.length > 0 && <SiteReportList items={t.site_reports} />}
+          <ShareTracking key={`share-${t.status}`} t={t} />
+          </>)}
 
+          {tab === "idle" && (<>
+            <TripIdle idle={t.idle} />
+            {/* Черга на точках: слот, № у черзі, простій від слоту (хвиля 2) */}
+            <TripQueue key={`queue-${t.status}`} tripId={t.id} onChanged={reload} />
+          </>)}
+
+          {tab === "docs" && (<>
+            {/* Документи ТЗ: результат перевірки й «Повідомити про невідповідність» */}
+            <TripFleetDocsCard key={`docs-${t.tractor.plate}-${t.driver?.name ?? ""}`} tripId={t.id} />
+            {seesMoney && <TripInvoices key={`inv-${t.status}`} tripId={t.id} />}
+            {/* компенсації (задача 2.7): претензія й акт врегулювання за спором */}
+            {seesMoney && <TripCompensations key={`comp-${t.disputes.map((d) => d.state).join()}`} tripId={t.id} />}
+          </>)}
+
+          {tab === "reviews" && (<>
+            <TripReview key={`rev-${t.status}`} tripId={t.id} carrierTitle={t.carrier.title} />
+            {/* відгук перевізника про замовника (хвиля 2) */}
+            <TripCustomerReview key={`crev-${t.status}`} tripId={t.id} />
+            {t.status !== "delivered" && <p className="sheet text-quiet">Відгуки залишають після доставки.</p>}
+          </>)}
+
+          {tab === "ttn" && (
           <section className="sheet">
             <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1">
               <h2 className="text-[13px] font-semibold text-plum">Товарно-транспортна накладна № {ttn.number}</h2>
@@ -213,52 +262,9 @@ export default function TripView() {
             </div>
             <p className="mt-1 text-[11px] text-quiet">Підпис поки імітація; справжній — через Вчасно ЕДО й Дія.Підпис після договорів.</p>
           </section>
-        </div>
-
-        <aside className="contents xl:flex xl:flex-col xl:gap-4">
-          {t.disputes.length > 0 && (
-            <div className="-order-2 xl:order-none">
-              <TripDisputes t={t} onDone={reload} />
-            </div>
           )}
-          <div className="-order-1 empty:hidden xl:order-none">
-            <TripActions t={t} onDone={reload} />
-          </div>
-          {t.site_reports.length > 0 && (
-            <div className="-order-1 xl:order-none">
-              <SiteReportList items={t.site_reports} />
-            </div>
-          )}
-          {/* Запити на зміну рейсу: заміна машини чи водія, скасування замовником (ПС-21) */}
-          <div className="-order-1 empty:hidden xl:order-none">
-            <TripChanges key={`chg-${t.status}-${t.tractor.plate}-${t.driver?.name ?? ""}`} tripId={t.id} onChanged={reload} />
-          </div>
-          {/* Документи ТЗ: результат перевірки й «Повідомити про невідповідність» */}
-          <TripFleetDocsCard key={`docs-${t.tractor.plate}-${t.driver?.name ?? ""}`} tripId={t.id} />
-          {/* Черга на точках: слот, № у черзі, простій від слоту (хвиля 2) */}
-          <TripQueue key={`queue-${t.status}`} tripId={t.id} onChanged={reload} />
-          {seesMoney && <TripInvoices key={`inv-${t.status}`} tripId={t.id} />}
-          {/* компенсації (задача 2.7): претензія й акт врегулювання за спором */}
-          {seesMoney && <TripCompensations key={`comp-${t.disputes.map((d) => d.state).join()}`} tripId={t.id} />}
-          <TripReview key={`rev-${t.status}`} tripId={t.id} carrierTitle={t.carrier.title} />
-          {/* карта: координати й відгуки — відгук перевізника про замовника (хвиля 2) */}
-          <TripCustomerReview key={`crev-${t.status}`} tripId={t.id} />
-          <ShareTracking key={`share-${t.status}`} t={t} />
-          <section className="sheet">
-            <h2 className="mb-2 text-[13px] font-semibold text-plum">Етапи</h2>
-            <ol className="flex flex-col gap-2">
-              {STEPS.map((s) => (
-                <li key={s.status} className="flex items-start gap-2">
-                  <span className={`mt-1 h-2.5 w-2.5 shrink-0 rounded-full ${done.has(s.status) ? "bg-teal" : "border border-edge bg-white"}`} />
-                  <span className={done.has(s.status) ? "" : "text-quiet"}>
-                    {s.label}
-                    <span className="block text-[12px] text-quiet">{fmtDateTime(t[s.at] as string | null)}</span>
-                  </span>
-                </li>
-              ))}
-            </ol>
-          </section>
 
+          {tab === "log" && (
           <section className="sheet">
             <h2 className="mb-2 text-[13px] font-semibold text-plum">Журнал рейсу</h2>
             {t.events.length === 0 ? (
@@ -282,6 +288,37 @@ export default function TripView() {
               </ul>
             )}
           </section>
+          )}
+        </div>
+
+        <aside className="contents xl:flex xl:flex-col xl:gap-4">
+          {t.disputes.length > 0 && (
+            <div className="-order-2 xl:order-none">
+              <TripDisputes t={t} onDone={reload} />
+            </div>
+          )}
+          <div className="-order-1 empty:hidden xl:order-none">
+            <TripActions t={t} onDone={reload} />
+          </div>
+          {/* Запити на зміну рейсу: заміна машини чи водія, скасування замовником (ПС-21) */}
+          <div className="-order-1 empty:hidden xl:order-none">
+            <TripChanges key={`chg-${t.status}-${t.tractor.plate}-${t.driver?.name ?? ""}`} tripId={t.id} onChanged={reload} />
+          </div>
+          <section className="sheet">
+            <h2 className="mb-2 text-[13px] font-semibold text-plum">Етапи</h2>
+            <ol className="flex flex-col gap-2">
+              {STEPS.map((s) => (
+                <li key={s.status} className="flex items-start gap-2">
+                  <span className={`mt-1 h-2.5 w-2.5 shrink-0 rounded-full ${done.has(s.status) ? "bg-teal" : "border border-edge bg-white"}`} />
+                  <span className={done.has(s.status) ? "" : "text-quiet"}>
+                    {s.label}
+                    <span className="block text-[12px] text-quiet">{fmtDateTime(t[s.at] as string | null)}</span>
+                  </span>
+                </li>
+              ))}
+            </ol>
+          </section>
+
         </aside>
       </div>
     </>

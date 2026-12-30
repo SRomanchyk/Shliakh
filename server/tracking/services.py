@@ -1,8 +1,8 @@
 """Запис GPS-точок і розрахунок часу прибуття (ETA).
 
-ETA поки рахуємо просто: відстань по прямій до пункту розвантаження × коефіцієнт
-звивистості доріг / середня швидкість вантажівки. Пізніше — маршрутизатор
-(OSRM чи Google Directions) і реальні швидкості з історії рейсів.
+Залишок шляху: якщо для пари точок уже є маршрут дорогами (points.Route, OpenRouteService) — уздовж
+цього маршруту від найближчої до машини точки; інакше — по прямій × коефіцієнт звивистості доріг.
+ETA = залишок / середня швидкість вантажівки. Пізніше — реальні швидкості з історії рейсів.
 """
 
 import datetime
@@ -31,6 +31,33 @@ def distance_km(lat1, lng1, lat2, lng2) -> float:
     return 2 * r * math.asin(math.sqrt(a))
 
 
+def road_path(trip: Trip, fetch: bool = False) -> list:
+    """Лінія доріг між поточними точками рейсу (з урахуванням переадресації). fetch=False — лише збережений
+    маршрут, без зовнішнього запиту (його робить картка рейсу, а не кожна GPS-точка)."""
+    from points.routes import road_route
+
+    route = road_route(trip.cur_loading_point, trip.cur_unloading_point, fetch=fetch)
+    return route.path if route else []
+
+
+def remaining_road_km(path: list, lat, lng) -> float:
+    """Залишок шляху вздовж лінії доріг: від машини до найближчої точки лінії, далі — лінією до кінця."""
+    lat, lng = float(lat), float(lng)
+    i = min(range(len(path)), key=lambda k: (path[k][0] - lat) ** 2 + (path[k][1] - lng) ** 2)
+    km = distance_km(lat, lng, *path[i])
+    for a, b in zip(path[i:], path[i + 1:]):
+        km += distance_km(*a, *b)
+    return km
+
+
+def _remaining(trip: Trip, position) -> float:
+    path = road_path(trip)
+    if len(path) > 1:
+        return remaining_road_km(path, position.lat, position.lng)
+    up = trip.cur_unloading_point  # з урахуванням переадресації
+    return distance_km(position.lat, position.lng, up.lat, up.lng) * ROAD_FACTOR
+
+
 def last_position(trip: Trip):
     return trip.positions.order_by("-at").first()
 
@@ -40,17 +67,14 @@ def estimate_eta(trip: Trip, position=None):
     position = position or last_position(trip)
     if position is None:
         return trip.eta_unloading_at
-    up = trip.cur_unloading_point  # з урахуванням переадресації
-    km = distance_km(position.lat, position.lng, up.lat, up.lng) * ROAD_FACTOR
-    return position.at + datetime.timedelta(hours=km / TRUCK_SPEED_KMH)
+    return position.at + datetime.timedelta(hours=_remaining(trip, position) / TRUCK_SPEED_KMH)
 
 
 def remaining_km(trip: Trip):
     position = last_position(trip)
     if position is None:
         return None
-    up = trip.cur_unloading_point
-    return round(distance_km(position.lat, position.lng, up.lat, up.lng) * ROAD_FACTOR)
+    return round(_remaining(trip, position))
 
 
 def record_position(trip: Trip, lat, lng, at=None, speed_kmh=None, source=Position.Source.APP) -> Position:

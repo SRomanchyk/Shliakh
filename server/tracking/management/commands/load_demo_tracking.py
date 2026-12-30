@@ -2,7 +2,8 @@
 
 Запуск із папки server:  .venv\\Scripts\\python.exe manage.py load_demo_tracking [--day РРРР-ММ-ДД]
 Спершу перезавантажує демо-рейси (дати — відносно дня показу, див. trips/demo_clock.py). Точки йдуть кожні 15 хвилин від виїзду
-по плавній дузі між пунктами (справжні точки дасть застосунок водія).
+уздовж маршруту дорогами, якщо підключено сервіс маршрутів, інакше — по плавній дузі між пунктами
+(справжні точки дасть застосунок водія).
 """
 
 import math
@@ -15,7 +16,7 @@ from django.db import transaction
 from trips.demo_clock import PROGRESS, add_day_argument, clock
 from trips.models import Trip
 from tracking.models import Position
-from tracking.services import record_position, share_link
+from tracking.services import distance_km, record_position, road_path, share_link
 
 
 def curve(a_lat, a_lng, b_lat, b_lng, f):
@@ -24,6 +25,18 @@ def curve(a_lat, a_lng, b_lat, b_lng, f):
     lng = a_lng + (b_lng - a_lng) * f
     bend = math.sin(math.pi * f) * 0.35
     return lat + (b_lng - a_lng) * 0.12 * bend, lng - (b_lat - a_lat) * 0.12 * bend
+
+
+def along(path, f):
+    """Точка на лінії доріг, що пройшла частку f (від 0 до 1) усієї довжини."""
+    legs = [distance_km(*a, *b) for a, b in zip(path, path[1:])]
+    goal = sum(legs) * f
+    for (a, b), leg in zip(zip(path, path[1:]), legs):
+        if goal <= leg and leg > 0:
+            k = goal / leg
+            return a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k
+        goal -= leg
+    return tuple(path[-1])
 
 
 class Command(BaseCommand):
@@ -42,6 +55,7 @@ class Command(BaseCommand):
             lp, up = trip.order.loading_point, trip.order.unloading_point
             a = (float(lp.lat), float(lp.lng))
             b = (float(up.lat), float(up.lng))
+            path = road_path(trip, fetch=True)  # демо їде дорогами, якщо є сервіс маршрутів
             if trip.status == Trip.Status.LOADING:
                 record_position(trip, Decimal(f"{a[0]:.6f}"), Decimal(f"{a[1]:.6f}"),
                                 at=trip.arrived_loading_at, source=Position.Source.DEMO)
@@ -52,7 +66,7 @@ class Command(BaseCommand):
                 steps = max(int((end - start).total_seconds() / 900 * share), 1)
                 for i in range(steps + 1):
                     f = share * i / steps
-                    lat, lng = curve(*a, *b, f)
+                    lat, lng = along(path, f) if len(path) > 1 else curve(*a, *b, f)
                     at = start + (end - start) * f
                     if trip.status == Trip.Status.UNLOADING:
                         at = min(at, trip.arrived_unloading_at)

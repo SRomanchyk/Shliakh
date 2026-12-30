@@ -774,11 +774,16 @@ class TripDetailSerializer(TripListSerializer):
         )
 
     def get_route(self, obj):
+        from points.routes import road_route
+
         o = obj.order
+        lp, up = obj.cur_loading_point, obj.cur_unloading_point  # з урахуванням переїзду й переадресації
+        road = road_route(lp, up)  # маршрут дорогами (OpenRouteService); немає сервісу — None
         return {
-            "from": PointBriefSerializer(obj.cur_loading_point).data,  # з урахуванням переїзду й переадресації
-            "to": PointBriefSerializer(obj.cur_unloading_point).data,
-            "distance_km": o.distance_km,
+            "from": PointBriefSerializer(lp).data,
+            "to": PointBriefSerializer(up).data,
+            "distance_km": round(road.km) if road else o.distance_km,
+            "road_path": road.path if road else [],
         }
 
     def get_events(self, obj):

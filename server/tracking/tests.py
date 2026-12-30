@@ -11,7 +11,9 @@ from django.utils import timezone
 from trips.models import Trip
 
 from .models import Position, ShareLink
-from .services import distance_km, estimate_eta, public_snapshot, record_position
+from points.models import Route
+
+from .services import distance_km, estimate_eta, public_snapshot, record_position, remaining_km, remaining_road_km
 
 
 class TrackingTests(TestCase):
@@ -126,3 +128,34 @@ class TrackingTests(TestCase):
         self.assertEqual(times, sorted(times))
         self.assertTrue(all(isinstance(t, datetime.datetime) for t in times))
         self.assertEqual(Position.objects.filter(source="demo").count(), Position.objects.count())
+
+
+class RoadRemainingTests(TestCase):
+    """Залишок шляху вздовж маршруту дорогами (рішення 30.12.2026), без маршруту — по прямій × коефіцієнт."""
+
+    @classmethod
+    def setUpTestData(cls):
+        call_command("load_demo_tracking", stdout=StringIO())
+
+    def test_remaining_along_path(self):
+        path = [[50.0, 30.0], [50.0, 31.0], [49.0, 31.0]]  # гак: на схід, потім на південь
+        full = distance_km(50, 30, 50, 31) + distance_km(50, 31, 49, 31)
+        self.assertAlmostEqual(remaining_road_km(path, 50.0, 30.0), full, delta=0.5)
+        # машина на повороті — лишилась тільки ділянка на південь
+        self.assertAlmostEqual(remaining_road_km(path, 50.0, 31.0), distance_km(50, 31, 49, 31), delta=0.5)
+
+    def test_trip_uses_saved_road_route(self):
+        trip = Trip.objects.get(tractor__plate="BH2731EK", status="in_transit")
+        straight = remaining_km(trip)
+        lp, up = trip.cur_loading_point, trip.cur_unloading_point
+        pos = trip.positions.order_by("-at").first()
+        # маршрут дорогами — довгий гак через машину: залишок рахується вздовж нього
+        path = [[float(lp.lat), float(lp.lng)], [float(pos.lat), float(pos.lng)],
+                [float(pos.lat) + 2, float(pos.lng)], [float(up.lat), float(up.lng)]]
+        Route.objects.create(from_point=lp, to_point=up, from_lat=lp.lat, from_lng=lp.lng, to_lat=up.lat,
+                             to_lng=up.lng, km=999, path=path, provider="test")
+        self.assertGreater(remaining_km(trip), straight + 100)
+        self.client.force_login(get_user_model().objects.get(email="logist@agro-shid.example"))
+        route = self.client.get(f"/api/trips/{trip.pk}/").json()["route"]
+        self.assertEqual(route["distance_km"], 999)
+        self.assertEqual(len(route["road_path"]), 4)
