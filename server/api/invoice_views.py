@@ -55,4 +55,8 @@ def trip_invoice(request, pk, kind):
             return Response({"detail": "Рахунок виставляється, коли рейс доставлено й відома вага на вивантаженні."},
                             status=404)
         raise Http404
-    return Response(invoices.document(found))
+    # коригування рахунків (хвиля 6): коригування до цього рахунку — посиланнями під рахунком
+    from billing.corrections import brief as correction_brief
+
+    return Response({**invoices.document(found),
+                     "corrections": [correction_brief(c) for c in found.corrections.order_by("created_at", "id")]})

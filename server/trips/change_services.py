@@ -244,6 +244,11 @@ def _apply(req: TripChangeRequest, trip: Trip, user, now) -> None:
     log(user, "trip_change_applied", req, f"{req.get_kind_display()} в рейсі {trip.ttn_number}: "
         f"{req.summary() or req.reason}"[:300], company=req.requested_company)
     notify.change_applied(req, actor=user)
+    if req.kind in R.ROUTE_KINDS:
+        # коригування рахунків (хвиля 6): доплату погоджено вже після рахунку — коригування до рахунку на фрахт
+        from billing.corrections import after_route_change
+
+        after_route_change(req, user)
     if req.kind == R.Kind.CANCEL:
         from .services import complete_order_if_done  # останній рейс скасовано, обсяг доставлено
 

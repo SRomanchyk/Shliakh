@@ -53,3 +53,83 @@ class InvoiceAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return False
+
+
+# --- Коригування рахунків (хвиля 6): billing/corrections.py ------------------------------------------
+
+from django.contrib import messages  # noqa: E402
+from django.core.exceptions import ValidationError  # noqa: E402
+
+from .models import InvoiceCorrection, TripWeightCorrection  # noqa: E402
+
+
+@admin.register(TripWeightCorrection)
+class TripWeightCorrectionAdmin(admin.ModelAdmin):
+    """Оператор виправляє вагу доставленого рейсу за талоном зважування. Рейс отримує нову вагу, а виставлені
+    рахунки (фрахт і плата платформи) — коригування «було / стало». Запис не змінюється й не видаляється."""
+    list_display = ("trip", "old_loaded_t", "loaded_t", "old_unloaded_t", "unloaded_t", "ticket", "created_at",
+                    "created_by")
+    search_fields = ("trip__ttn_number", "ticket")
+    raw_id_fields = ("trip", "dispute")
+    fields = ("trip", "loaded_t", "unloaded_t", "ticket", "reason", "dispute")
+
+    def get_readonly_fields(self, request, obj=None):
+        if obj:
+            return ("trip", "old_loaded_t", "loaded_t", "old_unloaded_t", "unloaded_t", "ticket", "reason",
+                    "dispute", "created_at", "created_by")
+        return ()
+
+    def get_fields(self, request, obj=None):
+        if obj:
+            return ("trip", ("old_loaded_t", "loaded_t"), ("old_unloaded_t", "unloaded_t"), "ticket", "reason",
+                    "dispute", "created_at", "created_by")
+        return self.fields
+
+    def save_model(self, request, obj, form, change):
+        if change:
+            return
+        from . import corrections
+
+        try:
+            fix = corrections.correct_weight(obj.trip, loaded_t=obj.loaded_t, unloaded_t=obj.unloaded_t,
+                                             ticket=obj.ticket, reason=obj.reason, user=request.user,
+                                             dispute=obj.dispute)
+        except ValidationError as e:
+            self.message_user(request, " ".join(e.messages), messages.ERROR)
+            obj.pk = None
+            return
+        obj.pk = fix.pk
+        made = fix.invoice_corrections.count()
+        self.message_user(request, f"Вагу виправлено. Коригувань до рахунків: {made}.", messages.SUCCESS)
+
+    def response_add(self, request, obj, post_url_continue=None):
+        if obj.pk is None:
+            from django.http import HttpResponseRedirect
+
+            return HttpResponseRedirect(request.path)
+        return super().response_add(request, obj, post_url_continue)
+
+    def has_change_permission(self, request, obj=None):
+        return obj is None and super().has_change_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(InvoiceCorrection)
+class InvoiceCorrectionAdmin(admin.ModelAdmin):
+    """Коригування до рахунків формуються автоматично: виправлення ваги, підписаний акт коригування простою,
+    доплата за зміну маршруту після рахунку. Змінити чи видалити не можна."""
+    list_display = ("number", "date", "invoice", "reason", "before_total", "after_total", "difference", "vat")
+    list_filter = ("reason", "year")
+    search_fields = ("number", "invoice__number", "trip__ttn_number", "payer__name", "issuer__name")
+    readonly_fields = [f.name for f in InvoiceCorrection._meta.fields]
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False

@@ -324,6 +324,11 @@ def _finish(comp: Compensation, user=None, at=None, silence=False) -> None:
     from notifications import events as notify
 
     notify.compensation_signed(comp, actor=user)
+    if comp.kind == C.Kind.IDLE:
+        # коригування рахунків (хвиля 6): підписаний акт коригування простою → коригування до рахунку на фрахт
+        from billing import corrections
+
+        corrections.after_idle_act_signed(comp, user)
 
 
 @transaction.atomic
@@ -387,8 +392,9 @@ def finance_info(trip: Trip) -> dict | None:
     withheld = sum((c.withheld_amount for c in items if c.state == C.State.SIGNED), Decimal("0.00"))
     pending = sum((c.withheld_amount for c in items if c.state == C.State.SETTLEMENT), Decimal("0.00"))
     separate = sum((c.separate_amount for c in items), Decimal("0.00"))
-    idle = sum(((c.amount if c.payer == C.Payer.CUSTOMER else -c.amount) for c in items if c.kind == C.Kind.IDLE),
-               Decimal("0.00"))
+    # коригування рахунків (хвиля 6): підписаний акт простою вже відображено коригуванням до рахунку — не двічі
+    idle = sum(((c.amount if c.payer == C.Payer.CUSTOMER else -c.amount) for c in items
+                if c.kind == C.Kind.IDLE and not c.invoice_corrections.exists()), Decimal("0.00"))
     freight = _freight(trip)
     return {"withheld": withheld, "pending": pending, "payout": max(freight - withheld - pending, Decimal("0.00")),
             "refund": withheld + pending, "separate": separate, "idle_correction": idle,

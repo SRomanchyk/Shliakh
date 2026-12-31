@@ -224,6 +224,10 @@ def issue_invoices(trip: Trip) -> list[Invoice]:
             **_platform_line(a, ttn, route), total=a["commission"],
             vat=vat_of(a["commission"], vat_payer), vat_payer=vat_payer,
         )
+    # коригування рахунків (хвиля 6): акт коригування простою, підписаний ще до рахунку, — окремим коригуванням
+    from .corrections import after_issue
+
+    after_issue(trip)
     return list(existing.values())
 
 

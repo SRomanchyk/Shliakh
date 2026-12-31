@@ -255,3 +255,11 @@ urlpatterns = [
     path("companies/<int:pk>/ttn-series/", ttn_views.ttn_series, name="company-ttn-series"),
     path("ttn/", ttn_views.ttn_registry, name="ttn-registry"),
 ] + urlpatterns
+
+# --- коригування рахунків (хвиля 6): коригування до рахунку — api/correction_views.py --------------
+from . import correction_views  # noqa: E402 — окремим блоком, щоб не конфліктувати з іншими гілками
+
+urlpatterns = [
+    path("trips/<int:pk>/corrections/", correction_views.trip_corrections, name="trip-corrections"),
+    path("trips/<int:pk>/corrections/<int:cid>/", correction_views.correction_document, name="trip-correction"),
+] + urlpatterns

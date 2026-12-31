@@ -851,6 +851,23 @@ def compensation_signed(comp, actor=None):
         _money_split(company, K.DISPUTE_DECIDED, money_text, f"{head}.", _compensation_link(comp, "act"), actor)
 
 
+# --- Коригування рахунків (хвиля 6): billing/corrections.py ----------------------------------------------
+
+def invoice_correction(corr, actor=None):
+    """Сформовано коригування до рахунку → платнику (замовнику) і виставнику-перевізнику (для рахунку на фрахт).
+    Суму й напрям бачать посади з доступом до сум; диспетчер — лише сам факт коригування."""
+    trip, invoice = corr.trip, corr.invoice
+    head = (f"Коригування № {corr.number} до рахунку № {invoice.number} "
+            f"({invoice.get_kind_display().lower()}) за рейсом ТТН {trip.ttn_number}: "
+            f"{corr.get_reason_display().lower()}")
+    word = "до доплати" if corr.difference > 0 else "до повернення замовнику"
+    money_text = f"{head}; {word} {_uah(abs(corr.difference))}."
+    link = f"/cabinet/trips/{trip.pk}/correction/{corr.pk}"
+    companies = [corr.payer] + ([corr.issuer] if corr.issuer_id and corr.issuer_id != corr.payer_id else [])
+    for company in companies:
+        _money_split(company, K.INVOICE_CORRECTION, money_text, f"{head}.", link, actor)
+
+
 # --- Посилання на замовлення: перевізник погодився за особистим посиланням (рішення 30.12.2026) ---------
 
 def share_link_accepted(link, allocation, actor=None):

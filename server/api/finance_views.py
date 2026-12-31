@@ -19,6 +19,7 @@ from audit.services import log
 from companies import roles as perm
 from billing import services as billing
 from billing import tariffs
+from billing import corrections  # коригування рахунків (хвиля 6)
 from notifications import events as notify
 from trips import compensation  # компенсації (задача 2.7)
 from trips.models import Trip
@@ -32,6 +33,7 @@ TRIPS = Trip.objects.select_related(
     "queue_visits",  # черга: простій від слоту без запиту на рейс
     "compensations",  # компенсації — одним запитом
     "change_requests",  # переадресація: доплата — погоджені зміни маршруту одним запитом
+    "invoice_corrections__invoice",  # коригування рахунків (хвиля 6) — одним запитом
 ).order_by("-date", "-id")
 
 
@@ -69,6 +71,8 @@ def _row(trip: Trip, as_customer: bool, fees: dict | None = None) -> dict:
         # переадресація: доплата — погоджена доплата за зміну маршруту й простій на попередній точці
         "redirect": a["redirect"],
         "redirect_reserved": payment.redirect_reserved if payment else Decimal("0.00"),
+        # коригування рахунків (хвиля 6): різниця до виставлених рахунків — до повернення / до доплати
+        "correction": corrections.finance_info(trip, as_customer),
     }
     if as_customer:
         row |= {"redirect_to_reserve": billing.redirect_to_reserve(trip, a["redirect"]),
@@ -116,6 +120,10 @@ def _section(request, trips, as_customer: bool):
             a["reserved_amount"] = payment.reserved_amount if payment else None
         # переадресація: доплата — у резерві й ще не зарезервовано
         a["redirect_reserved"] = payment.redirect_reserved if payment else Decimal(0)
+        # коригування рахунків (хвиля 6): плюс — до доплати, мінус — до повернення
+        corr = corrections.finance_info(t, as_customer)
+        a["correction_topup"] = corr["topup"] if corr else Decimal(0)
+        a["correction_refund"] = corr["refund"] if corr else Decimal(0)
         a["redirect_to_reserve"] = max(a["redirect"] - a["redirect_reserved"], Decimal(0))
         computed.append((t, code, a))
     if not computed and not trips.exclude(status=Trip.Status.CANCELLED, payment__isnull=True).exists():
@@ -145,6 +153,9 @@ def _section(request, trips, as_customer: bool):
             "redirect": _sum(items, "redirect", LIVE),  # переадресація: доплата
             "redirect_reserved": _sum(items, "redirect_reserved", LIVE),
         }
+    # коригування рахунків (хвиля 6): разом до доплати й до повернення за коригуваннями
+    totals |= {"correction_topup": _sum(items, "correction_topup", PAY_STATUSES),
+               "correction_refund": _sum(items, "correction_refund", PAY_STATUSES)}
     counts = {code: 0 for code in PAY_STATUSES}
     for code, _ in items:
         counts[code] += 1

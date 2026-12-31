@@ -38,6 +38,8 @@ class Notification(models.Model):
         # хвиля 5: узгодження договору-заявки до підпису (api/contract_views.py)
         CONTRACT_PROPOSED = "contract_proposed", "Договір-заявка: пропозиція змін"
         CONTRACT_DECIDED = "contract_decided", "Договір-заявка: рішення щодо змін"
+        # коригування рахунків (хвиля 6): коригування до рахунку на фрахт чи послуги платформи (billing/corrections.py)
+        INVOICE_CORRECTION = "invoice_correction", "Коригування рахунку"
 
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="notifications", verbose_name="кому",

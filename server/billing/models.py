@@ -165,3 +165,119 @@ class CompanyTariff(models.Model):
     def clean(self):
         if self.valid_to and self.valid_from and self.valid_to < self.valid_from:
             raise ValidationError({"valid_to": "Кінець періоду не може бути раніше за початок."})
+
+
+# --- Коригування рахунків (хвиля 6: гроші й документи) -----------------------------------------------
+# Виставлений рахунок не переписується: якщо після виставлення змінюється сума (виправлення ваги за
+# талоном, підписане коригування простою за спором, доплата за зміну маршруту після рахунку), формується
+# коригувальний документ «Коригування до рахунку № … від …» — було / стало / різниця. Правила — billing/corrections.py,
+# коротко — docs/invoice-corrections.md.
+
+class CorrectionCounter(models.Model):
+    """Лічильник коригувань виставника на рік. Рядок блокується до кінця транзакції (select_for_update),
+    тож два коригування одночасно не отримають один номер (як trips.TtnCounter).
+    series — «c<id компанії>» або «platform» (платформа не є компанією, а NULL в унікальному ключі не ловить дублів)."""
+
+    series = models.CharField("серія", max_length=20)
+    year = models.PositiveSmallIntegerField("рік")
+    last = models.PositiveIntegerField("останній виданий номер", default=0)
+
+    class Meta:
+        verbose_name = "лічильник коригувань"
+        verbose_name_plural = "лічильники коригувань"
+        constraints = [models.UniqueConstraint(fields=["series", "year"], name="correction_counter_series_year")]
+
+    def __str__(self):
+        return f"{self.series}: {self.year} — {self.last}"
+
+
+class TripWeightCorrection(models.Model):
+    """Виправлення ваги доставленого рейсу за талоном зважування (вносить оператор в адмінці).
+
+    Стара й нова вага лишаються в записі; рейс отримує нову вагу, а виставлені рахунки — коригування."""
+
+    trip = models.ForeignKey(Trip, on_delete=models.CASCADE, related_name="weight_corrections", verbose_name="рейс")
+    old_loaded_t = models.DecimalField("було: вага на завантаженні, т", max_digits=8, decimal_places=3, null=True,
+                                       blank=True, editable=False)
+    old_unloaded_t = models.DecimalField("було: вага на вивантаженні, т", max_digits=8, decimal_places=3, null=True,
+                                         blank=True, editable=False)
+    loaded_t = models.DecimalField("вага на завантаженні, т", max_digits=8, decimal_places=3, null=True, blank=True,
+                                   validators=[MinValueValidator(Decimal("0.001"))],
+                                   help_text="Порожньо — не змінюється")
+    unloaded_t = models.DecimalField("вага на вивантаженні, т", max_digits=8, decimal_places=3, null=True,
+                                     blank=True, validators=[MinValueValidator(Decimal("0.001"))],
+                                     help_text="Порожньо — не змінюється")
+    ticket = models.CharField("№ талона зважування", max_length=50)
+    reason = models.CharField("підстава", max_length=300,
+                              help_text="Напр.: помилка в талоні, повторне зважування, рішення за спором")
+    dispute = models.ForeignKey("trips.Dispute", on_delete=models.SET_NULL, null=True, blank=True, related_name="+",
+                                verbose_name="за спором")
+    created_at = models.DateTimeField("внесено", auto_now_add=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+                                   related_name="+", verbose_name="хто вніс")
+
+    class Meta:
+        verbose_name = "виправлення ваги рейсу"
+        verbose_name_plural = "виправлення ваги рейсів"
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"Виправлення ваги {self.trip.ttn_number} від {self.created_at:%d.%m.%Y}" if self.created_at \
+            else f"Виправлення ваги {self.trip_id}"
+
+
+class InvoiceCorrection(models.Model):
+    """Коригування до рахунку (на фрахт чи на послуги платформи): рядки «було» й «стало», різниця (плюс —
+    до доплати, мінус — до повернення), ПДВ, виділений з різниці, причина й посилання на підставу.
+
+    Номер — «К-<№>/<рік>» у власній серії виставника на рік (CorrectionCounter). Реквізити сторін —
+    знімок на момент коригування. «Було» — сума рахунку з усіма попередніми коригуваннями."""
+
+    class Reason(models.TextChoices):
+        WEIGHT = "weight", "Виправлення ваги за талоном"
+        IDLE = "idle", "Коригування простою за спором"
+        REDIRECT = "redirect", "Доплата за зміну маршруту після рахунку"
+        OTHER = "other", "Інше"
+
+    invoice = models.ForeignKey(Invoice, on_delete=models.PROTECT, related_name="corrections", verbose_name="рахунок")
+    trip = models.ForeignKey(Trip, on_delete=models.CASCADE, related_name="invoice_corrections", verbose_name="рейс")
+    issuer = models.ForeignKey("companies.Company", on_delete=models.PROTECT, null=True, blank=True,
+                               related_name="+", verbose_name="виставник", help_text="Порожньо — платформа")
+    payer = models.ForeignKey("companies.Company", on_delete=models.PROTECT, related_name="+", verbose_name="платник")
+    series = models.CharField("серія", max_length=20, editable=False)
+    year = models.PositiveSmallIntegerField("рік", editable=False)
+    seq = models.PositiveIntegerField("№ за рік", editable=False)
+    number = models.CharField("№ коригування", max_length=20, editable=False)
+    date = models.DateField("дата", editable=False)
+    reason = models.CharField("причина", max_length=10, choices=Reason.choices, editable=False)
+    basis = models.CharField("підстава", max_length=300, editable=False)
+    dispute = models.ForeignKey("trips.Dispute", on_delete=models.SET_NULL, null=True, blank=True, related_name="+",
+                                verbose_name="спір", editable=False)
+    compensation = models.ForeignKey("trips.Compensation", on_delete=models.SET_NULL, null=True, blank=True,
+                                     related_name="invoice_corrections", verbose_name="акт за спором", editable=False)
+    weight_correction = models.ForeignKey(TripWeightCorrection, on_delete=models.SET_NULL, null=True, blank=True,
+                                          related_name="invoice_corrections", verbose_name="виправлення ваги",
+                                          editable=False)
+    # [{key, description, quantity, unit, price, total}, …] — числа рядками
+    before_lines = models.JSONField("було: рядки", default=list, editable=False)
+    after_lines = models.JSONField("стало: рядки", default=list, editable=False)
+    before_total = models.DecimalField("було, грн", max_digits=12, decimal_places=2, editable=False)
+    after_total = models.DecimalField("стало, грн", max_digits=12, decimal_places=2, editable=False)
+    difference = models.DecimalField("різниця, грн", max_digits=12, decimal_places=2, editable=False,
+                                     help_text="Плюс — замовник доплачує, мінус — повертається замовнику")
+    vat = models.DecimalField("у т. ч. ПДВ у різниці, грн", max_digits=12, decimal_places=2, editable=False)
+    vat_payer = models.BooleanField("виставник — платник ПДВ", editable=False)
+    issuer_details = models.JSONField("реквізити виставника (знімок)", default=dict, editable=False)
+    payer_details = models.JSONField("реквізити платника (знімок)", default=dict, editable=False)
+    created_at = models.DateTimeField("створено", auto_now_add=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+                                   related_name="+", verbose_name="хто ініціював", editable=False)
+
+    class Meta:
+        verbose_name = "коригування до рахунку"
+        verbose_name_plural = "коригування до рахунків"
+        ordering = ["-year", "-seq"]
+        constraints = [models.UniqueConstraint(fields=["series", "year", "seq"], name="invoice_correction_seq")]
+
+    def __str__(self):
+        return f"Коригування № {self.number} від {self.date:%d.%m.%Y} до рахунку № {self.invoice.number}"

@@ -536,3 +536,8 @@ REPORTS["analytics"] = analytics_report
 from .ttn_views import ttn_report  # noqa: E402
 
 REPORTS["ttn"] = ttn_report
+
+# коригування рахунків (хвиля 6): реєстр коригувань до рахунків — api/correction_views.py
+from .correction_views import corrections_report  # noqa: E402
+
+REPORTS["corrections"] = corrections_report
