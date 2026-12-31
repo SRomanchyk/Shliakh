@@ -229,3 +229,10 @@ urlpatterns = [
     path("share/<str:token>/", order_share_views.share_page, name="order-share-page"),
     path("share/<str:token>/accept/", order_share_views.share_accept, name="order-share-accept"),
 ] + urlpatterns
+
+# --- дашборди за період (хвиля 5): замовник, перевізник, склад — api/analytics.py -----------------
+from . import analytics  # noqa: E402 — окремим блоком, щоб не конфліктувати з іншими гілками
+
+urlpatterns = [
+    path("analytics/<slug:role>/", analytics.analytics, name="analytics"),
+] + urlpatterns

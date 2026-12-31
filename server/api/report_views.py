@@ -526,3 +526,8 @@ class ReportView(APIView):
 
 
 report = ReportView.as_view()
+
+# дашборди (хвиля 5): таблиці й графіки аналітики — api/analytics.py
+from .analytics import analytics_report  # noqa: E402
+
+REPORTS["analytics"] = analytics_report
