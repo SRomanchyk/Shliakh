@@ -296,7 +296,7 @@ class DriverOfflineTests(DriverTestBase):
     def test_client_time_helper(self):
         now = timezone.now()
         self.assertEqual(client_time(None, now), now)
-        self.assertEqual(client_time("2026-12-28T10:00:00", now).tzinfo is not None, True)
+        self.assertEqual(client_time((timezone.localtime(now) - datetime.timedelta(hours=1)).replace(tzinfo=None).isoformat(timespec="seconds"), now).tzinfo is not None, True)
 
 
 class DriverDispatcherPhoneTests(DriverTestBase):

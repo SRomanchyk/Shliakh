@@ -1,0 +1,84 @@
+{% extends "admin/base_site.html" %}
+{% comment %}Дашборд оператора (api/analytics_admin.py). Лише показує й веде до записів адмінки.{% endcomment %}
+
+{% block extrastyle %}
+{{ block.super }}
+<style>
+  .an-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 12px 0 20px; }
+  .an-tile { border: 1px solid var(--hairline-color); border-radius: 4px; padding: 10px 12px; }
+  .an-tile .v { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .an-tile .h { font-size: 11px; color: var(--body-quiet-color); }
+  .an-bar { height: 8px; background: #00777d; border-radius: 4px; min-width: 2px; }
+  .an-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .an-period { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+</style>
+{% endblock %}
+
+{% block breadcrumbs %}
+<div class="breadcrumbs"><a href="{% url 'admin:index' %}">Головна</a> &rsaquo; Аналітика платформи</div>
+{% endblock %}
+
+{% block content %}
+<div id="content-main">
+  <form method="get" class="an-period">
+    <label>з <input type="date" name="date_from" value="{{ date_from|date:'Y-m-d' }}"></label>
+    <label>по <input type="date" name="date_to" value="{{ date_to|date:'Y-m-d' }}"></label>
+    <input type="submit" value="Показати">
+    {% for label, f, t in quick %}<a href="?date_from={{ f|date:'Y-m-d' }}&date_to={{ t|date:'Y-m-d' }}">{{ label }}</a>{% endfor %}
+    <a class="button" href="{{ excel_url }}">Excel</a>
+  </form>
+  {% if error %}<p class="errornote">{{ error }}</p>{% endif %}
+  <p>Період за датою рейсу: {{ date_from|date:"d.m.Y" }} – {{ date_to|date:"d.m.Y" }}. Скасовані рейси не враховуються.</p>
+
+  <h2>Обсяг перевезень</h2>
+  <div class="an-grid">
+    <div class="an-tile"><div>Рейсів</div><div class="v"><a href="{{ links.trips }}?date__gte={{ date_from|date:'Y-m-d' }}&date__lte={{ date_to|date:'Y-m-d' }}">{{ data.volume.trips }}</a></div><div class="h">доставлено {{ data.volume.delivered }}, у роботі {{ data.volume.in_work }}, своїм транспортом {{ data.volume.own }}</div></div>
+    <div class="an-tile"><div>Перевезено</div><div class="v">{{ data.volume.tonnes|floatformat:"1g" }} т</div><div class="h">доставлені рейси, вага з талона; разом із плановими — {{ data.volume.weight|floatformat:"1g" }} т</div></div>
+    <div class="an-tile"><div>Сума фрахту</div><div class="v">{{ data.volume.freight|floatformat:"2g" }} грн</div><div class="h">без власного транспорту замовників</div></div>
+  </div>
+
+  <h2>Дохід платформи ({{ data.revenue.default_fee_per_t|floatformat:"-2" }} грн/т)</h2>
+  <div class="an-grid">
+    <div class="an-tile"><div>Нараховано</div><div class="v">{{ data.revenue.fee|floatformat:"2g" }} грн</div><div class="h">за фактичною вагою {{ data.revenue.fee_final|floatformat:"2g" }}, за плановою {{ data.revenue.fee_planned|floatformat:"2g" }}</div></div>
+    <div class="an-tile"><div>Тонн до оплати</div><div class="v">{{ data.revenue.tonnes|floatformat:"1g" }} т</div><div class="h">рейсів {{ data.revenue.trips }}; за індивідуальним тарифом {{ data.revenue.individual_trips }}{% if data.revenue.legacy_trips %}; старі резерви з відсотком {{ data.revenue.legacy_trips }}{% endif %}</div></div>
+    <div class="an-tile"><div>Пільгові місяці</div><div class="v">{{ data.revenue.welcome_t|floatformat:"1g" }} т</div><div class="h">{{ data.revenue.welcome_trips }} рейс., {{ data.revenue.welcome_companies }} компан.; недоотримано {{ data.revenue.welcome_foregone|floatformat:"2g" }} грн · <a href="{{ links.tariffs }}">тарифи</a></div></div>
+  </div>
+
+  <h2>Компанії</h2>
+  <div class="an-grid">
+    <div class="an-tile"><div>Нові за період</div><div class="v"><a href="{{ links.companies }}">{{ data.new.total }}</a></div><div class="h">замовників {{ data.new.customers }}, перевізників {{ data.new.carriers }}, складів {{ data.new.sites }}</div></div>
+    <div class="an-tile"><div>Активні за період</div><div class="v">{{ data.active.customers }} / {{ data.active.carriers }}</div><div class="h">замовників / перевізників з рейсами; усього компаній {{ data.active.total }}</div></div>
+    <div class="an-tile"><div>Акредитація в черзі</div><div class="v"><a href="{{ links.docs }}">{{ data.queue.documents }}</a></div><div class="h">документів від {{ data.queue.companies_with_docs }} компан.; не акредитовано {{ data.queue.not_accredited }}</div></div>
+  </div>
+
+  <h2>Потребує уваги</h2>
+  <div class="an-grid">
+    <div class="an-tile"><div>Відкриті спори</div><div class="v"><a href="{{ links.disputes }}">{{ data.issues.disputes }}</a></div><div class="h">з них в оператора {{ data.issues.disputes_operator }}</div></div>
+    <div class="an-tile"><div>Скарги на документи ТЗ</div><div class="v"><a href="{{ links.complaints }}">{{ data.issues.complaints }}</a></div><div class="h">скарг складів «машина не відповідає ТТН» {{ data.issues.site_reports }} · <a href="{{ links.queue }}">черга оператора</a></div></div>
+  </div>
+
+  <h2>Популярні маршрути</h2>
+  {% if data.routes %}
+  <table>
+    <thead><tr><th>маршрут</th><th class="an-num">рейсів</th><th class="an-num">тонн</th><th class="an-num">фрахт, грн</th><th style="width:30%"></th></tr></thead>
+    <tbody>
+    {% for r in data.routes %}
+      <tr><td>{{ r.route }}</td><td class="an-num">{{ r.trips }}</td><td class="an-num">{{ r.tonnes|floatformat:"1g" }}</td><td class="an-num">{{ r.freight|floatformat:"2g" }}</td><td><div class="an-bar" style="width: {{ r.width }}%"></div></td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p>Рейсів за період немає.</p>{% endif %}
+
+  <h2>Рейси за днями</h2>
+  {% if data.days %}
+  <table>
+    <thead><tr><th>дата рейсу</th><th class="an-num">рейсів</th><th class="an-num">тонн</th><th style="width:50%"></th></tr></thead>
+    <tbody>
+    {% for r in data.days %}
+      <tr><td>{{ r.date|date:"d.m.Y" }}</td><td class="an-num">{{ r.trips }}</td><td class="an-num">{{ r.tonnes|floatformat:"1g" }}</td><td><div class="an-bar" style="width: {{ r.width }}%"></div></td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p>Рейсів за період немає.</p>{% endif %}
+</div>
+{% endblock %}

@@ -240,3 +240,10 @@ urlpatterns += [
     path("contract-revisions/<int:pk>/reject/", contract_views.reject_revision, name="contract-revision-reject"),
     path("contract-revisions/<int:pk>/withdraw/", contract_views.withdraw_revision, name="contract-revision-withdraw"),
 ]
+
+# --- дашборди за період (хвиля 5): замовник, перевізник, склад — api/analytics.py -----------------
+from . import analytics  # noqa: E402 — окремим блоком, щоб не конфліктувати з іншими гілками
+
+urlpatterns = [
+    path("analytics/<slug:role>/", analytics.analytics, name="analytics"),
+] + urlpatterns

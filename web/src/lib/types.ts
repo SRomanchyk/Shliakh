@@ -1270,3 +1270,54 @@ export type CarrierCriteria = Record<CarrierCriterion, number | null>;
 export type CarrierCriterionLabel = { key: CarrierCriterion; label: string };
 /** Рейтинг перевізника із середніми за критеріями (null — критерій ще ніхто не оцінив). */
 export type CarrierRatingFull = CarrierRating & { criteria?: CarrierCriteria };
+
+// --- Хвиля 5: дашборди за період (сервер — api/analytics.py) ---------------------------------------
+export type AnalyticsRole = "customer" | "carrier" | "shipper" | "consignee";
+/** Числа з сервера: null — немає даних (напр. ще ніхто не прибув). Гроші є лише в тих, хто бачить суми. */
+type N = number | null;
+export type AnalyticsDay = { date: string; trips: number; delivered: number; tonnes: number; freight?: number };
+export type CustomerAnalytics = {
+  role: "customer";
+  date_from: string;
+  date_to: string;
+  money: boolean;
+  summary: {
+    trips: number; delivered: number; tonnes: number; own_fleet_trips: number;
+    shortage_t: number; shortage_over_t: number; shortage_trips: number; idle_hours: number;
+    reserved_trips: number; not_reserved_trips: number;
+    freight?: number; rate_per_t?: N; shortage_uah?: number; idle_uah?: number; reserved_uah?: number; not_reserved_uah?: number;
+  };
+  sections: {
+    by_day: AnalyticsDay[];
+    orders: { order_id: number; number: number; cargo: string; route: string; status: string; plan_t: number; fact_t: number; percent: N; trips_done: number; trips_assigned: number }[];
+    routes: { route: string; trips: number; tonnes: number; freight: number; rate_per_t: N }[];
+    carriers: { carrier_id: number; carrier: string; trips: number; arrived: number; on_time_pct: N; weighed: number; shortage_t: number; over_trips: number; punctuality_mark: N }[];
+    idle: { side: string; hours: number; amount?: number }[];
+  };
+};
+export type CarrierAnalytics = {
+  role: "carrier";
+  date_from: string;
+  date_to: string;
+  money: boolean;
+  summary: { trips: number; delivered: number; tonnes: number; idle_hours: number; shortage_t: number; shortage_trips: number; revenue?: number; rate_per_t?: N };
+  sections: {
+    by_day: AnalyticsDay[];
+    trucks: { tractor_id: number; plate: string; trips: number; busy_days: number; idle_days: number; percent: N }[];
+    points: { point: string; side: string; visits: number; avg_hours: number; max_hours: number; over_hours: number }[];
+    drivers: { driver_id: number; driver: string; search: string; weighed: number; shortage_t: number; over_trips: number; avg_t: N }[];
+    docs: { what: string; doc: string; date: string; days_left: number }[];
+  };
+};
+export type SiteAnalytics = {
+  role: "shipper" | "consignee";
+  date_from: string;
+  date_to: string;
+  money: false;
+  summary: { cars: number; tonnes: number; avg_stay_hours: N; called: number; skipped: number; no_show: number; weighed: number; discrepancies: number };
+  sections: {
+    by_day: { date: string; cars: number; tonnes: number; avg_stay_hours: N }[];
+    heatmap: { weekday: number; hour: number; cars: number }[];
+    carriers: { carrier_id: number; carrier: string; trips: number; with_diff: number; diff_t: number; percent: N }[];
+  };
+};

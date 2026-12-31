@@ -24,6 +24,8 @@ export const NAV: Item[] = [
   { label: "Рейси", href: "/cabinet/trips", ready: true, show: any },
   { label: "Карта", href: "/cabinet/map", ready: true, show: any },
   { label: "Фінанси", href: "/cabinet/finance", ready: true, show: (c) => customer(c) || carrier(c), perm: "money" },
+  // дашборди за період (хвиля 5): розділ для кожної ролі компанії, суми — лише посадам із правом «суми»
+  { label: "Аналітика", href: "/cabinet/analytics", ready: true, show: any },
   { label: "Автопарк", href: "/cabinet/fleet", ready: true, show: carrier },
   { label: "Точки", href: "/cabinet/points", ready: true, show: site },
   { label: "Черга", href: "/cabinet/queue", ready: true, show: site }, // черга (хвиля 2)
