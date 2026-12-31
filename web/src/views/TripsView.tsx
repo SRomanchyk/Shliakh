@@ -30,6 +30,30 @@ function title(c: Company): string {
   return c.is_shipper ? "Машини на завантаження" : "Машини, що їдуть до мене";
 }
 
+/** Початкові фільтри з адреси (посилання з «Аналітики»): ?tab=&q=&date_from=&date_to=&role=&order=.
+ *  Кабінет показується лише після входу, у браузері, тож адресу можна прочитати одразу. */
+function initialFilters() {
+  const p = new URLSearchParams(typeof window === "undefined" ? "" : window.location.search);
+  const tab = p.get("tab");
+  const role = p.get("role");
+  const order = p.get("order");
+  return {
+    tab: tab && tab in FILTERS ? (tab as FilterKey) : null,
+    q: p.get("q") ?? "",
+    from: p.get("date_from") ?? "",
+    to: p.get("date_to") ?? "",
+    role: role && ["customer", "carrier", "shipper", "consignee"].includes(role) ? role : null,
+    order: order && /^\d+$/.test(order) ? order : null,
+  };
+}
+
+const ROLE_LABEL: Record<string, string> = {
+  customer: "я замовник",
+  carrier: "я перевізник",
+  shipper: "я відправник",
+  consignee: "я одержувач",
+};
+
 type Counts = { status_counts: Record<string, number>; flag_counts?: { dispute: number; incident: number } };
 
 /** Скільки рейсів у вкладці — з лічильників сервера (по всіх рейсах пошуку, а не лише завантажених). */
@@ -45,9 +69,12 @@ function tabCount(data: Counts | undefined, k: FilterKey): number | null {
  *  Пошук, фільтри й сторінки — на сервері (тисячі рейсів за сезон). */
 export default function TripsView() {
   const { company } = useSession();
-  const [filter, setFilter] = useState<FilterKey>("active");
-  const [query, setQuery] = useState("");
-  const [range, setRange] = useState({ from: "", to: "" });
+  const [init] = useState(initialFilters);
+  const [filter, setFilter] = useState<FilterKey>(init.tab ?? "active");
+  const [query, setQuery] = useState(init.q);
+  const [range, setRange] = useState({ from: init.from, to: init.to });
+  // Роль і замовлення приходять лише з посилання (аналітика, картка замовлення); знімаються кнопкою «×»
+  const [fixed, setFixed] = useState({ role: init.role, order: init.order });
   const q = useDebounced(query.trim());
   const current: Filter = FILTERS[filter];
   const statuses = current.statuses;
@@ -62,6 +89,7 @@ export default function TripsView() {
     date_from: range.from,
     date_to: range.to,
     ...flags,
+    ...fixed,
     sort: filter === "active" ? "eta" : null,
     scope,
   });
@@ -81,10 +109,20 @@ export default function TripsView() {
         />
         <DateRange label="Завантаження" from={range.from} to={range.to} onChange={(from, to) => setRange({ from, to })} />
         {/* Реєстр рейсів в Excel з тими самими фільтрами, що на екрані */}
-        <ExcelLink report="trips" params={{ status: statuses?.join(","), q, date_from: range.from, date_to: range.to, ...flags, scope }} />
+        <ExcelLink report="trips" params={{ status: statuses?.join(","), q, date_from: range.from, date_to: range.to, ...flags, ...fixed, scope }} />
         {/* переадресація: реєстр запитів на зміну рейсу (заміни, скасування, переадресації, переїзди) */}
         <ExcelLink report="changes" label="Запити на зміну" params={{ date_from: range.from, date_to: range.to }} />
       </ControlPanel>
+      {(fixed.role || fixed.order) && (
+        <p className="flex flex-wrap items-center gap-2 border-b border-line bg-teal-light px-4 py-1.5 text-[12px]">
+          Фільтр із посилання:
+          {fixed.role && <span className="font-semibold">{ROLE_LABEL[fixed.role]}</span>}
+          {fixed.order && <span className="font-semibold">рейси одного замовлення</span>}
+          <button className="btn-secondary" onClick={() => setFixed({ role: null, order: null })} aria-label="Зняти фільтр із посилання">
+            × зняти
+          </button>
+        </p>
+      )}
       <div className="flex gap-1 overflow-x-auto border-b border-line bg-white px-2 sm:px-4" role="group" aria-label="Фільтр рейсів">
         {tabs.map((k) => (
           <button
