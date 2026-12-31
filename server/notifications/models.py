@@ -38,6 +38,8 @@ class Notification(models.Model):
         # хвиля 5: узгодження договору-заявки до підпису (api/contract_views.py)
         CONTRACT_PROPOSED = "contract_proposed", "Договір-заявка: пропозиція змін"
         CONTRACT_DECIDED = "contract_decided", "Договір-заявка: рішення щодо змін"
+        # місячний акт платформи (billing/statements.py): акт за місяць виставлено
+        PLATFORM_ACT = "platform_act", "Акт послуг платформи"
 
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="notifications", verbose_name="кому",
@@ -174,6 +176,8 @@ class OperatorAlert(models.Model):
         SITE_REPORT = "site_report", "Скарга складу: машина не відповідає ТТН"
         DISPUTE = "dispute", "Спір"
         COMPANY_DOC = "company_doc", "Документ компанії на перевірку"
+        # місячний акт платформи: зауваження замовника до акта (billing/statements.py)
+        PLATFORM_ACT = "platform_act", "Зауваження до акта послуг платформи"
 
     kind = models.CharField("вид", max_length=20, choices=Kind.choices)
     text = models.CharField("текст", max_length=400)

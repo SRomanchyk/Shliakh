@@ -252,7 +252,18 @@ def can_reserve(trip: Trip) -> bool:
         and not trip.allocation.own_fleet  # власний транспорт: резерв не потрібен
         and trip.allocation.contract_status == Allocation.ContractStatus.SIGNED
         and payment_of(trip) is None
+        and not _in_month_invoice(trip)  # місячний акт платформи: плата вже в рахунку за місяць
     )
+
+
+def _in_month_invoice(trip: Trip) -> bool:
+    """Місячний акт платформи: плату платформи за доставлений рейс без резерву вже виставлено рахунком
+    за місяць (billing/statements.py) — резерв її вдруге не бере."""
+    if trip.status != Trip.Status.DELIVERED:
+        return False
+    from .statements import in_month_invoice
+
+    return in_month_invoice(trip)
 
 
 @transaction.atomic
@@ -271,6 +282,8 @@ def reserve(trip: Trip, user=None) -> TripPayment:
         raise ValidationError("Свій транспорт: резерв оплати й плата платформи не потрібні.")
     if trip.allocation.contract_status != Allocation.ContractStatus.SIGNED:
         raise ValidationError("Спершу обидві сторони мають підписати договір-заявку.")
+    if _in_month_invoice(trip):  # місячний акт платформи
+        raise ValidationError("Плату платформи за цей рейс уже виставлено в рахунку за місяць — резерв не потрібен.")
     a = amounts(trip)
     # переадресація: доплата — якщо до резерву вже погоджено зміну маршруту з доплатою, вона резервується
     # разом із фрахтом, але окремою сумою (redirect_reserved), щоб «Фінанси» показували її окремо

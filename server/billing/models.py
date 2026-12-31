@@ -165,3 +165,118 @@ class CompanyTariff(models.Model):
     def clean(self):
         if self.valid_to and self.valid_from and self.valid_to < self.valid_from:
             raise ValidationError({"valid_to": "Кінець періоду не може бути раніше за початок."})
+
+
+# --- місячний акт платформи (billing/statements.py) ---------------------------------------------------------
+# Зведений акт наданих послуг платформи за календарний місяць і рахунок за місяць на суму, ще не сплачену
+# через резерви. Рядки акта — це вже виставлені рахунки на послуги платформи за рейсами (Invoice kind=commission):
+# акт нічого не нараховує вдруге, а лише зводить їх; кожен рахунок за рейс потрапляє рівно в один акт
+# (PlatformActLine.invoice — OneToOne). Пояснення — у докстрінгу billing/statements.py.
+
+class StatementCounter(models.Model):
+    """Лічильник номерів документів платформи на рік: акти (act) і рахунки за місяць (month_invoice).
+    Рядок блокується до кінця транзакції (select_for_update), тож два закриття місяця одночасно
+    не отримають один номер — так само, як trips.TtnCounter."""
+
+    class Kind(models.TextChoices):
+        ACT = "act", "Акт наданих послуг платформи"
+        MONTH_INVOICE = "month_invoice", "Рахунок платформи за місяць"
+
+    kind = models.CharField("вид", max_length=20, choices=Kind.choices)
+    year = models.PositiveSmallIntegerField("рік")
+    last = models.PositiveIntegerField("останній виданий номер", default=0)
+
+    class Meta:
+        verbose_name = "лічильник документів платформи"
+        verbose_name_plural = "лічильники документів платформи"
+        constraints = [models.UniqueConstraint(fields=["kind", "year"], name="statement_counter_kind_year")]
+
+    def __str__(self):
+        return f"{self.get_kind_display()}: {self.year} — {self.last}"
+
+
+class PlatformAct(models.Model):
+    """Акт наданих послуг платформи замовнику за календарний місяць (+ рахунок за місяць, якщо є що сплатити).
+
+    Номер, дата, суми й знімок реквізитів сторін фіксуються при створенні й більше не змінюються.
+    Замовник підписує акт (імітація КЕП) або акт вважається прийнятим, якщо за PLATFORM_ACT_ACCEPT_DAYS днів
+    не підписано й не заявлено зауважень. Зауваження бачить оператор."""
+
+    class State(models.TextChoices):
+        ISSUED = "issued", "Очікує підпису замовника"
+        SIGNED = "signed", "Підписано замовником"
+        ACCEPTED = "accepted", "Прийнято без зауважень (мовчання)"
+        OBJECTED = "objected", "Є зауваження замовника"
+
+    customer = models.ForeignKey("companies.Company", on_delete=models.PROTECT, related_name="platform_acts",
+                                 verbose_name="замовник")
+    period = models.DateField("місяць (перше число)")
+    year = models.PositiveSmallIntegerField("рік", editable=False)
+    seq = models.PositiveIntegerField("№ за рік", editable=False)
+    number = models.CharField("№ акта", max_length=20, editable=False)
+    date = models.DateField("дата акта", editable=False, help_text="Останній день місяця")
+    total = models.DecimalField("разом, грн", max_digits=12, decimal_places=2, editable=False)
+    vat = models.DecimalField("у т. ч. ПДВ, грн", max_digits=12, decimal_places=2, editable=False)
+    vat_payer = models.BooleanField("платформа — платник ПДВ", editable=False)
+    tonnes = models.DecimalField("тонн разом", max_digits=12, decimal_places=3, editable=False)
+    reserved_total = models.DecimalField("сплачено через резерви, грн", max_digits=12, decimal_places=2,
+                                         editable=False)
+    due_total = models.DecimalField("до сплати за рахунком за місяць, грн", max_digits=12, decimal_places=2,
+                                    editable=False)
+    # Рахунок за місяць — лише якщо due_total > 0; свій ряд номерів (StatementCounter.MONTH_INVOICE)
+    invoice_seq = models.PositiveIntegerField("№ рахунку за рік", null=True, blank=True, editable=False)
+    invoice_number = models.CharField("№ рахунку за місяць", max_length=20, blank=True, editable=False)
+    invoice_paid_at = models.DateTimeField("рахунок за місяць оплачено", null=True, blank=True,
+                                           help_text="Позначає оператор (до підключення банку)")
+    issuer_details = models.JSONField("реквізити платформи (знімок)", default=dict, blank=True, editable=False)
+    payer_details = models.JSONField("реквізити замовника (знімок)", default=dict, blank=True, editable=False)
+    state = models.CharField("стан", max_length=10, choices=State.choices, default=State.ISSUED)
+    signed_at = models.DateTimeField("підписано", null=True, blank=True)
+    signed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+                                  related_name="+", verbose_name="хто підписав")
+    accepted_at = models.DateTimeField("прийнято мовчанням", null=True, blank=True)
+    objection = models.TextField("зауваження замовника", blank=True)
+    objected_at = models.DateTimeField("зауваження заявлено", null=True, blank=True)
+    created_at = models.DateTimeField("створено", auto_now_add=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+                                   related_name="+", verbose_name="хто закрив місяць",
+                                   help_text="Порожньо — команда close_platform_month")
+
+    class Meta:
+        verbose_name = "акт послуг платформи"
+        verbose_name_plural = "акти послуг платформи"
+        ordering = ["-period", "-seq"]
+        constraints = [
+            models.UniqueConstraint(fields=["customer", "period"], name="platform_act_customer_period"),
+            models.UniqueConstraint(fields=["year", "seq"], name="platform_act_seq_year"),
+        ]
+
+    def __str__(self):
+        return f"Акт № {self.number} за {self.period:%m.%Y} — {self.customer}"
+
+
+class PlatformActLine(models.Model):
+    """Рядок акта — один рахунок на послуги платформи за рейсом (знімок даних на момент закриття місяця)."""
+
+    act = models.ForeignKey(PlatformAct, on_delete=models.CASCADE, related_name="lines", verbose_name="акт")
+    invoice = models.OneToOneField(Invoice, on_delete=models.PROTECT, related_name="platform_act_line",
+                                   verbose_name="рахунок за рейсом")
+    trip = models.ForeignKey(Trip, on_delete=models.PROTECT, related_name="+", verbose_name="рейс")
+    ttn_number = models.CharField("ТТН", max_length=40)
+    trip_date = models.DateField("дата рейсу")
+    delivered_on = models.DateField("доставлено")
+    route = models.CharField("маршрут", max_length=300)
+    tonnes = models.DecimalField("тонн", max_digits=10, decimal_places=3)
+    fee_per_t = models.DecimalField("ставка, грн/т", max_digits=8, decimal_places=2, null=True, blank=True,
+                                    help_text="Порожньо — старий резерв із відсотком від фрахту")
+    tariff = models.CharField("тариф", max_length=200, blank=True)
+    total = models.DecimalField("сума, грн", max_digits=12, decimal_places=2)
+    paid_by_reserve = models.BooleanField("сплачено через резерв рейсу", default=False)
+
+    class Meta:
+        verbose_name = "рядок акта платформи"
+        verbose_name_plural = "рядки акта платформи"
+        ordering = ["delivered_on", "id"]
+
+    def __str__(self):
+        return f"{self.ttn_number}: {self.total} грн"

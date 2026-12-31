@@ -536,3 +536,9 @@ REPORTS["analytics"] = analytics_report
 from .ttn_views import ttn_report  # noqa: E402
 
 REPORTS["ttn"] = ttn_report
+
+# місячний акт платформи й акт звірки — api/statement_views.py
+from .statement_views import platform_acts_report, reconciliation_report  # noqa: E402
+
+REPORTS["platform_acts"] = platform_acts_report
+REPORTS["reconciliation"] = reconciliation_report
