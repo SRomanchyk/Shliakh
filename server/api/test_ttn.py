@@ -8,6 +8,7 @@ from django.core.management import call_command
 from django.db import transaction
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from companies.models import Company, Membership
 from orders.models import Counter, Order
@@ -102,3 +103,91 @@ class TtnNumberingTests(TestCase):
         self.login(AGRO)
         self.assertEqual(self.client.get(url).status_code, 404)
 
+
+
+ZL = "dispatch@zernolog.example"     # перевізник частини замовлення 1042
+TERMINAL = "terminal@chzt.example"   # одержувач
+
+
+class TtnRegistryTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        call_command("load_demo_trips", stdout=io.StringIO())
+        cls.url = reverse("api:ttn-registry")
+
+    def login(self, email):
+        self.client.force_login(get_user_model().objects.get(email=email))
+
+    def rows(self, **params):
+        r = self.client.get(self.url, {"limit": 200, **params})
+        self.assertEqual(r.status_code, 200, r.content)
+        return r.json()["results"]
+
+    def test_only_own_ttn(self):
+        self.login(ZL)
+        rows = self.rows()
+        self.assertTrue(rows)
+        ids = {r["id"] for r in rows}
+        zl = Company.objects.get(code="99000109")
+        visible = set(Trip.objects.filter(allocation__carrier=zl).exclude(status="cancelled").values_list("id", flat=True))
+        self.assertEqual(ids, visible)  # перевізник — лише свої ТТН
+        pt_trip = Trip.objects.filter(allocation__carrier__code="99000108").first()
+        self.assertNotIn(pt_trip.id, ids)  # чужу ТТН не видно
+        self.assertTrue(all(r["my_roles"] == ["carrier"] for r in rows))
+        # і за прямим пошуком за номером
+        self.assertEqual(self.rows(q=pt_trip.ttn_number), [])
+
+    def test_consignee_sees_only_loaded(self):
+        self.login(TERMINAL)
+        rows = self.rows()
+        self.assertTrue(rows)
+        loaded = Trip.objects.filter(pk__in=[r["id"] for r in rows], departed_loading_at__isnull=True)
+        self.assertFalse(loaded.exists())  # склад одержувача не бачить заплановані рейси поштучно
+
+    def test_customer_filters(self):
+        self.login(AGRO)
+        everything = self.rows()
+        self.assertTrue(everything)
+        # моя роль
+        self.assertEqual(self.rows(role="carrier"), [])
+        self.assertEqual(len(self.rows(role="customer")), len(everything))
+        # стан підписів (у демо-рейсах підписи ставить load_demo_payments — тут ставимо самі)
+        delivered = Trip.objects.filter(allocation__order__customer__code="99000101", status="delivered")
+        now = timezone.now()
+        Trip.objects.filter(pk=delivered.first().pk).update(signed_shipper_at=now, signed_consignee_at=now)
+        Trip.objects.filter(pk=delivered.last().pk).update(signed_shipper_at=now, signed_consignee_at=None)
+        signed = self.rows(sign="signed")
+        self.assertTrue(signed)
+        self.assertTrue(all(r["signatures"]["consignee"] for r in signed))
+        unsigned = self.rows(sign="unsigned")
+        self.assertTrue(all(not any(r["signatures"].values()) for r in unsigned))
+        partial = self.rows(sign="partial")
+        self.assertEqual(len(signed) + len(unsigned) + len(partial), len(everything))
+        # контрагент — за кодом ЄДРПОУ чи назвою
+        by_code = self.rows(party="99000109")
+        self.assertTrue(by_code)
+        self.assertTrue(all("99000109" in (r["carrier"]["code"], r["shipper"]["code"], r["consignee"]["code"],
+                                           r["customer"]["code"]) for r in by_code))
+        self.assertEqual(len(self.rows(party="Зерно-Логістик")), len(by_code))
+        # вантаж
+        corn = everything[0]
+        cargo_id = Trip.objects.get(pk=corn["id"]).allocation.order.cargo_type_id
+        self.assertTrue(all(r["cargo_type"] == corn["cargo_type"] for r in self.rows(cargo=cargo_id)))
+        # період (дата рейсу)
+        day = corn["date"]
+        self.assertTrue(all(r["date"] == day for r in self.rows(date_from=day, date_to=day)))
+        # текстовий пошук за кодом платформи
+        self.assertEqual([r["id"] for r in self.rows(q=corn["platform_code"])], [corn["id"]])
+
+    def test_excel(self):
+        self.login(AGRO)
+        r = self.client.get(reverse("api:report", args=["ttn"]), {"sign": "signed"})
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("spreadsheetml", r["Content-Type"])
+        r = self.client.get(reverse("api:report", args=["ttn"]), {"format": "csv", "role": "customer"})
+        self.assertEqual(r.status_code, 200)
+        text = b"".join(r.streaming_content).decode("utf-8-sig") if r.streaming else r.content.decode("utf-8-sig")
+        self.assertIn("№ ТТН", text)
+
+    def test_anonymous(self):
+        self.assertIn(self.client.get(self.url).status_code, (401, 403))

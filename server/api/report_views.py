@@ -526,3 +526,8 @@ class ReportView(APIView):
 
 
 report = ReportView.as_view()
+
+# реєстр ТТН (хвиля 5): ті самі рядки й фільтри, що на сторінці «Реєстр ТТН» (api/ttn_views.py)
+from .ttn_views import ttn_report  # noqa: E402
+
+REPORTS["ttn"] = ttn_report

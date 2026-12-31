@@ -1273,7 +1273,7 @@ export type CarrierCriterionLabel = { key: CarrierCriterion; label: string };
 /** Рейтинг перевізника із середніми за критеріями (null — критерій ще ніхто не оцінив). */
 export type CarrierRatingFull = CarrierRating & { criteria?: CarrierCriteria };
 
-// --- ТТН: серія номерів відправника (хвиля 5) ---
+// --- ТТН: серія номерів відправника й реєстр ТТН (хвиля 5) ---
 
 /** Серія ТТН вантажовідправника: «<префікс>-<рік>-<6 цифр>». prefix порожній — підбирається з назви (suggested_prefix). */
 export type TtnSeries = {
@@ -1288,3 +1288,32 @@ export type TtnSeries = {
   can_edit: boolean;
 };
 
+/** Рядок реєстру ТТН (GET /api/ttn/). Лише ТТН, де моя компанія — замовник, перевізник, відправник чи одержувач. */
+export type TtnRow = {
+  id: number;
+  ttn_number: string;
+  platform_code: string;
+  date: string;
+  status: string;
+  status_display: string;
+  order: { id: number; number: number };
+  /** № замовлення / № рейсу в ньому, напр. «1042/03». */
+  order_ref: string;
+  customer: CompanyBrief;
+  carrier: CompanyBrief;
+  shipper: CompanyBrief;
+  consignee: CompanyBrief;
+  tractor: string;
+  trailer: string;
+  driver: string;
+  cargo: string;
+  cargo_type: string;
+  loaded_t: number | null;
+  unloaded_t: number | null;
+  shortage_t: number | null;
+  /** Підписи е-ТТН (імітація Вчасно): коли підписали відправник, водій, одержувач. */
+  signatures: { shipper: string | null; driver: string | null; consignee: string | null };
+  sign_state: "unsigned" | "partial" | "signed";
+  sign_state_display: string;
+  my_roles: Role[];
+};
