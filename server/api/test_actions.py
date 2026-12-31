@@ -184,7 +184,7 @@ class DealFlowTests(TestCase):
         r = self.post("trip-create", {"allocation": allocation.id, "tractor": own.id, "date": "2026-12-29"})
         self.assertEqual(r.status_code, 201, r.content)
         trip = Trip.objects.get(pk=r.json()["id"])
-        self.assertEqual(trip.ttn_number, f"{order.number}/01")
+        self.assertEqual(trip.order_ref, f"{order.number}/01")  # № ТТН — у серії відправника (хвиля 5)
         self.assertIsNotNone(trip.driver)
         self.assertIsNotNone(trip.trailer)
 

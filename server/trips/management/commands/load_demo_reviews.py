@@ -10,7 +10,8 @@ from django.db import transaction
 
 from trips.models import Review, Trip
 
-# ТТН → (оцінка, коментар, критерії: вчасність, стан вантажу, документи — None: не оцінено, як у старих
+# Рейс «№ замовлення/№ рейсу» → (оцінка, коментар, критерії: вчасність, стан вантажу, документи —
+# None: не оцінено, як у старих
 # відгуках). Тексти — тестові, для перевірки екрана.
 DEMO = {
     "1036/01": (5, "Демо-відгук: приїхали вчасно, документи в порядку.", (5, 5, 5)),
@@ -26,10 +27,13 @@ class Command(BaseCommand):
     @transaction.atomic
     def handle(self, *args, **options):
         created = 0
-        trips = Trip.objects.filter(ttn_number__in=DEMO, status=Trip.Status.DELIVERED).select_related(
+        # № ТТН тепер у серії відправника (хвиля 5) — шукаємо за № замовлення й рейсу в ньому
+        trips = Trip.objects.filter(
+            allocation__order__number__in=[1036, 1042], status=Trip.Status.DELIVERED,
+        ).select_related(
             "allocation__order")
-        for trip in trips:
-            rating, comment, criteria = DEMO[trip.ttn_number]
+        for trip in (t for t in trips if t.order_ref in DEMO):
+            rating, comment, criteria = DEMO[trip.order_ref]
             scores = dict(zip((k for k, _ in Review.CRITERIA), criteria or (None, None, None)))
             _, new = Review.objects.get_or_create(trip=trip, defaults={
                 "carrier_id": trip.allocation.carrier_id, "customer_id": trip.allocation.order.customer_id,

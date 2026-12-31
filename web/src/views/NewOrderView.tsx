@@ -8,9 +8,11 @@ import { CanDo, useSession } from "@/lib/session";
 import type { CompanyBrief, OrderDetail, PointBrief } from "@/lib/types";
 
 type Catalog = {
-  cargo_types: { id: number; name: string; needs_temperature: boolean; default_body: string }[];
+  cargo_types: { id: number; name: string; needs_temperature: boolean; default_body: string; vat_rate: string }[];
   bodies: { value: string; label: string }[];
   rate_units: { value: string; label: string }[];
+  /** Ставки ПДВ вантажу (хвиля 5): 20 / 14 / 7 / 0 % / без ПДВ. */
+  vat_rates: { value: string; label: string }[];
 };
 
 /** Відправники й одержувачі з точками — окремий довідник, лише для акредитованих компаній (403 — інакше). */
@@ -36,6 +38,7 @@ const EMPTY: Form = {
   idle_run_percent: "",
   // компенсації недовозу (задача 2.7): норма убутку, похибка ваг, вага для фрахту
   natural_loss_percent: "", scale_tolerance_percent: "0", freight_weight: "min",
+  vat_rate: "",  // ставка ПДВ вантажу (хвиля 5): підставляється з довідника вантажів
 };
 
 const FREIGHT_WEIGHTS = [
@@ -153,7 +156,8 @@ export default function NewOrderView() {
             <Row label="Вид вантажу" error={err("cargo_type")}>
               <select className="field" value={f.cargo_type} onChange={(e) => {
                 const c = cat.cargo_types.find((x) => String(x.id) === e.target.value);
-                setF((s) => ({ ...s, cargo_type: e.target.value, cargo_name: s.cargo_name || c?.name || "", body: c?.default_body || s.body }));
+                setF((s) => ({ ...s, cargo_type: e.target.value, cargo_name: s.cargo_name || c?.name || "", body: c?.default_body || s.body,
+                  vat_rate: c?.vat_rate || s.vat_rate }));
               }}>
                 <option value="">— оберіть —</option>
                 {cat.cargo_types.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
@@ -164,6 +168,13 @@ export default function NewOrderView() {
             </Row>
             <Row label="Ціна вантажу, грн/т" error={err("cargo_price_per_t")} hint="Для ТТН, страхування й компенсації недостачі; для зерна й олійних — обов’язкова">
               <input className="field" inputMode="decimal" value={f.cargo_price_per_t} onChange={(e) => set("cargo_price_per_t", e.target.value)} />
+            </Row>
+            <Row label="Ставка ПДВ вантажу" error={err("vat_rate")}
+              hint="Підставляється з довідника вантажів. Якщо відправник — не платник ПДВ, у ТТН буде «без ПДВ»">
+              <select className="field" value={f.vat_rate} onChange={(e) => set("vat_rate", e.target.value)}>
+                <option value="">— з довідника вантажів —</option>
+                {cat.vat_rates.map((v) => <option key={v.value} value={v.value}>{v.label}</option>)}
+              </select>
             </Row>
             <Row label="Пакування" error={err("packaging")}>
               <input className="field" value={f.packaging} onChange={(e) => set("packaging", e.target.value)} />

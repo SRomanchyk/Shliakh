@@ -67,6 +67,8 @@ class Command(BaseCommand):
                     is_shipper="shipper" in roles, is_consignee="consignee" in roles,
                     accreditation=level, iban=demo_iban(i), bank_name="Демо-банк",
                     phone=f"+38050000{i:04d}",
+                    # відправники — платники ПДВ: у ТТН виділяється ПДВ за ставкою вантажу (хвиля 5)
+                    is_vat_payer="shipper" in roles, vat_number=f"9900{i:08d}" if "shipper" in roles else "",
                 ),
             )
             company.full_clean()

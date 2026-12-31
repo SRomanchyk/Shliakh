@@ -24,7 +24,7 @@ class CustomerReviewTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         call_command("load_demo_trips", stdout=io.StringIO())
-        cls.trip = Trip.objects.select_related("allocation__order").get(ttn_number="1042/01")
+        cls.trip = Trip.objects.select_related("allocation__order").get(allocation__order__number=1042, seq=1)
         cls.moving = Trip.objects.filter(allocation__carrier=cls.trip.allocation.carrier).exclude(
             status=Trip.Status.DELIVERED).first()
         cls.agro = cls.trip.allocation.order.customer
@@ -53,7 +53,7 @@ class CustomerReviewTests(TestCase):
         # замовник отримує сповіщення
         note = Notification.objects.get(kind=Notification.Kind.CUSTOMER_REVIEW)
         self.assertEqual(note.company, self.agro)
-        self.assertIn("1042/01", note.text)
+        self.assertIn(Trip.objects.get(allocation__order__number=1042, seq=1).ttn_number, note.text)
         # змінити протягом 7 днів; критерій можна прибрати
         r = self.post(self.trip, 3, "", payment=4)
         self.assertEqual(r.status_code, 200)
@@ -84,7 +84,7 @@ class CustomerReviewTests(TestCase):
     def test_rating_and_visibility(self):
         self.login(PT)
         self.post(self.trip, 5, payment=5)
-        self.post(Trip.objects.get(ttn_number="1042/02"), 4, payment=3, weight=4)
+        self.post(Trip.objects.get(allocation__order__number=1042, seq=2), 4, payment=3, weight=4)
         rating = customer_rating(self.agro.id)
         self.assertEqual((rating["average"], rating["count"]), (4.5, 2))
         self.assertEqual(rating["criteria"], {"payment": 4.0, "idle": None, "weight": 4.0})

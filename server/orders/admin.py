@@ -19,7 +19,7 @@ def run_action(modeladmin, request, queryset, func, done):
 
 @admin.register(CargoType)
 class CargoTypeAdmin(admin.ModelAdmin):
-    list_display = ["name", "default_body", "needs_temperature"]
+    list_display = ["name", "default_body", "needs_temperature", "vat_rate"]
     search_fields = ["name"]
 
 
@@ -54,7 +54,7 @@ class OrderAdmin(admin.ModelAdmin):
         (None, {"fields": [("number", "status"), "customer"]}),
         ("Звідки й куди", {"fields": [("shipper", "loading_point"), ("consignee", "unloading_point"), "distance_km"]}),
         ("Вантаж", {"fields": [
-            "cargo_type", "cargo_name", ("cargo_price_per_t", "packaging"), "accompanying_docs",
+            "cargo_type", "cargo_name", ("cargo_price_per_t", "vat_rate"), "packaging", "accompanying_docs",
         ]}),
         ("Обсяг і перевезення", {"fields": [
             ("total_t", "trip_t", "planned_trips_display"), ("body", "temperature"), ("date_from", "date_to"),

@@ -198,7 +198,7 @@ class ComplaintTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         call_command("load_demo_trips", stdout=io.StringIO())
-        cls.trip = Trip.objects.get(ttn_number="1042/10")
+        cls.trip = Trip.objects.get(allocation__order__number=1042, seq=10)
         o = cls.trip.order
         cls.customer, cls.shipper, cls.consignee = o.customer, o.shipper, o.consignee
         cls.carrier = cls.trip.allocation.carrier

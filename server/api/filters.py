@@ -18,6 +18,8 @@
 Перевірки доступу тут немає: на вхід завжди подається набір з `access.py`.
 """
 
+import re
+
 from django.db.models import Count, F, Q, QuerySet
 from django.utils.dateparse import parse_date
 
@@ -31,6 +33,9 @@ _CYR = "АВЕІКМНОРСТХ"
 _LAT = "ABEIKMHOPCTX"
 TO_LAT = str.maketrans(_CYR + _CYR.lower(), _LAT + _LAT.lower())
 TO_CYR = str.maketrans(_LAT + _LAT.lower(), _CYR + _CYR.lower())
+
+# «1042/03»: № замовлення й рейсу в ньому — стара нумерація ТТН, і досі зручна для пошуку (хвиля 5)
+ORDER_REF = re.compile(r"(\d+)/(\d+)")
 
 ROLES = (access.CUSTOMER, access.CARRIER, access.SHIPPER, access.CONSIGNEE)
 
@@ -99,7 +104,7 @@ def filter_trips(qs: QuerySet, params, user=None, *, with_status: bool = True) -
         qs = qs.filter(Trip.consignee_q(ids)) if r == access.CONSIGNEE else qs.filter(**{TRIP_ROLE_FIELD[r]: ids})
     for w in words(params):
         q = (
-            Q(ttn_number__icontains=w)
+            Q(ttn_number__icontains=w) | Q(platform_code__icontains=w)  # хвиля 5: і за кодом платформи
             | _any_plate(["tractor__plate", "trailer__plate"], w)
             | Q(driver__last_name__icontains=w) | Q(driver__first_name__icontains=w)
             | Q(allocation__order__cargo_name__icontains=w)
@@ -107,6 +112,8 @@ def filter_trips(qs: QuerySet, params, user=None, *, with_status: bool = True) -
         )
         if w.isdigit():
             q |= Q(allocation__order__number=int(w))
+        if m := ORDER_REF.fullmatch(w):  # «1042/03» — № замовлення й рейсу в ньому (стара нумерація ТТН)
+            q |= Q(allocation__order__number=int(m[1]), seq=int(m[2]))
         qs = qs.filter(q)
     return qs
 

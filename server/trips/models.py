@@ -6,19 +6,68 @@
 завантаження вони «заморожуються» в ttn_data, щоб документ більше не змінювався.
 """
 
+import base64
 import os
+import secrets
 from datetime import timedelta
 from decimal import Decimal
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
-from django.db import models
+from django.db import models, transaction
 from django.db.models import Sum
 from django.utils import timezone
 
 from fleet.models import Driver, Tractor, Trailer
-from orders.models import Allocation, num
+from orders.models import Allocation, VatRate, num
+
+
+def new_platform_code() -> str:
+    """Код платформи для ТТН: «SHL-» + 8 знаків base32 (40 випадкових біт), напр. SHL-K7Q2-MX4D."""
+    while True:
+        raw = base64.b32encode(secrets.token_bytes(5)).decode()
+        code = f"SHL-{raw[:4]}-{raw[4:]}"
+        if not Trip.objects.filter(platform_code=code).exists():
+            return code
+
+
+class TtnCounter(models.Model):
+    """Лічильник ТТН вантажовідправника на рік (хвиля 5). Рядок блокується до кінця транзакції створення
+    рейсу: два рейси одночасно не отримають один номер, а відкат не лишає пропуску."""
+
+    company = models.ForeignKey("companies.Company", on_delete=models.CASCADE, related_name="ttn_counters",
+                                verbose_name="вантажовідправник")
+    year = models.PositiveSmallIntegerField("рік")
+    last = models.PositiveIntegerField("останній виданий номер", default=0)
+
+    class Meta:
+        verbose_name = "лічильник ТТН"
+        verbose_name_plural = "лічильники ТТН"
+        constraints = [models.UniqueConstraint(fields=["company", "year"], name="ttn_counter_company_year")]
+
+    def __str__(self):
+        return f"{self.company}: {self.year} — {self.last}"
+
+
+def next_ttn_number(shipper, year: int) -> str:
+    """Наступний № ТТН у серії відправника: «<префікс>-<рік>-<6 цифр>». Викликати в транзакції, що зберігає рейс.
+    Початковий номер (Company.ttn_start_number) діє, якщо більший за останній виданий цього року."""
+    from companies.models import Company
+
+    with transaction.atomic():
+        TtnCounter.objects.get_or_create(company_id=shipper.pk, year=year)
+        counter = TtnCounter.objects.select_for_update().get(company_id=shipper.pk, year=year)
+        company = Company.objects.get(pk=shipper.pk)  # свіжі префікс і початковий номер
+        prefix = company.ttn_series_prefix()
+        counter.last = max(counter.last + 1, company.ttn_start_number)
+        number = f"{prefix}-{year}-{counter.last:06d}"
+        # префікс могла мати інша компанія раніше — номер не повторюємо
+        while Trip.objects.filter(ttn_number=number).exists():
+            counter.last += 1
+            number = f"{prefix}-{year}-{counter.last:06d}"
+        counter.save(update_fields=["last"])
+        return number
 
 
 class Trip(models.Model):
@@ -38,7 +87,11 @@ class Trip(models.Model):
         Allocation, on_delete=models.PROTECT, related_name="trips_set", verbose_name="частина замовлення",
     )
     seq = models.PositiveSmallIntegerField("№ рейсу в замовленні", editable=False)
+    # № ТТН у серії вантажовідправника на рік: «ПКХП-2027-000123» (хвиля 5, next_ttn_number). Рейси, створені
+    # раніше, зберігають старий номер «1042/03» (№ замовлення / № рейсу в ньому).
     ttn_number = models.CharField("№ ТТН", max_length=30, unique=True, editable=False)
+    # Внутрішній код платформи (хвиля 5): унікальний на всю платформу, для пошуку й майбутнього QR у ТТН.
+    platform_code = models.CharField("код платформи", max_length=16, unique=True, editable=False)
     date = models.DateField("дата завантаження")
     status = models.CharField("статус", max_length=12, choices=Status.choices, default=Status.PLANNED)
 
@@ -191,12 +244,28 @@ class Trip(models.Model):
         return self.loaded_t - self.unloaded_t
 
     def save(self, *args, **kwargs):
-        if not self.seq:
-            order = self.allocation.order
-            last = Trip.objects.filter(allocation__order=order).aggregate(m=models.Max("seq"))["m"] or 0
-            self.seq = last + 1
-            self.ttn_number = f"{order.number}/{self.seq:02d}"
-        super().save(*args, **kwargs)
+        if self.seq and self.platform_code:
+            super().save(*args, **kwargs)
+            return
+        # Новий рейс: № у замовленні, № ТТН у серії відправника й код платформи — в одній транзакції з
+        # блокуванням замовлення й лічильника (хвиля 5): без однакових номерів і без пропусків при відкаті.
+        with transaction.atomic():
+            if not self.seq:
+                from orders.models import Order
+
+                order = Order.objects.select_for_update().select_related("shipper").get(pk=self.allocation.order_id)
+                last = Trip.objects.filter(allocation__order=order).aggregate(m=models.Max("seq"))["m"] or 0
+                self.seq = last + 1
+                if not self.ttn_number:
+                    self.ttn_number = next_ttn_number(order.shipper, self.date.year)
+            if not self.platform_code:
+                self.platform_code = new_platform_code()
+            super().save(*args, **kwargs)
+
+    @property
+    def order_ref(self) -> str:
+        """№ рейсу в замовленні, як було в старій нумерації ТТН: «1042/03»."""
+        return f"{self.order.number}/{self.seq:02d}"
 
     def fill_from_fleet(self):
         """Причіп і водій беруться з прив'язок тягача на дату рейсу."""
@@ -290,6 +359,9 @@ class Trip(models.Model):
         def company(x):
             return {"name": str(x), "code": x.code, "address": x.legal_address}
 
+        vat_rate = o.ttn_vat_rate
+        price = self.allocation.cargo_price_per_t if self.allocation_id else o.cargo_price_per_t
+
         return {
             "number": self.ttn_number,
             "date": self.date.isoformat(),
@@ -311,13 +383,17 @@ class Trip(models.Model):
                 "name": o.cargo_name,
                 "unit": "т",
                 "quantity": num(self.loaded_t or self.planned_t),
-                "price_per_t": num(o.cargo_price_per_t) if o.cargo_price_per_t else "",
-                "sum": num((self.loaded_t or self.planned_t) * o.cargo_price_per_t) if o.cargo_price_per_t else "",
+                # ціна вантажу — з погодженої редакції договору-заявки (інакше з замовлення)
+                "price_per_t": num(price) if price else "",
+                "sum": num((self.loaded_t or self.planned_t) * price) if price else "",
                 "packaging": o.packaging,
                 "accompanying_docs": o.accompanying_docs,
-                # форма № 1-ТН: ціна без ПДВ і сума ПДВ рахуються зі ставки (CARGO_VAT_PERCENT); температура —
-                # для вантажів із температурним режимом. У зафіксованих раніше ТТН цих ключів немає.
-                "vat_percent": num(Decimal(str(getattr(settings, "CARGO_VAT_PERCENT", 20)))),
+                # форма № 1-ТН: ціна без ПДВ і сума ПДВ рахуються зі ставки замовлення (хвиля 5): з довідника
+                # вантажів, змінює замовник; відправник — не платник ПДВ → «без ПДВ» (vat_rate="none",
+                # vat_percent порожній). Температура — для вантажів із температурним режимом.
+                # У зафіксованих раніше ТТН цих ключів немає (форма бере 20 %).
+                "vat_rate": vat_rate,
+                "vat_percent": "" if vat_rate == VatRate.NONE else vat_rate,
                 "temperature": o.temperature,
             },
         }

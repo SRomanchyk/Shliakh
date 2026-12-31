@@ -25,8 +25,8 @@ class ReviewTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         call_command("load_demo_trips", stdout=io.StringIO())
-        cls.trip = Trip.objects.select_related("allocation__order").get(ttn_number="1042/01")
-        cls.moving = Trip.objects.get(ttn_number="1042/09")
+        cls.trip = Trip.objects.select_related("allocation__order").get(allocation__order__number=1042, seq=1)
+        cls.moving = Trip.objects.get(allocation__order__number=1042, seq=9)
         cls.pt = Company.objects.get(code="99000108")
 
     def login(self, email):
@@ -89,7 +89,7 @@ class ReviewTests(TestCase):
     def test_rating_average_and_visibility(self):
         self.login(AGRO)
         self.post(self.trip, 5)
-        self.post(Trip.objects.get(ttn_number="1042/02"), 4)
+        self.post(Trip.objects.get(allocation__order__number=1042, seq=2), 4)
         self.assertEqual({k: v for k, v in carrier_rating(self.pt.id).items() if k != "criteria"}, {"average": 4.5, "count": 2})
         url = reverse("api:carrier-reviews", args=[self.pt.id])
         r = self.client.get(url).json()  # замовник, з яким перевізник має договір
@@ -159,7 +159,7 @@ class ReviewTests(TestCase):
         # замовник, який залишив відгук, отримує сповіщення; сам перевізник — ні
         note = Notification.objects.get(kind=Notification.Kind.REVIEW_REPLIED)
         self.assertEqual(note.user.email, AGRO)
-        self.assertIn("1042/01", note.text)
+        self.assertIn(Trip.objects.get(allocation__order__number=1042, seq=1).ttn_number, note.text)
         # вдруге — ні
         r = self.reply(review, "Ще раз")
         self.assertEqual(r.status_code, 400)

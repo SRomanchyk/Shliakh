@@ -78,10 +78,10 @@ class IdleTripTests(TestCase):
     def setUpTestData(cls):
         call_command("load_demo_trips", stdout=io.StringIO())
         trips = Trip.objects.select_related("allocation__order")
-        cls.plain = trips.get(ttn_number="1042/01")
-        cls.loading = trips.get(ttn_number="1042/02")
-        cls.unloading = trips.get(ttn_number="1042/04")
-        cls.live = trips.get(ttn_number="1042/09")
+        cls.plain = trips.get(allocation__order__number=1042, seq=1)
+        cls.loading = trips.get(allocation__order__number=1042, seq=2)
+        cls.unloading = trips.get(allocation__order__number=1042, seq=4)
+        cls.live = trips.get(allocation__order__number=1042, seq=9)
 
     def login(self, email):
         self.client.force_login(get_user_model().objects.get(email=email))
@@ -263,7 +263,8 @@ class IdleTripTests(TestCase):
         for col in ("Простій понад норму на завантаженні, год", "Простій понад норму на вивантаженні, год",
                     "Простій на завантаженні, грн", "Простій на вивантаженні, грн", "Простій разом, грн"):
             self.assertIn(col, header)
-        row = next(line.split(";") for line in text.splitlines() if line.startswith("1042/04;"))
+        ttn = Trip.objects.get(allocation__order__number=1042, seq=4).ttn_number
+        row = next(line.split(";") for line in text.splitlines() if line.startswith(ttn + ";"))
         self.assertEqual(row[header.index("Простій понад норму на вивантаженні, год")], "1,5")
         self.assertEqual(row[header.index("Простій на вивантаженні, грн")], "525,00")
 

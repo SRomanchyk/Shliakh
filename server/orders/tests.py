@@ -125,6 +125,23 @@ class OrderFlowTests(TestCase):
         self.assertEqual(order.status, Order.Status.IN_PROGRESS)
 
 
+    # --- ставка ПДВ вантажу (хвиля 5) ---
+    def test_vat_rate_from_cargo_catalog(self):
+        self.assertEqual(CargoType.objects.get(name="Кукурудза").vat_rate, "14")
+        self.assertEqual(CargoType.objects.get(name="Борошно").vat_rate, "20")
+        o = self.make_order()
+        self.assertEqual(o.vat_rate, "14")  # підставилась із довідника
+        self.assertEqual(self.make_order(vat_rate="20").vat_rate, "20")  # замовник змінив
+
+    def test_ttn_vat_without_payer_shipper(self):
+        shipper = self.lp.company
+        Company.objects.filter(pk=shipper.pk).update(is_vat_payer=True, vat_number="123456789012")
+        o = self.make_order()
+        self.assertEqual(Order.objects.get(pk=o.pk).ttn_vat_rate, "14")
+        Company.objects.filter(pk=shipper.pk).update(is_vat_payer=False, vat_number="")
+        self.assertEqual(Order.objects.get(pk=o.pk).ttn_vat_rate, "none")
+
+
 class DemoOrdersTests(TestCase):
     def test_demo_orders_and_admin(self):
         out = StringIO()

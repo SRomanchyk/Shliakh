@@ -384,6 +384,8 @@ class OrderListSerializer(serializers.ModelSerializer):
     # компенсації (задача 2.7)
     loss_norm_percent = serializers.DecimalField(max_digits=5, decimal_places=3, read_only=True)
     freight_weight_display = serializers.CharField(source="get_freight_weight_display", read_only=True)
+    vat_rate_display = serializers.CharField(source="get_vat_rate_display", read_only=True)
+    ttn_vat_rate = serializers.CharField(read_only=True)  # з урахуванням «відправник — не платник ПДВ»
 
     def _sees_idle_rate(self, obj) -> bool:
         # Ставки простою — умова угоди між замовником і перевізником; відправник і одержувач бачать
@@ -438,6 +440,8 @@ class OrderListSerializer(serializers.ModelSerializer):
             "freight_weight_display",
             # години вікна завантаження (хвиля 4)
             "loading_time_from", "loading_time_to", "loading_window_display",
+            # ставка ПДВ вантажу (хвиля 5)
+            "vat_rate", "vat_rate_display", "ttn_vat_rate",
         ]
 
 
@@ -691,6 +695,7 @@ class TripListSerializer(serializers.ModelSerializer):
             "arrived_loading_at", "departed_loading_at", "arrived_unloading_at", "delivered_at",
             "position", "eta", "disputes_open", "incident", "pending_changes",
             "own_fleet",  # власний транспорт: без договору, рахунків і плати платформи
+            "platform_code",  # хвиля 5: внутрішній код платформи для пошуку й QR
         ]
 
 

@@ -113,7 +113,11 @@ export type Order = {
   progress: Progress;
   my_roles: Role[];
   carriers: string[];
-} & IdleTerms & Insurance & CompensationTerms & LoadingHours;
+} & IdleTerms & Insurance & CompensationTerms & LoadingHours & OrderVat;
+
+/** Хвиля 5: ставка ПДВ вантажу в замовленні ("20", "14", "7", "0", "none" — без ПДВ); ttn_vat_rate — що піде в ТТН
+ *  (відправник — не платник ПДВ → "none"). */
+export type OrderVat = { vat_rate: string; vat_rate_display: string; ttn_vat_rate: string };
 
 /** Хвиля 4: години вікна завантаження («з 08:00 до 14:00»); null — у години роботи точки.
  *  loading_window_display — період і години одним рядком. */
@@ -263,6 +267,8 @@ export type Trip = {
   pending_changes?: number;
   /** власний транспорт замовника: без договору, рахунків і плати платформи */
   own_fleet?: boolean;
+  /** Хвиля 5: внутрішній код платформи (SHL-XXXX-XXXX) — для пошуку й майбутнього QR у ТТН. */
+  platform_code?: string;
 };
 
 export type TripEvent = {
@@ -303,6 +309,8 @@ export type Ttn = {
     accompanying_docs: string;
     /** Ставка ПДВ вантажу, % (для ціни без ПДВ у формі № 1-ТН); у зафіксованих раніше ТТН немає. */
     vat_percent?: string;
+    /** Хвиля 5: ставка ПДВ ("20", "14", "7", "0" або "none" — без ПДВ); у зафіксованих раніше ТТН немає. */
+    vat_rate?: string;
     temperature?: string;
   };
 };
@@ -1320,4 +1328,49 @@ export type SiteAnalytics = {
     heatmap: { weekday: number; hour: number; cars: number }[];
     carriers: { carrier_id: number; carrier: string; trips: number; with_diff: number; diff_t: number; percent: N }[];
   };
+};
+
+// --- ТТН: серія номерів відправника й реєстр ТТН (хвиля 5) ---
+
+/** Серія ТТН вантажовідправника: «<префікс>-<рік>-<6 цифр>». prefix порожній — підбирається з назви (suggested_prefix). */
+export type TtnSeries = {
+  company: number;
+  is_shipper: boolean;
+  prefix: string;
+  suggested_prefix: string;
+  start_number: number;
+  year: number;
+  last_issued: number;
+  next_number: string;
+  can_edit: boolean;
+};
+
+/** Рядок реєстру ТТН (GET /api/ttn/). Лише ТТН, де моя компанія — замовник, перевізник, відправник чи одержувач. */
+export type TtnRow = {
+  id: number;
+  ttn_number: string;
+  platform_code: string;
+  date: string;
+  status: string;
+  status_display: string;
+  order: { id: number; number: number };
+  /** № замовлення / № рейсу в ньому, напр. «1042/03». */
+  order_ref: string;
+  customer: CompanyBrief;
+  carrier: CompanyBrief;
+  shipper: CompanyBrief;
+  consignee: CompanyBrief;
+  tractor: string;
+  trailer: string;
+  driver: string;
+  cargo: string;
+  cargo_type: string;
+  loaded_t: number | null;
+  unloaded_t: number | null;
+  shortage_t: number | null;
+  /** Підписи е-ТТН (імітація Вчасно): коли підписали відправник, водій, одержувач. */
+  signatures: { shipper: string | null; driver: string | null; consignee: string | null };
+  sign_state: "unsigned" | "partial" | "signed";
+  sign_state_display: string;
+  my_roles: Role[];
 };

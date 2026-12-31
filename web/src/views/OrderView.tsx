@@ -185,6 +185,7 @@ export default function OrderView() {
               <Field label="Вантажоодержувач">{o.consignee.title}</Field>
               <Field label="Вид вантажу">{o.cargo_type}</Field>
               <Field label="Ціна вантажу">{o.cargo_price_per_t ? `${fmtUah(o.cargo_price_per_t)} за т` : ""}</Field>
+              <Field label="Ставка ПДВ вантажу">{o.ttn_vat_rate === "none" && o.vat_rate !== "none" ? "без ПДВ (відправник — не платник ПДВ)" : o.vat_rate_display}</Field>
               {/* компенсації (задача 2.7) */}
               <Field label="Норма убутку">
                 {`${String(o.loss_norm_percent).replace(".", ",")} %${o.natural_loss_percent == null ? " (з довідника)" : ""}`}

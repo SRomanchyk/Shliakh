@@ -14,7 +14,7 @@ from django.db import transaction
 from trips import compensation, services
 from trips.models import Dispute, Trip
 
-TTN = "1042/03"
+TTN = "1042/03"  # № замовлення / № рейсу в ньому (№ ТТН тепер у серії відправника, хвиля 5)
 
 
 class Command(BaseCommand):
@@ -22,7 +22,9 @@ class Command(BaseCommand):
 
     @transaction.atomic
     def handle(self, *args, **options):
-        trip = Trip.objects.filter(ttn_number=TTN, status=Trip.Status.DELIVERED).select_related(
+        trip = Trip.objects.filter(
+            allocation__order__number=1042, seq=3, status=Trip.Status.DELIVERED,
+        ).select_related(
             "allocation__order__customer", "allocation__carrier").first()
         if trip is None:
             self.stdout.write(f"Рейсу {TTN} немає — спершу load_demo_trips.")

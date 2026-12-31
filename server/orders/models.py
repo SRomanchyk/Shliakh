@@ -11,7 +11,7 @@ from decimal import Decimal
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
-from django.db import models
+from django.db import models, transaction
 from django.db.models import Max, Q, Sum
 from django.utils import timezone
 
@@ -23,6 +23,42 @@ from points.models import Point
 def num(value) -> str:
     """Число без зайвих нулів: 300.00 → 300, 25.50 → 25.5."""
     return f"{Decimal(value).normalize():f}" if value is not None else ""
+
+
+class Counter(models.Model):
+    """Лічильник номерів без гонок (хвиля 5): рядок блокується (select_for_update) до кінця транзакції,
+    тож паралельні запити чекають один на одного; відкат транзакції відкочує й лічильник — номери без пропусків."""
+
+    key = models.CharField("лічильник", max_length=40, unique=True)
+    value = models.PositiveBigIntegerField("останній номер", default=0)
+
+    class Meta:
+        verbose_name = "лічильник номерів"
+        verbose_name_plural = "лічильники номерів"
+
+    def __str__(self):
+        return f"{self.key}: {self.value}"
+
+    @classmethod
+    def next(cls, key: str, floor: int = 1) -> int:
+        """Наступний номер, не менший за floor. Викликати в транзакції, що зберігає документ із цим номером."""
+        with transaction.atomic():
+            cls.objects.get_or_create(key=key)
+            counter = cls.objects.select_for_update().get(key=key)
+            counter.value = max(counter.value + 1, floor)
+            counter.save(update_fields=["value"])
+            return counter.value
+
+
+class VatRate(models.TextChoices):
+    """Ставка ПДВ вантажу (рішення 30.12.2026, хвиля 5): для граф ТТН «ціна без ПДВ», «у т.ч. ПДВ».
+    Зернові й олійні — 14 %, продукти — 20 %. Точний перелік звірити з бухгалтером."""
+
+    R20 = "20", "20 %"
+    R14 = "14", "14 %"
+    R7 = "7", "7 %"
+    R0 = "0", "0 %"
+    NONE = "none", "без ПДВ"
 
 
 class CargoType(models.Model):
@@ -44,6 +80,9 @@ class CargoType(models.Model):
         "ціна вантажу обов'язкова", default=False,
         help_text="Без ціни вантажу замовлення не опублікувати: потрібна для компенсації недостачі",
     )
+    # Ставка ПДВ за замовчуванням для нових замовлень (хвиля 5); замовник може змінити в замовленні.
+    vat_rate = models.CharField("ставка ПДВ за замовчуванням", max_length=4, choices=VatRate.choices,
+                                default=VatRate.R20)
 
     class Meta:
         verbose_name = "вид вантажу"
@@ -101,6 +140,10 @@ class Order(models.Model):
         "ціна вантажу за т з ПДВ, грн", max_digits=10, decimal_places=2, null=True, blank=True,
         help_text="Потрібна для ТТН і страхування",
     )
+    # Ставка ПДВ вантажу (хвиля 5): порожньо при створенні — підставляється з довідника вантажів.
+    # Відправник — не платник ПДВ → у ТТН «без ПДВ» незалежно від ставки (див. ttn_vat_rate).
+    vat_rate = models.CharField("ставка ПДВ вантажу", max_length=4, choices=VatRate.choices, blank=True,
+                                help_text="Порожньо — ставка з довідника вантажів")
     packaging = models.CharField("пакування", max_length=100, default="Навалом")
     accompanying_docs = models.CharField("супровідні документи", max_length=300, blank=True)
 
@@ -227,10 +270,28 @@ class Order(models.Model):
         return f"№{self.number} {self.cargo_name}, {num(self.total_t)} т"
 
     def save(self, *args, **kwargs):
-        if not self.number:
-            last = Order.objects.aggregate(m=Max("number"))["m"] or 1000
-            self.number = last + 1
-        super().save(*args, **kwargs)
+        if not self.vat_rate and self.cargo_type_id:
+            self.vat_rate = self.cargo_type.vat_rate  # ставка ПДВ з довідника вантажів (хвиля 5)
+        if self.number:
+            super().save(*args, **kwargs)
+            return
+        # Номер — з лічильника під блокуванням (хвиля 5): два замовлення одночасно не отримають один номер,
+        # а відкат збереження відкочує й лічильник (без пропусків). Не менше за наявний максимум — демо-замовлення
+        # мають задані номери.
+        with transaction.atomic():
+            floor = (Order.objects.aggregate(m=Max("number"))["m"] or 1000) + 1
+            self.number = Counter.next("order", floor)
+            super().save(*args, **kwargs)
+
+    @property
+    def ttn_vat_rate(self) -> str:
+        """Ставка ПДВ для ТТН: «none», якщо відправник — не платник ПДВ; інакше ставка замовлення
+        (порожня — з довідника вантажів, а без нього 20 %)."""
+        if self.shipper_id and not self.shipper.is_vat_payer:
+            return VatRate.NONE
+        if self.vat_rate:
+            return self.vat_rate
+        return self.cargo_type.vat_rate if self.cargo_type_id else VatRate.R20
 
     def clean(self):
         super().clean()

@@ -531,3 +531,8 @@ report = ReportView.as_view()
 from .analytics import analytics_report  # noqa: E402
 
 REPORTS["analytics"] = analytics_report
+
+# реєстр ТТН (хвиля 5): ті самі рядки й фільтри, що на сторінці «Реєстр ТТН» (api/ttn_views.py)
+from .ttn_views import ttn_report  # noqa: E402
+
+REPORTS["ttn"] = ttn_report

@@ -133,7 +133,7 @@ class PushBase(TestCase):
     @classmethod
     def setUpTestData(cls):
         call_command("load_demo_trips", stdout=io.StringIO())
-        cls.trip = Trip.objects.get(ttn_number="1042/10")  # Зерно-Логістик, заплановано
+        cls.trip = Trip.objects.get(allocation__order__number=1042, seq=10)  # Зерно-Логістик, заплановано
         cls.driver = cls.trip.driver
         cls.zl = Membership.objects.get(user__email="dispatch@zernolog.example")
 

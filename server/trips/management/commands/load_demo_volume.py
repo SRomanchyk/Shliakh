@@ -26,7 +26,7 @@ from billing.models import TripPayment
 from fleet.models import Driver, Tractor, Trailer
 from orders.models import Allocation, Order
 from tracking.models import Position
-from trips.models import Trip
+from trips.models import Trip, new_platform_code, next_ttn_number
 
 S = Trip.Status
 PER_ORDER = 30
@@ -101,7 +101,9 @@ class Command(BaseCommand):
                 day = start + datetime.timedelta(days=i % 40)
                 load_at = timezone.make_aware(datetime.datetime.combine(day, datetime.time(7, rnd.randint(0, 59))))
                 t = Trip(
-                    allocation=allocation, seq=i + 1, ttn_number=f"{order.number}/{i + 1:02d}", date=day,
+                    allocation=allocation, seq=i + 1, date=day,
+                    # bulk_create не викликає save(): № ТТН у серії відправника й код платформи — тут (хвиля 5)
+                    ttn_number=next_ttn_number(order.shipper, day.year), platform_code=new_platform_code(),
                     status=status, tractor=tractors[(k + i) % len(tractors)],
                     trailer=trailers[(k + i) % len(trailers)], driver=drivers[(k + i) % len(drivers)],
                     planned_t=template.trip_t,

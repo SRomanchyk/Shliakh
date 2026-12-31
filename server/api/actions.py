@@ -27,7 +27,7 @@ from notifications import driver as driver_push  # push водію
 from market import services as market_services
 from notifications import events as notify
 from orders import services as order_services
-from orders.models import Allocation, CargoType, Offer, Order
+from orders.models import Allocation, CargoType, Offer, Order, VatRate
 from points.models import Point, PointLink
 from points.routes import road_route
 from queues import alerts as queue_alerts, services as queue_services  # черга (хвиля 2)
@@ -76,7 +76,8 @@ def catalog(request):
     активні значення. Відправники й одержувачі — окремо (`catalog_parties`), лише для акредитованих."""
     return Response({
         "cargo_types": [
-            {"id": c.id, "name": c.name, "needs_temperature": c.needs_temperature, "default_body": c.default_body}
+            {"id": c.id, "name": c.name, "needs_temperature": c.needs_temperature, "default_body": c.default_body,
+             "vat_rate": c.vat_rate}
             for c in CargoType.objects.order_by("name")
         ],
         "bodies": [{"value": c, "label": n} for c, n, active in catalog_entries(BodyType) if active],
@@ -84,6 +85,7 @@ def catalog(request):
             {"value": c, "label": n} for c, n, active in catalog_entries(LicenseCategory) if active
         ],
         "rate_units": [{"value": v, "label": l} for v, l in Order.RateUnit.choices],
+        "vat_rates": [{"value": v, "label": l} for v, l in VatRate.choices],  # хвиля 5
     })
 
 
@@ -163,6 +165,8 @@ ORDER_FIELDS = [
     "loading_point_note", "unloading_point_note",
     # компенсації недовозу (задача 2.7, ПС-11, ПС-14)
     "natural_loss_percent", "scale_tolerance_percent", "freight_weight",
+    # ставка ПДВ вантажу (хвиля 5); порожньо — з довідника вантажів
+    "vat_rate",
 ]
 ORDER_FKS = ["shipper", "consignee", "loading_point", "unloading_point", "cargo_type"]
 

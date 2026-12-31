@@ -48,10 +48,10 @@ class DisputeTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         call_command("load_demo_trips", stdout=io.StringIO())
-        cls.in_transit = Trip.objects.get(ttn_number="1042/07")
-        cls.delivered = Trip.objects.get(ttn_number="1042/01")
-        cls.loading = Trip.objects.get(ttn_number="1042/09")
-        cls.planned = Trip.objects.get(ttn_number="1042/10")
+        cls.in_transit = Trip.objects.get(allocation__order__number=1042, seq=7)
+        cls.delivered = Trip.objects.get(allocation__order__number=1042, seq=1)
+        cls.loading = Trip.objects.get(allocation__order__number=1042, seq=9)
+        cls.planned = Trip.objects.get(allocation__order__number=1042, seq=10)
         cls.operator = get_user_model().objects.create_superuser(email="operator@shliakh.example", password="x")
 
     @classmethod
@@ -339,11 +339,11 @@ class DisputeTests(TestCase):
         self.open(self.delivered)
         self.client.force_login(self.operator)
         # чекає відповіді сторони — у черзі оператора за замовчуванням не видно
-        self.assertNotContains(self.client.get(reverse("admin:trips_dispute_changelist")), "1042/01")
+        self.assertNotContains(self.client.get(reverse("admin:trips_dispute_changelist")), Trip.objects.get(allocation__order__number=1042, seq=1).ttn_number)
         r = self.client.get(reverse("admin:trips_dispute_changelist") + "?state=active")
-        self.assertContains(r, "1042/01")
+        self.assertContains(r, Trip.objects.get(allocation__order__number=1042, seq=1).ttn_number)
         Dispute.objects.update(state=D.ESCALATED)
-        self.assertContains(self.client.get(reverse("admin:trips_dispute_changelist")), "1042/01")
+        self.assertContains(self.client.get(reverse("admin:trips_dispute_changelist")), Trip.objects.get(allocation__order__number=1042, seq=1).ttn_number)
         d = Dispute.objects.get()
         r = self.client.get(reverse("admin:trips_dispute_change", args=[d.pk]))
         self.assertContains(r, "недостача")
@@ -446,7 +446,7 @@ class DisputeTests(TestCase):
         self.open(self.in_transit)
         self.login(AGRO)
         r = self.client.get(reverse("api:trip-list") + "?dispute=1&limit=50").json()
-        self.assertEqual([t["ttn_number"] for t in r["results"]], ["1042/07"])
+        self.assertEqual([t["ttn_number"] for t in r["results"]], [Trip.objects.get(allocation__order__number=1042, seq=7).ttn_number])
         self.assertEqual(r["flag_counts"]["dispute"], 1)
         self.assertEqual(r["results"][0]["disputes_open"], 1)
         r = self.client.get(reverse("api:trip-list") + "?limit=50").json()
@@ -465,7 +465,7 @@ class IncidentAndAlertTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         call_command("load_demo_trips", stdout=io.StringIO())
-        cls.trip = Trip.objects.get(ttn_number="1042/07")  # у дорозі, перевізник ПТ
+        cls.trip = Trip.objects.get(allocation__order__number=1042, seq=7)  # у дорозі, перевізник ПТ
 
     def login(self, email):
         self.client.force_login(get_user_model().objects.get(email=email))
@@ -517,7 +517,7 @@ class IncidentAndAlertTests(TestCase):
         self.assertIsNone(Trip.objects.get(pk=self.trip.pk).incident_since)
 
     def test_air_alert_marked_in_idle(self):
-        trip = Trip.objects.get(ttn_number="1042/09")  # на завантаженні
+        trip = Trip.objects.get(allocation__order__number=1042, seq=9)  # на завантаженні
         self.login(ZL)
         token = self.client.post(reverse("api:driver-invite", args=[trip.driver_id])).json()["path"][3:]
         self.client.logout()
@@ -543,17 +543,17 @@ class DisputeMigrationRuleTests(TestCase):
     def test_status_restored_by_steps(self):
         mig = importlib.import_module("trips.migrations.0009_disputes_flag_data")
         expected = {}
-        for ttn in ("1042/01", "1042/07", "1042/09"):
-            t = Trip.objects.get(ttn_number=ttn)
-            expected[ttn] = t.status
+        for seq in (1, 7, 9):
+            t = Trip.objects.get(allocation__order__number=1042, seq=seq)
+            expected[seq] = t.status
             Trip.objects.filter(pk=t.pk).update(status="dispute")
-        t = Trip.objects.get(ttn_number="1042/07")
+        t = Trip.objects.get(allocation__order__number=1042, seq=7)
         Dispute.objects.create(trip=t, opened_company=t.order.customer, opened_role="customer", reason="delay",
                                description="Старий спір", state="open")
         TripEvent.objects.create(trip=t, kind="status", status="dispute", at=timezone.now(), note="Відкрито спір")
         mig.forwards(django_apps, None)
-        for ttn, status in expected.items():
-            self.assertEqual(Trip.objects.get(ttn_number=ttn).status, status, ttn)
+        for seq, status in expected.items():
+            self.assertEqual(Trip.objects.get(allocation__order__number=1042, seq=seq).status, status, seq)
         d = Dispute.objects.get()
         self.assertEqual((d.reason, d.state), ("idle", "escalated"))
         self.assertEqual(Trip.objects.get(pk=t.pk).open_disputes, 1)

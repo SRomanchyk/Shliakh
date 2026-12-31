@@ -1,4 +1,5 @@
 import hashlib
+import re
 import secrets
 from datetime import timedelta
 
@@ -7,7 +8,7 @@ from django.db import models
 from django.utils import timezone
 from django.db.models import Q
 
-from .validators import validate_company_code, validate_scan, validate_ua_iban, validate_vat_number
+from .validators import validate_company_code, validate_scan, validate_ttn_prefix, validate_ua_iban, validate_vat_number
 
 
 class Company(models.Model):
@@ -45,6 +46,18 @@ class Company(models.Model):
     email = models.EmailField("e-mail", blank=True)
     iban = models.CharField("рахунок IBAN", max_length=29, blank=True, validators=[validate_ua_iban])
     bank_name = models.CharField("банк", max_length=200, blank=True)
+    # Серія ТТН вантажовідправника (рішення 30.12.2026, хвиля 5): номер «<префікс>-<рік>-<6 цифр>»,
+    # напр. ПКХП-2027-000123. Префікс і початковий номер змінює адміністратор компанії; порожній префікс
+    # заповнюється з назви при першій ТТН (ttn_series_prefix). Лічильник — trips.TtnCounter.
+    ttn_prefix = models.CharField(
+        "префікс серії ТТН", max_length=10, blank=True, validators=[validate_ttn_prefix],
+        help_text="Великі літери й цифри, напр. «ПКХП». Порожньо — з назви компанії",
+    )
+    ttn_start_number = models.PositiveIntegerField(
+        "початковий номер ТТН", default=1,
+        help_text="З якого номера почати серію (напр. продовжити паперову нумерацію). Діє, якщо більший за "
+                  "останній виданий номер року",
+    )
 
     is_customer = models.BooleanField("замовник", default=False)
     is_carrier = models.BooleanField("перевізник", default=False)
@@ -75,12 +88,38 @@ class Company(models.Model):
                 name="company_has_role",
                 violation_error_message="Позначте хоча б одну роль компанії.",
             ),
+            # номер ТТН унікальний на платформі — тож і префікс серії (хвиля 5)
+            models.UniqueConstraint(
+                fields=["ttn_prefix"], condition=~Q(ttn_prefix=""), name="company_ttn_prefix_unique",
+                violation_error_message="Такий префікс серії ТТН уже має інша компанія. Оберіть інший.",
+            ),
         ]
 
     def __str__(self):
         if self.legal_form == self.LegalForm.FOP:
             return f"ФОП {self.name}"
         return f"{self.legal_form} «{self.name}»"
+
+    def suggest_ttn_prefix(self) -> str:
+        """Префікс серії ТТН за замовчуванням: перші літери слів назви, абревіатури — повністю
+        («Придніпровський КХП» → ПКХП, «Нива Полтавщини» → НП). Зайнятий — з цифрами коду ЄДРПОУ."""
+        words = [w for w in re.split(r"[\s\-–—«»\"'’.,()]+", self.name or "") if w]
+        base = "".join(w if (len(w) > 1 and w.isupper()) else w[0].upper() for w in words)
+        base = re.sub(r"[^A-ZА-ЯІЇЄҐ0-9]", "", base)[:6] or "ТТН"
+        taken = Company.objects.exclude(pk=self.pk).exclude(ttn_prefix="")
+        for candidate in (base, *(base + (self.code or "")[-n:] for n in (2, 3, 4, 6, 8))):
+            candidate = candidate[:10]
+            if not taken.filter(ttn_prefix=candidate).exists():
+                return candidate
+        return (base[:2] + (self.code or ""))[:10]
+
+    def ttn_series_prefix(self) -> str:
+        """Префікс серії ТТН; порожній — підбирається з назви й зберігається (один раз)."""
+        if not self.ttn_prefix:
+            self.ttn_prefix = self.suggest_ttn_prefix()
+            Company.objects.filter(pk=self.pk, ttn_prefix="").update(ttn_prefix=self.ttn_prefix)
+            self.refresh_from_db(fields=["ttn_prefix"])
+        return self.ttn_prefix
 
     @property
     def is_blocked(self) -> bool:

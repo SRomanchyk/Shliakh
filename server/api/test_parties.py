@@ -39,9 +39,9 @@ class PartiesTestBase(TestCase):
     @classmethod
     def setUpTestData(cls):
         call_command("load_demo_trips", stdout=io.StringIO())
-        cls.planned = Trip.objects.get(ttn_number="1042/10")
-        cls.loading = Trip.objects.get(ttn_number="1042/09")
-        cls.in_transit = Trip.objects.get(ttn_number="1042/07")
+        cls.planned = Trip.objects.get(allocation__order__number=1042, seq=10)
+        cls.loading = Trip.objects.get(allocation__order__number=1042, seq=9)
+        cls.in_transit = Trip.objects.get(allocation__order__number=1042, seq=7)
         o = cls.planned.order
         cls.customer, cls.shipper, cls.consignee = o.customer, o.shipper, o.consignee
         # передумова тестів: у замовленні 1042 замовник, відправник і одержувач — різні компанії

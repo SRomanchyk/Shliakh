@@ -18,7 +18,7 @@ from billing.models import TripPayment
 from trips.models import Trip
 
 S = Trip.Status
-UNSIGNED = {"1042/05"}
+UNSIGNED = {"1042/05"}  # № замовлення / № рейсу (Trip.order_ref)
 
 
 class Command(BaseCommand):
@@ -32,7 +32,7 @@ class Command(BaseCommand):
         ).select_related("allocation__order")
         reserved = signed = 0
         for trip in trips:
-            if trip.status == S.DELIVERED and trip.ttn_number not in UNSIGNED and not trip.signed_consignee_at:
+            if trip.status == S.DELIVERED and trip.order_ref not in UNSIGNED and not trip.signed_consignee_at:
                 Trip.objects.filter(pk=trip.pk).update(
                     signed_shipper_at=trip.departed_loading_at,
                     signed_driver_at=trip.departed_loading_at,

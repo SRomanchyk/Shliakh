@@ -35,9 +35,9 @@ class ChangeBase(TestCase):
     def setUpTestData(cls):
         call_command("load_demo_trips", stdout=io.StringIO())
         cls.today = timezone.localdate()
-        cls.planned = Trip.objects.get(ttn_number="1042/10")      # ZL, тягач AE7121KT, завтра
-        cls.loading = Trip.objects.get(ttn_number="1042/09")      # ZL, на завантаженні
-        cls.in_transit = Trip.objects.get(ttn_number="1042/07")   # PT, у дорозі, ТТН зафіксована
+        cls.planned = Trip.objects.get(allocation__order__number=1042, seq=10)      # ZL, тягач AE7121KT, завтра
+        cls.loading = Trip.objects.get(allocation__order__number=1042, seq=9)      # ZL, на завантаженні
+        cls.in_transit = Trip.objects.get(allocation__order__number=1042, seq=7)   # PT, у дорозі, ТТН зафіксована
         cls.agro = Membership.objects.get(user__email=AGRO).company
         cls.zl = Membership.objects.get(user__email=ZL).company
         cls.pt = Membership.objects.get(user__email=PT).company
@@ -102,8 +102,9 @@ class CrewChangeTests(ChangeBase):
         self.assertEqual({c["field"] for c in req.changes}, {"tractor", "trailer", "driver"})
         self.assertTrue(TripEvent.objects.filter(trip=self.planned, note__startswith="Заміна екіпажу").exists())
         # сповіщення: замовнику, відправнику (ще не завантажено), одержувачу, керівнику перевізника; автору — ні
+        ttn = Trip.objects.get(allocation__order__number=1042, seq=10).ttn_number
         notes = Notification.objects.filter(kind=Notification.Kind.CHANGE_DECIDED,
-                                            text__startswith="Заміна в рейсі ТТН 1042/10")
+                                            text__startswith=f"Заміна в рейсі ТТН {ttn}")
         self.assertTrue(notes.filter(user__email=AGRO).exists())
         self.assertTrue(notes.filter(user__email=NYVA).exists())
         self.assertTrue(notes.filter(user__email=TERMINAL).exists())
@@ -260,7 +261,7 @@ class CrewChangeTests(ChangeBase):
 
     def test_not_after_unloading_started(self):
         self.login(PT)
-        trip = Trip.objects.get(ttn_number="1042/06")  # на вивантаженні
+        trip = Trip.objects.get(allocation__order__number=1042, seq=6)  # на вивантаженні
         r = self.crew(trip, trip.tractor)
         self.assertEqual(r.status_code, 400)
 
@@ -396,8 +397,8 @@ class CancelTests(ChangeBase):
         rows = self.client.get(reverse("api:trip-list"), {"limit": 50}).json()
         rows = rows["results"] if isinstance(rows, dict) else rows
         badge = {t["ttn_number"]: t["pending_changes"] for t in rows}
-        self.assertEqual(badge["1042/10"], 1)
-        self.assertEqual(badge["1042/09"], 0)
+        self.assertEqual(badge[Trip.objects.get(allocation__order__number=1042, seq=10).ttn_number], 1)
+        self.assertEqual(badge[Trip.objects.get(allocation__order__number=1042, seq=9).ttn_number], 0)
         self.assertEqual(self.client.get(reverse("api:trip-detail", args=[self.planned.id])).json()["pending_changes"], 1)
 
     def test_redirect_needs_point(self):
