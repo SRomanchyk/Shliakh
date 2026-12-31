@@ -1428,3 +1428,103 @@ export type InvoiceCorrectionDoc = InvoiceCorrectionBrief & {
   vat_in_words: string;
   created_at: string;
 };
+
+// --- місячний акт платформи й акт звірки (server: billing/statements.py, billing/reconciliation.py) ---
+
+export type PlatformActState = "issued" | "signed" | "accepted" | "objected";
+
+/** Акт наданих послуг платформи за місяць (GET /api/platform-acts/). Суми — лише посадам із правом «суми». */
+export type PlatformActBrief = {
+  id: number;
+  number: string;
+  date: string;
+  /** Перше число місяця. */
+  period: string;
+  period_title: string;
+  customer: string;
+  total: number;
+  vat: number;
+  vat_payer: boolean;
+  tonnes: number;
+  trips_count: number;
+  /** Сплачено через резерви рейсів. */
+  reserved_total: number;
+  /** До сплати за рахунком за місяць (рейси без резерву). */
+  due_total: number;
+  /** Порожньо — усе сплачено резервами, рахунку за місяць немає. */
+  invoice_number: string;
+  invoice_paid_at: string | null;
+  state: PlatformActState;
+  state_display: string;
+  signed_at: string | null;
+  accepted_at: string | null;
+  /** Коли акт стане прийнятим мовчанням (null — уже підписано, заперечено або мовчання вимкнено). */
+  accept_deadline: string | null;
+  objection: string;
+};
+
+export type PlatformActLine = {
+  trip_id: number;
+  ttn_number: string;
+  trip_date: string;
+  delivered_on: string;
+  route: string;
+  tonnes: number;
+  /** null — старий резерв із відсотком від фрахту. */
+  fee_per_t: number | null;
+  tariff: string;
+  total: number;
+  paid_by_reserve: boolean;
+  /** Рейс попереднього місяця, рахунок за яким з'явився після його закриття. */
+  earlier_period: boolean;
+  invoice_id: number;
+};
+
+/** Друкована форма акта й рахунку за місяць (GET /api/platform-acts/<id>/). */
+export type PlatformActDoc = PlatformActBrief & {
+  period_to: string;
+  period_text: string;
+  issuer: InvoiceParty;
+  payer: InvoiceParty;
+  lines: PlatformActLine[];
+  due_lines: PlatformActLine[];
+  total_in_words: string;
+  vat_in_words: string;
+  due_vat: number;
+  due_in_words: string;
+  due_vat_in_words: string;
+  free_tonnes: number;
+  signed_by: string;
+  objected_at: string | null;
+  can_sign: boolean;
+};
+
+export type PlatformActList = { accept_days: number; can_sign: boolean; results: PlatformActBrief[] };
+
+export type ReconciliationRow = {
+  date: string;
+  document: string;
+  debit: number;
+  credit: number;
+  kind: string;
+  trip_id: number | null;
+};
+
+/** Акт звірки за період (GET /api/reconciliation/?counterparty=<id>|platform&date_from&date_to).
+ *  Сальдо з боку моєї компанії: «+» — нам винні, «−» — ми винні. mirror — те саме з боку контрагента. */
+export type Reconciliation = {
+  company: { name: string; code: string; address: string };
+  counterparty: { name: string; code: string; address: string };
+  with_platform: boolean;
+  date_from: string;
+  date_to: string;
+  opening: number;
+  debit: number;
+  credit: number;
+  closing: number;
+  rows: ReconciliationRow[];
+  mirror: { opening: number; debit: number; credit: number; closing: number };
+  /** Довідково: гроші в резерві, ще не виплачені (сальдо не змінюють). */
+  reserved: { date: string; ttn_number: string; trip_id: number; amount: number; frozen: number }[];
+  closing_text: string;
+};

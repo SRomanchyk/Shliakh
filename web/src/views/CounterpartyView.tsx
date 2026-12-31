@@ -8,6 +8,9 @@ import { Badge, ControlPanel, Empty, Field, Loading } from "@/components/ui";
 import { useApi } from "@/lib/api";
 import { fmtDate, fmtPeriod, fmtT } from "@/lib/format";
 import type { CounterpartyDetail } from "@/lib/types";
+// акт звірки з контрагентом (суми — лише посадам із правом «суми»)
+import ReconciliationForm from "@/components/ReconciliationForm";
+import { useAccess } from "@/lib/session";
 
 /** С-5. Картка контрагента (компанія, з якою є договір-заявка або рейс): реквізити для партнера,
  *  спільні замовлення й рейси. */
@@ -15,6 +18,7 @@ export default function CounterpartyView() {
   const { id } = useParams<{ id: string }>();
   const { data: c, error, loading } = useApi<CounterpartyDetail>(`counterparties/${id}`);
   const crumbs = [{ label: "Контрагенти", href: "/cabinet/counterparties" }];
+  const seesMoney = useAccess().seesMoney; // акт звірки
 
   if (!c) {
     return (
@@ -48,6 +52,10 @@ export default function CounterpartyView() {
               {c.rating && <Field label="Рейтинг"><CarrierRatingLine rating={c.rating} /></Field>}
             </dl>
           </section>
+          {/* акт звірки: гроші є лише з замовником чи перевізником */}
+          {seesMoney && c.roles.some((r) => r.code === "customer" || r.code === "carrier") && (
+            <ReconciliationForm counterpartyId={c.id} />
+          )}
           {c.reviews_visible ? (
             <section className="sheet">
               <h2 className="mb-2 text-[13px] font-semibold text-plum">Відгуки замовників</h2>

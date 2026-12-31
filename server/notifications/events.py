@@ -913,3 +913,25 @@ def carrier_reviewed(review, actor=None, updated: bool = False):
            f"Замовник {review.customer} {what} про вашу компанію за рейсом {review.trip.ttn_number}: "
            f"{review.rating} з 5.", _trip_link(review.trip),
            users=roles.users_with(review.carrier, roles.REVIEW), exclude=actor)
+
+
+# --- місячний акт платформи (billing/statements.py) ---------------------------------------------------
+
+def platform_act_issued(act):
+    """Акт послуг платформи за місяць сформовано → керівнику й бухгалтеру замовника (ті, хто резервує оплату
+    й підписує фінансові документи; компанія з однієї людини — їй)."""
+    from billing.statements import accept_days, period_title
+
+    days = accept_days()
+    silent = f" Якщо за {days} дн. не підписати й не заявити зауважень, акт вважається прийнятим." if days > 0 else ""
+    due = (f" Рахунок за місяць № {act.invoice_number}: до сплати {act.due_total} грн (рейси без резерву)."
+           if act.invoice_number else " Усе вже сплачено через резерви рейсів.")
+    notify(act.customer, K.PLATFORM_ACT,
+           f"Акт наданих послуг платформи № {act.number} за {period_title(act.period)}: {act.total} грн.{due}{silent}",
+           f"/cabinet/finance/acts/{act.pk}", users=roles.users_with(act.customer, roles.RESERVE))
+
+
+def platform_act_objected(act, actor=None):
+    """Замовник заявив зауваження до акта → оператору платформи."""
+    operator_alert("platform_act", f"Зауваження до акта послуг платформи № {act.number} ({act.customer}): "
+                   f"{act.objection}", act)

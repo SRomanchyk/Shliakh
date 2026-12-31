@@ -263,3 +263,14 @@ urlpatterns = [
     path("trips/<int:pk>/corrections/", correction_views.trip_corrections, name="trip-corrections"),
     path("trips/<int:pk>/corrections/<int:cid>/", correction_views.correction_document, name="trip-correction"),
 ] + urlpatterns
+
+# --- місячний акт платформи й акт звірки (billing/statements.py, billing/reconciliation.py) -------
+from . import statement_views  # noqa: E402 — окремим блоком, щоб не конфліктувати з іншими гілками
+
+urlpatterns = [
+    path("platform-acts/", statement_views.platform_acts, name="platform-acts"),
+    path("platform-acts/<int:pk>/", statement_views.platform_act, name="platform-act"),
+    path("platform-acts/<int:pk>/sign/", statement_views.platform_act_sign, name="platform-act-sign"),
+    path("platform-acts/<int:pk>/object/", statement_views.platform_act_object, name="platform-act-object"),
+    path("reconciliation/", statement_views.reconciliation_view, name="reconciliation"),
+] + urlpatterns

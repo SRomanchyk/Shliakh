@@ -93,6 +93,20 @@ class CorrectionTests(TestCase):
         # повторна звірка без змін — нічого нового
         self.assertEqual(corrections.sync(trip, InvoiceCorrection.Reason.OTHER, "перевірка"), [])
 
+    def test_corrections_in_reconciliation(self):
+        """Зведення хвилі 6: коригування видно в акті звірки з контрагентом і з платформою."""
+        from billing import reconciliation
+
+        self.fix(self.trip.unloaded_t - Decimal("0.5"))
+        f = InvoiceCorrection.objects.get(invoice=self.inv("freight"))
+        c = InvoiceCorrection.objects.get(invoice=self.inv("commission"))
+        mine = [e for e in reconciliation.counterparty_entries(self.carrier, self.customer)[0] if e.kind == "correction"]
+        theirs = [e for e in reconciliation.counterparty_entries(self.customer, self.carrier)[0] if e.kind == "correction"]
+        self.assertEqual([(e.debit, e.credit) for e in mine], [(0, -f.difference)])  # перевізнику винні менше
+        self.assertEqual([(e.debit, e.credit) for e in theirs], [(-f.difference, 0)])
+        plat = [e for e in reconciliation.platform_entries(self.customer)[0] if e.kind == "correction"]
+        self.assertEqual([(e.debit, e.credit) for e in plat], [(-c.difference, 0)])
+
     def test_chain_and_positive_difference(self):
         self.fix(self.trip.unloaded_t - Decimal("1"))
         first = InvoiceCorrection.objects.get(invoice__trip=self.trip, invoice__kind="freight")

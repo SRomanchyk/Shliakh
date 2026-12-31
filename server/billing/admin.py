@@ -133,3 +133,77 @@ class InvoiceCorrectionAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return False
+
+# --- місячний акт платформи (billing/statements.py) ---------------------------------------------------------
+
+from django.contrib import messages  # noqa: E402
+from django.core.exceptions import ValidationError  # noqa: E402
+from django.shortcuts import redirect  # noqa: E402
+from django.urls import path  # noqa: E402
+
+from . import statements  # noqa: E402
+from .models import PlatformAct, PlatformActLine  # noqa: E402
+
+
+class PlatformActLineInline(admin.TabularInline):
+    model = PlatformActLine
+    extra = 0
+    can_delete = False
+    fields = ("ttn_number", "delivered_on", "route", "tonnes", "fee_per_t", "tariff", "total", "paid_by_reserve")
+    readonly_fields = fields
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(PlatformAct)
+class PlatformActAdmin(admin.ModelAdmin):
+    """Акти наданих послуг платформи за місяць. Формуються кнопкою «Сформувати акти» або командою
+    close_platform_month; суми й реквізити після створення не змінюються."""
+    list_display = ("number", "period", "customer", "total", "reserved_total", "due_total", "invoice_number",
+                    "invoice_paid_at", "state")
+    list_filter = ("state", "year", "period")
+    search_fields = ("number", "invoice_number", "customer__name", "customer__code")
+    readonly_fields = ("customer", "period", "year", "seq", "number", "date", "total", "vat", "vat_payer", "tonnes",
+                       "reserved_total", "due_total", "invoice_seq", "invoice_number", "invoice_paid_at",
+                       "issuer_details", "payer_details", "state", "signed_at", "signed_by", "accepted_at",
+                       "objection", "objected_at", "created_at", "created_by")
+    inlines = [PlatformActLineInline]
+    actions = ["mark_invoice_paid"]
+
+    def get_urls(self):
+        own = [path("close-month/", self.admin_site.admin_view(self.close_month_view),
+                    name="billing_platformact_close_month")]
+        return own + super().get_urls()
+
+    def changelist_view(self, request, extra_context=None):
+        extra = {"previous_month": statements.previous_month().strftime("%Y-%m"), **(extra_context or {})}
+        return super().changelist_view(request, extra)
+
+    def close_month_view(self, request):
+        if request.method != "POST" or not self.has_change_permission(request):
+            return redirect("admin:billing_platformact_changelist")
+        try:
+            period = statements.parse_month(request.POST.get("month", ""))
+            acts = statements.close_month(period, user=request.user)
+        except ValidationError as e:
+            self.message_user(request, e.messages[0], messages.ERROR)
+        else:
+            title = statements.period_title(period)
+            self.message_user(request, f"За {title} сформовано актів: {len(acts)}." if acts
+                              else f"За {title} нових актів немає (усе вже закрито або рейсів не було).")
+        accepted = statements.accept_overdue()
+        if accepted:
+            self.message_user(request, f"Прийнято мовчанням актів: {accepted}.")
+        return redirect("admin:billing_platformact_changelist")
+
+    @admin.action(description="Позначити рахунок за місяць оплаченим")
+    def mark_invoice_paid(self, request, queryset):
+        done = sum(1 for act in queryset if statements.mark_invoice_paid(act))
+        self.message_user(request, f"Позначено оплаченими: {done}.")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False

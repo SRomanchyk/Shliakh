@@ -453,3 +453,17 @@ if INTEGRATION_WEBHOOKS_ENABLED:
         'task': 'integrations.tasks.send_webhooks',
         'schedule': 60,
     }
+
+# --- місячний акт платформи й акт звірки (billing/statements.py, billing/reconciliation.py) ---
+# Реквізити платформи для рахунків, актів і звірок — лише з .env (реальних значень у коді немає).
+# Порожнє значення — billing.invoices бере змінну середовища з тією самою назвою (як і раніше).
+PLATFORM_LEGAL_NAME = env.str('PLATFORM_LEGAL_NAME', default='')
+PLATFORM_CODE = env.str('PLATFORM_CODE', default='')            # ЄДРПОУ
+PLATFORM_ADDRESS = env.str('PLATFORM_ADDRESS', default='')
+PLATFORM_IBAN = env.str('PLATFORM_IBAN', default='')
+PLATFORM_BANK = env.str('PLATFORM_BANK', default='')
+PLATFORM_VAT_NUMBER = env.str('PLATFORM_VAT_NUMBER', default='')  # ІПН, якщо платник ПДВ
+PLATFORM_VAT_PAYER = env.str('PLATFORM_VAT_PAYER', default='')    # 1 / true / так — платформа платник ПДВ
+# Акт послуг платформи за місяць вважається прийнятим, якщо замовник за стільки днів не підписав
+# і не заявив зауважень (0 — лише підписом).
+PLATFORM_ACT_ACCEPT_DAYS = env.int('PLATFORM_ACT_ACCEPT_DAYS', default=5)
