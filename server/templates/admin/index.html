@@ -1,0 +1,8 @@
+{% extends "admin/index.html" %}
+{% comment %}Головна адмінки: посилання на дашборд оператора (api/analytics_admin.py) над списком розділів.{% endcomment %}
+
+{% block content %}
+<p><a class="button" href="{% url 'admin-analytics' %}">Аналітика платформи</a>
+   — обсяг перевезень, дохід 10 грн/т, компанії, акредитація, спори й маршрути за період.</p>
+{{ block.super }}
+{% endblock %}

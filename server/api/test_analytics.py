@@ -185,3 +185,48 @@ class AnalyticsTests(TestCase):
             with CaptureQueriesContext(connection) as ctx:
                 self.data(role)
             self.assertLess(len(ctx.captured_queries), 30, f"{role}: {len(ctx.captured_queries)} запитів")
+
+
+@override_settings(PLATFORM_FEE_PER_T="10")
+class OperatorAnalyticsTests(TestCase):
+    """Сторінка оператора в адмінці: лише staff; дохід 10 грн/т і пільгові місяці окремо."""
+
+    @classmethod
+    def setUpTestData(cls):
+        call_command("load_demo_trips", stdout=io.StringIO())
+        today = timezone.localdate()
+        cls.d_from, cls.d_to = today - datetime.timedelta(days=30), today + datetime.timedelta(days=5)
+        cls.staff = get_user_model().objects.create_user("op@example.com", "x", is_staff=True)
+
+    def trips(self):
+        return (Trip.objects.filter(date__gte=self.d_from, date__lte=self.d_to, allocation__own_fleet=False)
+                .exclude(status=Trip.Status.CANCELLED))
+
+    def test_only_staff(self):
+        url = reverse("admin-analytics")
+        self.client.force_login(get_user_model().objects.get(email=AGRO))
+        self.assertEqual(self.client.get(url).status_code, 302)  # на вхід в адмінку
+        self.client.force_login(self.staff)
+        r = self.client.get(url, {"date_from": self.d_from.isoformat(), "date_to": self.d_to.isoformat()})
+        self.assertContains(r, "Дохід платформи")
+        r = self.client.get(url, {"date_from": self.d_from.isoformat(), "date_to": self.d_to.isoformat(),
+                                  "format": "xlsx"})
+        self.assertIn("spreadsheetml", r["Content-Type"])
+
+    def test_revenue_with_welcome_month(self):
+        from billing.models import CompanyTariff
+
+        from .analytics_admin import operator_data
+
+        agro = Membership.objects.get(user__email=AGRO).company
+        CompanyTariff.objects.create(company=agro, fee_per_t=Decimal("0"), valid_from=self.d_from,
+                                     valid_to=self.d_to, welcome=True)
+        trips = list(self.trips().select_related("allocation__order"))
+        weight = lambda t: t.unloaded_t if t.unloaded_t is not None else t.planned_t  # noqa: E731
+        welcome = [t for t in trips if t.allocation.order.customer_id == agro.id]
+        others = [t for t in trips if t.allocation.order.customer_id != agro.id]
+        rev = operator_data(self.d_from, self.d_to)["revenue"]
+        self.assertEqual(rev["welcome_trips"], len(welcome))
+        self.assertEqual(rev["welcome_t"], sum(weight(t) for t in welcome))
+        self.assertEqual(rev["welcome_foregone"], sum(10 * weight(t) for t in welcome))
+        self.assertEqual(rev["fee"], sum((Decimal(10) * weight(t)).quantize(Decimal("0.01")) for t in others))

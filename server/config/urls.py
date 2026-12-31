@@ -2,6 +2,7 @@ from django.contrib import admin
 from django.urls import include, path
 
 from accounts.views import admin_login
+from api import analytics_admin  # дашборд оператора (хвиля 5)
 from api import media_views
 from integrations import urls as integrations_urls  # інтеграції
 from ops import views as ops_views
@@ -15,6 +16,8 @@ urlpatterns = [
     path('admin/files/<path:name>', media_views.staff_media, name='staff-media'),
     # Вхід в адмінку — із захистом від перебору (accounts/views.py). До 'admin/', щоб перекрити стандартний.
     path('admin/login/', admin_login, name='admin-login'),
+    # дашборд оператора (хвиля 5): лише staff — через admin.site.admin_view; до 'admin/'
+    path('admin/analytics/', admin.site.admin_view(analytics_admin.operator_dashboard), name='admin-analytics'),
     path('admin/', admin.site.urls),
     path('api/health/', ops_views.health, name='health'),  # моніторинг, без входу
     # інтеграції: дані для облікових систем за ключем API (/api/v1/) і налаштування в кабінеті — до 'api/'
