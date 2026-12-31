@@ -110,7 +110,9 @@ BACKUP_CLOUD_DIR=G:\Мій диск\shliakh-backups
 
 ### Windows — Планувальник завдань
 
-Готовий скрипт: `server\ops\scripts\backup-daily.ps1`. Він запускає `manage.py backup` і дописує результат у журнал `server\logs\backup-daily.log`.
+**Найпростіше — одним скриптом** (налаштовано 31.12.2026): `powershell -ExecutionPolicy Bypass -File server\ops\scripts\register-tasks.ps1` створює в Планувальнику папку `Shliakh` з п'ятьма завданнями: `backup` (щодня 13:00), `close_platform_month` (09:00), `check_fleet_docs` (08:00), `market_digest` (07:30), `queue_timers` (кожні 5 хв). Пропущений запуск виконується після ввімкнення комп'ютера; журнали — `server\logs\<команда>.log`; повторний запуск скрипту оновлює завдання. Працюють, коли ви увійшли у Windows.
+
+Вручну (якщо потрібно інакше) — готовий скрипт: `server\ops\scripts\backup-daily.ps1`. Він запускає `manage.py backup` і дописує результат у журнал `server\logs\backup-daily.log`.
 
 1. Пуск → «Планувальник завдань» → «Створити завдання…» (не «просте»).
 2. Вкладка «Загальні»: назва `Шлях — резервна копія`; позначити «Виконувати незалежно від входу користувача».
