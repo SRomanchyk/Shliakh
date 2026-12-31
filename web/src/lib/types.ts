@@ -113,7 +113,11 @@ export type Order = {
   progress: Progress;
   my_roles: Role[];
   carriers: string[];
-} & IdleTerms & Insurance & CompensationTerms & LoadingHours;
+} & IdleTerms & Insurance & CompensationTerms & LoadingHours & OrderVat;
+
+/** Хвиля 5: ставка ПДВ вантажу в замовленні ("20", "14", "7", "0", "none" — без ПДВ); ttn_vat_rate — що піде в ТТН
+ *  (відправник — не платник ПДВ → "none"). */
+export type OrderVat = { vat_rate: string; vat_rate_display: string; ttn_vat_rate: string };
 
 /** Хвиля 4: години вікна завантаження («з 08:00 до 14:00»); null — у години роботи точки.
  *  loading_window_display — період і години одним рядком. */
@@ -297,6 +301,8 @@ export type Ttn = {
     accompanying_docs: string;
     /** Ставка ПДВ вантажу, % (для ціни без ПДВ у формі № 1-ТН); у зафіксованих раніше ТТН немає. */
     vat_percent?: string;
+    /** Хвиля 5: ставка ПДВ ("20", "14", "7", "0" або "none" — без ПДВ); у зафіксованих раніше ТТН немає. */
+    vat_rate?: string;
     temperature?: string;
   };
 };

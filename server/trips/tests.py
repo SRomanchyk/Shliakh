@@ -74,6 +74,8 @@ class TripTests(TestCase):
         self.assertEqual(t.ttn_data["driver"]["name"], "Мартинюк Олег")
         self.assertEqual(t.ttn_data["cargo"]["quantity"], "25.1")
         self.assertEqual(t.ttn_data["shipper"]["code"], "99000102")
+        # хвиля 5: ПДВ вантажу — зі ставки замовлення (кукурудза 14 %), демо-відправник — платник ПДВ
+        self.assertEqual((t.ttn_data["cargo"]["vat_rate"], t.ttn_data["cargo"]["vat_percent"]), ("14", "14"))
         # Зміна в довіднику після виїзду не змінює зафіксовану ТТН
         t.order.customer.legal_address = "нова адреса"
         t.order.customer.save()

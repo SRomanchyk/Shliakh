@@ -18,7 +18,7 @@ from django.db.models import Sum
 from django.utils import timezone
 
 from fleet.models import Driver, Tractor, Trailer
-from orders.models import Allocation, num
+from orders.models import Allocation, VatRate, num
 
 
 class Trip(models.Model):
@@ -290,6 +290,8 @@ class Trip(models.Model):
         def company(x):
             return {"name": str(x), "code": x.code, "address": x.legal_address}
 
+        vat_rate = o.ttn_vat_rate
+
         return {
             "number": self.ttn_number,
             "date": self.date.isoformat(),
@@ -315,9 +317,12 @@ class Trip(models.Model):
                 "sum": num((self.loaded_t or self.planned_t) * o.cargo_price_per_t) if o.cargo_price_per_t else "",
                 "packaging": o.packaging,
                 "accompanying_docs": o.accompanying_docs,
-                # форма № 1-ТН: ціна без ПДВ і сума ПДВ рахуються зі ставки (CARGO_VAT_PERCENT); температура —
-                # для вантажів із температурним режимом. У зафіксованих раніше ТТН цих ключів немає.
-                "vat_percent": num(Decimal(str(getattr(settings, "CARGO_VAT_PERCENT", 20)))),
+                # форма № 1-ТН: ціна без ПДВ і сума ПДВ рахуються зі ставки замовлення (хвиля 5): з довідника
+                # вантажів, змінює замовник; відправник — не платник ПДВ → «без ПДВ» (vat_rate="none",
+                # vat_percent порожній). Температура — для вантажів із температурним режимом.
+                # У зафіксованих раніше ТТН цих ключів немає (форма бере 20 %).
+                "vat_rate": vat_rate,
+                "vat_percent": "" if vat_rate == VatRate.NONE else vat_rate,
                 "temperature": o.temperature,
             },
         }

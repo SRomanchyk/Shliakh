@@ -24,6 +24,17 @@ def num(value) -> str:
     return f"{Decimal(value).normalize():f}" if value is not None else ""
 
 
+class VatRate(models.TextChoices):
+    """Ставка ПДВ вантажу (рішення 30.12.2026, хвиля 5): для граф ТТН «ціна без ПДВ», «у т.ч. ПДВ».
+    Зернові й олійні — 14 %, продукти — 20 %. Точний перелік звірити з бухгалтером."""
+
+    R20 = "20", "20 %"
+    R14 = "14", "14 %"
+    R7 = "7", "7 %"
+    R0 = "0", "0 %"
+    NONE = "none", "без ПДВ"
+
+
 class CargoType(models.Model):
     """Довідник вантажів (ОП-4)."""
 
@@ -43,6 +54,9 @@ class CargoType(models.Model):
         "ціна вантажу обов'язкова", default=False,
         help_text="Без ціни вантажу замовлення не опублікувати: потрібна для компенсації недостачі",
     )
+    # Ставка ПДВ за замовчуванням для нових замовлень (хвиля 5); замовник може змінити в замовленні.
+    vat_rate = models.CharField("ставка ПДВ за замовчуванням", max_length=4, choices=VatRate.choices,
+                                default=VatRate.R20)
 
     class Meta:
         verbose_name = "вид вантажу"
@@ -100,6 +114,10 @@ class Order(models.Model):
         "ціна вантажу за т з ПДВ, грн", max_digits=10, decimal_places=2, null=True, blank=True,
         help_text="Потрібна для ТТН і страхування",
     )
+    # Ставка ПДВ вантажу (хвиля 5): порожньо при створенні — підставляється з довідника вантажів.
+    # Відправник — не платник ПДВ → у ТТН «без ПДВ» незалежно від ставки (див. ttn_vat_rate).
+    vat_rate = models.CharField("ставка ПДВ вантажу", max_length=4, choices=VatRate.choices, blank=True,
+                                help_text="Порожньо — ставка з довідника вантажів")
     packaging = models.CharField("пакування", max_length=100, default="Навалом")
     accompanying_docs = models.CharField("супровідні документи", max_length=300, blank=True)
 
@@ -229,7 +247,19 @@ class Order(models.Model):
         if not self.number:
             last = Order.objects.aggregate(m=Max("number"))["m"] or 1000
             self.number = last + 1
+        if not self.vat_rate and self.cargo_type_id:
+            self.vat_rate = self.cargo_type.vat_rate  # ставка ПДВ з довідника вантажів (хвиля 5)
         super().save(*args, **kwargs)
+
+    @property
+    def ttn_vat_rate(self) -> str:
+        """Ставка ПДВ для ТТН: «none», якщо відправник — не платник ПДВ; інакше ставка замовлення
+        (порожня — з довідника вантажів, а без нього 20 %)."""
+        if self.shipper_id and not self.shipper.is_vat_payer:
+            return VatRate.NONE
+        if self.vat_rate:
+            return self.vat_rate
+        return self.cargo_type.vat_rate if self.cargo_type_id else VatRate.R20
 
     def clean(self):
         super().clean()

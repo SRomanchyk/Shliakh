@@ -60,9 +60,11 @@ export default function TtnForm({ t }: { t: TripDetail }) {
   const d = formDate(ttn.date);
   const qty = toNum(c.quantity);
   const sumWithVat = toNum(c.sum);
-  const vatPercent = toNum(c.vat_percent) ?? 20;
+  // хвиля 5: ставка із замовлення; «none» — без ПДВ (відправник не платник або так у замовленні)
+  const noVat = c.vat_rate === "none";
+  const vatPercent = noVat ? 0 : toNum(c.vat_percent) ?? 20;
   const priceNoVat = toNum(c.price_per_t) != null ? toNum(c.price_per_t)! / (1 + vatPercent / 100) : null;
-  const vat = sumWithVat != null ? sumWithVat - sumWithVat / (1 + vatPercent / 100) : null;
+  const vat = sumWithVat != null && !noVat ? sumWithVat - sumWithVat / (1 + vatPercent / 100) : null;
   const bulk = /навал/i.test(c.packaging);
   const idle = t.idle;
   const stay = (min: number | null | undefined) => (min ? fmtMinutes(min) : "");
@@ -124,7 +126,8 @@ export default function TtnForm({ t }: { t: TripDetail }) {
 
         <div className="grid grid-cols-[1.7fr_0.8fr] gap-3">
           <Row label="Усього відпущено на загальну суму" value={uahToWords(sumWithVat)} caption="(словами, з урахуванням ПДВ)" />
-          <Row label="у тому числі ПДВ" value={vat != null ? `${money(vat)} грн` : ""} caption={vat != null ? `(ставка ${fmtNum(vatPercent, 0)} %)` : undefined} />
+          <Row label="у тому числі ПДВ" value={noVat ? "без ПДВ" : vat != null ? `${money(vat)} грн` : ""}
+            caption={!noVat && vat != null ? `(ставка ${fmtNum(vatPercent, 0)} %)` : undefined} />
         </div>
 
         <Row label="Супровідні документи на вантаж" value={c.accompanying_docs} />
