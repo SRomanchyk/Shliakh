@@ -460,8 +460,16 @@ export type InvoiceBrief = {
   issuer: string;
 };
 
-/** Рахунки рейсу, які бачить користувач. available=false — рейс ще не доставлено. */
-export type TripInvoices = { available: boolean; kinds: InvoiceKind[]; invoices: InvoiceBrief[] };
+/** Рахунки рейсу, які бачить користувач. available=false — рейс ще не доставлено.
+ *  freight_bill — рахунок і акт на фрахт, куди увійшла ТТН (null — ще не в рахунку);
+ *  freight_blocked — перевізнику: чому ТТН ще не можна включити ("" — можна; null — не перевізник або вже в рахунку). */
+export type TripInvoices = {
+  available: boolean;
+  kinds: InvoiceKind[];
+  invoices: InvoiceBrief[];
+  freight_bill?: FreightBillLink | null;
+  freight_blocked?: string | null;
+};
 
 export type InvoiceLine = { description: string; quantity: number; unit: string; price: number; total: number };
 
@@ -1375,6 +1383,10 @@ export type TtnRow = {
   sign_state: "unsigned" | "partial" | "signed";
   sign_state_display: string;
   my_roles: Role[];
+  /** Лише замовнику й перевізнику з правом «суми»: рахунок і акт на фрахт, куди увійшла ТТН (null — ще не в рахунку). */
+  freight_bill?: FreightBillLink | null;
+  /** Доставлена ТТН без рахунку — перевізник може включити її в рахунок і акт. */
+  billable?: boolean;
 };
 
 // --- Коригування рахунків (хвиля 6): коригування до рахунку на фрахт чи на послуги платформи ---------------
@@ -1384,9 +1396,13 @@ export type InvoiceCorrectionBrief = {
   number: string;
   date: string;
   kind: InvoiceKind;
-  invoice_id: number;
+  /** Старий рахунок за рейсом; null — коригування до рахунку й акта на фрахт (freight_bill_id). */
+  invoice_id: number | null;
   invoice_number: string;
   invoice_date: string;
+  freight_bill_id: number | null;
+  trip_id: number;
+  ttn_number: string;
   reason: "weight" | "idle" | "redirect" | "other";
   reason_display: string;
   basis: string;
@@ -1415,6 +1431,8 @@ type CorrectionCells = { quantity: number; price: number; total: number };
 
 export type InvoiceCorrectionDoc = InvoiceCorrectionBrief & {
   kind_display: string;
+  /** № акта, якщо коригування до рахунку й акта на фрахт. */
+  act_number: string;
   issuer: InvoiceParty;
   issuer_is_platform: boolean;
   payer: InvoiceParty;
@@ -1528,3 +1546,113 @@ export type Reconciliation = {
   reserved: { date: string; ttn_number: string; trip_id: number; amount: number; frozen: number }[];
   closing_text: string;
 };
+
+// --- рахунок і акт на фрахт з вибраних ТТН (server: billing/freight_bills.py) ---
+
+export type FreightBillState = "issued" | "signed" | "objected" | "cancelled";
+
+/** У якому рахунку й акті на фрахт ТТН («Фінанси», картка рейсу, реєстр ТТН). */
+export type FreightBillLink = {
+  id: number;
+  invoice_number: string;
+  act_number: string;
+  date: string;
+  state: FreightBillState;
+  state_display: string;
+};
+
+export type FreightBillBrief = {
+  id: number;
+  invoice_number: string;
+  act_number: string;
+  date: string;
+  carrier: { id: number; name: string };
+  customer: { id: number; name: string };
+  period_from: string;
+  period_to: string;
+  trips_count: number;
+  tonnes: number;
+  freight_total: number;
+  idle_total: number;
+  redirect_total: number;
+  adjust_total: number;
+  total: number;
+  vat: number;
+  vat_payer: boolean;
+  state: FreightBillState;
+  state_display: string;
+  signed_at: string | null;
+  objection: string;
+  objected_at: string | null;
+  cancelled_at: string | null;
+  cancel_reason: string;
+  /** Моя сторона документа. */
+  side: "carrier" | "customer";
+};
+
+export type FreightBillList = { can_create: boolean; can_sign: boolean; results: FreightBillBrief[] };
+
+type IdleCell = { hours: number; price: number; total: number };
+type ExtraLine = { description: string; quantity: number | string; unit: string; price: number | string; total: number | string };
+
+export type FreightBillLine = {
+  position: number;
+  trip_id: number;
+  ttn_number: string;
+  trip_date: string;
+  delivered_on: string;
+  order_number: number;
+  contract_number: string;
+  route: string;
+  cargo: string;
+  description: string;
+  quantity: number;
+  unit: string;
+  price: number;
+  weight_t: number | null;
+  freight: number;
+  idle_loading: IdleCell;
+  idle_unloading: IdleCell;
+  idle_total: number;
+  redirect_lines: ExtraLine[];
+  redirect_total: number;
+  adjust_lines: ExtraLine[];
+  adjust_total: number;
+  total: number;
+};
+
+export type FreightBillDoc = FreightBillBrief & {
+  issuer: InvoiceParty;
+  payer: InvoiceParty;
+  lines: FreightBillLine[];
+  total_in_words: string;
+  vat_in_words: string;
+  signed_by: string;
+  created_at: string;
+  corrections: InvoiceCorrectionBrief[];
+  can_sign: boolean;
+  can_cancel: boolean;
+};
+
+/** ТТН, яку перевізник може включити в рахунок і акт (GET /api/freight-bills/new/). blocked — чому ні. */
+export type FreightBillCandidate = {
+  id: number;
+  ttn_number: string;
+  date: string;
+  delivered_on: string | null;
+  order: { id: number; number: number };
+  customer: { id: number; name: string };
+  route: string;
+  cargo: string;
+  weight_t: number | null;
+  rate: number;
+  rate_suffix: string;
+  freight: number;
+  idle: number;
+  redirect: number;
+  total: number;
+  blocked: string;
+  warnings: string[];
+};
+
+export type FreightBillCandidates = { results: FreightBillCandidate[]; customers: { id: number; name: string }[] };

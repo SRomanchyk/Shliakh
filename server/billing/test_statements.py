@@ -16,7 +16,7 @@ from orders.models import Allocation
 from notifications.models import Notification
 from trips.models import Trip
 
-from . import invoices, reconciliation, services, statements
+from . import freight_bills, invoices, reconciliation, services, statements
 from .models import CompanyTariff, Invoice, PlatformAct, PlatformActLine, TripPayment
 
 AGRO = "logist@agro-shid.example"        # замовник (логіст: суми бачить, акт не підписує)
@@ -215,12 +215,15 @@ class StatementTests(TestCase):
     # --- акт звірки ----------------------------------------------------------------------------------
 
     def test_reconciliation_saldo(self):
-        """Рахунок на фрахт — кредит замовника; виплата з резерву — дебет; сальдо на початок і кінець."""
+        """Рахунок на фрахт — кредит замовника; виплата з резерву — дебет; сальдо на початок і кінець.
+        Рахунок на фрахт — рахунок і акт перевізника з вибраних ТТН (billing/freight_bills.py)."""
         a = self.deliver(self.a, datetime.date(2026, 3, 6), "25", fee=10)
         Trip.objects.filter(pk=a.pk).update(signed_consignee_at=at(datetime.date(2026, 4, 2)))
         b = self.deliver(self.b, datetime.date(2026, 3, 20), "20")  # без резерву: не сплачено
-        fa = Invoice.objects.get(trip=a, kind=Invoice.Kind.FREIGHT).total
-        fb = Invoice.objects.get(trip=b, kind=Invoice.Kind.FREIGHT).total
+        Trip.objects.filter(pk=b.pk).update(signed_consignee_at=at(datetime.date(2026, 3, 20), 15))
+        bill = freight_bills.create(self.carrier, [a.pk, b.pk], on=datetime.date(2026, 3, 21))
+        fa = bill.lines.get(trip=a).total
+        fb = bill.lines.get(trip=b).total
         paid = reconciliation._paid_freight(Trip.objects.get(pk=a.pk))
         self.assertEqual(paid, fa)  # простою й компенсацій немає — виплачено повністю
 
@@ -245,7 +248,9 @@ class StatementTests(TestCase):
         self.assertEqual(p["closing"], Decimal("0.00"))  # рахунок за місяць оплачено — без подвійного
 
     def test_reconciliation_api_rights(self):
-        self.deliver(self.a, datetime.date(2026, 3, 6), "25", fee=10)
+        a = self.deliver(self.a, datetime.date(2026, 3, 6), "25", fee=10)
+        Trip.objects.filter(pk=a.pk).update(signed_consignee_at=at(datetime.date(2026, 4, 2)))
+        freight_bills.create(self.carrier, [a.pk], on=datetime.date(2026, 3, 7))  # один рядок звірки в березні
         url = reverse("api:reconciliation")
         params = {"counterparty": self.carrier.id, "date_from": "2026-03-01", "date_to": "2026-03-31"}
         self.login(AGRO)

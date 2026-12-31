@@ -23,6 +23,12 @@
   спором з'ясувалось, що помилкова сама вага в талоні, оператор вносить виправлення ваги — і тоді коригування.
 - Свій транспорт — рахунків немає, коригувань теж.
 
+**До якого документа (з 31.12.2026):** рахунки на фрахт за рейс більше не формуються — перевізник формує
+рахунок і акт на фрахт з вибраних ТТН (billing/freight_bills.py). Коригування фрахту — до цього документа,
+рядок за ТТН (InvoiceCorrection.freight_bill + trip); «було» — рядок ТТН у документі з попередніми коригуваннями
+цієї ТТН. Старі рахунки на фрахт за рейс (Invoice kind=freight) підтримуються як і раніше. ТТН, ще не включена
+в рахунок і акт, коригування не потребує: документ візьме поточні суми. Анульований документ не коригується.
+
 Як рахується «стало»: від рахунку, а не від поточних налаштувань — ставка фрахту й плати платформи беруться з
 рахунку (ціна рядка), кількість — з поточних ваг рейсу; простій понад норму — як у рахунку; доплати за зміну
 маршруту — поточні; плюс рядки «коригування простою за актом №…» за підписаними актами. «Було» — рядки рахунку
@@ -42,7 +48,7 @@ from trips.compensation import freight_weight
 from trips.models import Trip
 
 from . import invoices, services
-from .models import CorrectionCounter, Invoice, InvoiceCorrection, TripWeightCorrection
+from .models import CorrectionCounter, FreightBillLine, Invoice, InvoiceCorrection, TripWeightCorrection
 
 R = InvoiceCorrection.Reason
 ZERO = Decimal("0.00")
@@ -59,9 +65,13 @@ def _total(lines: list[dict]) -> Decimal:
     return sum((Decimal(line["total"]) for line in lines), ZERO)
 
 
-def invoice_lines(invoice: Invoice) -> list[dict]:
-    """Рядки рахунку з ключами (main, idle_loading, idle_unloading, redirect:<опис>) — як у документі рахунку."""
-    first = invoice.total - invoice.idle_sum - (invoice.redirect_total or ZERO)
+def invoice_lines(invoice) -> list[dict]:
+    """Рядки рахунку з ключами (main, idle_loading, idle_unloading, redirect:<опис>, idle_act:<id>) — як у документі.
+    invoice — старий рахунок за рейсом (Invoice) або рядок ТТН рахунку й акта на фрахт (FreightBillLine)."""
+    if isinstance(invoice, FreightBillLine):
+        first = invoice.freight
+    else:
+        first = invoice.total - invoice.idle_sum - (invoice.redirect_total or ZERO)
     result = [_line("main", invoice.description, invoice.quantity, invoice.unit, invoice.price, first)]
     for key, prefix, _ in invoices.IDLE_POINTS:
         if getattr(invoice, f"{prefix}total"):
@@ -71,17 +81,25 @@ def invoice_lines(invoice: Invoice) -> list[dict]:
     for line in invoice.redirect_lines or []:
         result.append(_line(f"redirect:{line['description']}", line["description"], line["quantity"], line["unit"],
                             line["price"], line["total"]))
+    result += [dict(line) for line in getattr(invoice, "adjust_lines", None) or []]  # акти простою до формування
     return result
 
 
-def current_lines(invoice: Invoice) -> list[dict]:
-    """«Було» для наступного коригування: рахунок з усіма попередніми коригуваннями."""
-    last = invoice.corrections.order_by("-created_at", "-id").first()
+def _corrections_of(doc):
+    """Коригування документа: старого рахунку — усі; рядка рахунку й акта — лише цієї ТТН."""
+    if isinstance(doc, FreightBillLine):
+        return InvoiceCorrection.objects.filter(freight_bill_id=doc.bill_id, trip_id=doc.trip_id)
+    return doc.corrections.all()
+
+
+def current_lines(invoice) -> list[dict]:
+    """«Було» для наступного коригування: рахунок (рядок ТТН) з усіма попередніми коригуваннями."""
+    last = _corrections_of(invoice).order_by("-created_at", "-id").first()
     return list(last.after_lines) if last else invoice_lines(invoice)
 
 
-def effective_total(invoice: Invoice) -> Decimal:
-    last = invoice.corrections.order_by("-created_at", "-id").first()
+def effective_total(invoice) -> Decimal:
+    last = _corrections_of(invoice).order_by("-created_at", "-id").first()
     return last.after_total if last else invoice.total
 
 
@@ -104,7 +122,7 @@ def _act_line(comp) -> dict:
                  Decimal(1), "посл.", amount, amount)
 
 
-def expected_lines(invoice: Invoice, trip: Trip) -> list[dict]:
+def expected_lines(invoice, trip: Trip) -> list[dict]:
     """«Стало»: рядки рахунку за поточними даними рейсу (див. опис модуля)."""
     base = invoice_lines(invoice)
     main = base[0]
@@ -112,7 +130,7 @@ def expected_lines(invoice: Invoice, trip: Trip) -> list[dict]:
         if invoice.unit == "т":
             qty = freight_weight(trip) or trip.unloaded_t or Decimal(0)
             main = _line("main", invoice.description, qty, "т", invoice.price, invoice.price * qty)
-        result = [main] + [line for line in base if line["key"].startswith("idle_")]
+        result = [main] + [line for line in base if line["key"] in ("idle_loading", "idle_unloading")]
         redirect = [_line(f"redirect:{line['description']}", line["description"], line["quantity"], line["unit"],
                           line["price"], line["total"]) for line in services.redirect_lines(trip)]
         result += redirect
@@ -188,7 +206,11 @@ def sync(trip: Trip, reason: str, basis: str, user=None, dispute=None, compensat
     if trip.allocation.own_fleet:
         return []  # свій транспорт: рахунків немає
     created = []
-    for invoice in Invoice.objects.select_for_update().filter(trip=trip).order_by("kind"):
+    # старі рахунки за рейс (фрахт і послуги платформи) і чинний рядок рахунку й акта на фрахт
+    docs = list(Invoice.objects.select_for_update().filter(trip=trip).order_by("kind"))
+    docs += list(FreightBillLine.objects.select_for_update(of=("self",)).filter(trip=trip, active=True)
+                 .select_related("bill__carrier", "bill__customer"))
+    for invoice in docs:
         before = current_lines(invoice)
         after = expected_lines(invoice, trip)
         before_total, after_total = _total(before), _total(after)
@@ -196,14 +218,21 @@ def sync(trip: Trip, reason: str, basis: str, user=None, dispute=None, compensat
         if not difference:
             continue
         date = timezone.localdate()
-        series, seq, number = next_number(invoice.issuer_id, date.year)
-        snapshot = invoices.snapshot_requisites(invoice.issuer, invoice.payer)
+        if isinstance(invoice, FreightBillLine):
+            bill = invoice.bill
+            doc = {"freight_bill": bill, "issuer": bill.carrier, "payer": bill.customer}
+            vat_payer = bill.vat_payer
+        else:
+            doc = {"invoice": invoice, "issuer": invoice.issuer, "payer": invoice.payer}
+            vat_payer = invoice.vat_payer
+        series, seq, number = next_number(doc["issuer"].pk if doc["issuer"] else None, date.year)
+        snapshot = invoices.snapshot_requisites(doc["issuer"], doc["payer"])
         corr = InvoiceCorrection.objects.create(
-            invoice=invoice, trip=trip, issuer=invoice.issuer, payer=invoice.payer, series=series, year=date.year,
+            **doc, trip=trip, series=series, year=date.year,
             seq=seq, number=number, date=date, reason=reason, basis=basis[:300], dispute=dispute,
             compensation=compensation, weight_correction=weight_correction, before_lines=before, after_lines=after,
             before_total=before_total, after_total=after_total, difference=difference,
-            vat=_vat(difference, invoice.vat_payer), vat_payer=invoice.vat_payer, created_by=_user(user), **snapshot,
+            vat=_vat(difference, vat_payer), vat_payer=vat_payer, created_by=_user(user), **snapshot,
         )
         created.append(corr)
         _after_create(corr, user)
@@ -221,11 +250,11 @@ def _after_create(corr: InvoiceCorrection, user=None) -> None:
     trip = corr.trip
     word = "доплата" if corr.difference > 0 else "повернення"
     TripEvent.objects.create(trip=trip, kind=TripEvent.Kind.NOTE, at=timezone.now(), created_by=_user(user),
-                             note=(f"Коригування № {corr.number} до рахунку № {corr.invoice.number} "
-                                   f"({corr.invoice.get_kind_display().lower()}): {corr.get_reason_display().lower()}, "
+                             note=(f"Коригування № {corr.number} до рахунку № {corr.doc_number} "
+                                   f"({corr.doc_kind_display.lower()}): {corr.get_reason_display().lower()}, "
                                    f"{word}")[:300])
     log(user, "invoice_correction", corr,
-        f"Коригування № {corr.number} до рахунку № {corr.invoice.number}: було {corr.before_total}, "
+        f"Коригування № {corr.number} до рахунку № {corr.doc_number}: було {corr.before_total}, "
         f"стало {corr.after_total}, різниця {corr.difference} грн. Підстава: {corr.basis}"[:500],
         company=corr.payer)
     notify.invoice_correction(corr, actor=user)
@@ -251,7 +280,8 @@ def after_issue(trip: Trip) -> list[InvoiceCorrection]:
 
 def after_route_change(req, user=None) -> list[InvoiceCorrection]:
     """Зміну маршруту з доплатою виконано, коли рахунок уже виставлено — коригування рахунку на фрахт."""
-    if not Invoice.objects.filter(trip_id=req.trip_id).exists():
+    if not (Invoice.objects.filter(trip_id=req.trip_id).exists()
+            or FreightBillLine.objects.filter(trip_id=req.trip_id, active=True).exists()):
         return []
     doc = f"додаткова угода № {req.addendum_number}" if getattr(req, "addendum_number", "") else "погоджений запит"
     return sync(req.trip, R.REDIRECT, f"{req.get_kind_display()}: {doc}", user=user)
@@ -304,13 +334,14 @@ def visible(trip: Trip, company_ids: set[int]) -> list[InvoiceCorrection]:
     kinds = invoices.visible_kinds(trip, company_ids)
     if not kinds:
         return []
-    return [c for c in trip.invoice_corrections.select_related("invoice").order_by("created_at", "id")
-            if c.invoice.kind in kinds]
+    return [c for c in trip.invoice_corrections.select_related("invoice", "freight_bill").order_by("created_at", "id")
+            if c.doc_kind in kinds]
 
 
 def brief(corr: InvoiceCorrection) -> dict:
-    return {"id": corr.id, "number": corr.number, "date": corr.date, "kind": corr.invoice.kind,
-            "invoice_id": corr.invoice_id, "invoice_number": corr.invoice.number, "invoice_date": corr.invoice.date,
+    return {"id": corr.id, "number": corr.number, "date": corr.date, "kind": corr.doc_kind,
+            "invoice_id": corr.invoice_id, "invoice_number": corr.doc_number, "invoice_date": corr.doc_date,
+            "freight_bill_id": corr.freight_bill_id, "trip_id": corr.trip_id, "ttn_number": corr.trip.ttn_number,
             "reason": corr.reason, "reason_display": corr.get_reason_display(), "basis": corr.basis,
             "before_total": corr.before_total, "after_total": corr.after_total, "difference": corr.difference,
             "vat": corr.vat, "vat_payer": corr.vat_payer}
@@ -327,17 +358,23 @@ def document(corr: InvoiceCorrection) -> dict:
     """Усе для друкованої форми коригування."""
     from .words import amount_in_words
 
-    trip, invoice = corr.trip, corr.invoice
+    trip = corr.trip
+    if corr.freight_bill_id:  # «сума рахунку» — рядок цієї ТТН у рахунку й акті
+        line = FreightBillLine.objects.filter(bill_id=corr.freight_bill_id, trip_id=trip.pk).first()
+        invoice_total = line.total if line else corr.freight_bill.total
+    else:
+        invoice_total = corr.invoice.total
     return {
         **brief(corr),
-        "kind_display": invoice.get_kind_display(),
+        "kind_display": corr.doc_kind_display,
+        "act_number": corr.freight_bill.act_number if corr.freight_bill_id else "",
         "issuer": _requisites(corr.issuer_details or {}),
         "issuer_is_platform": corr.issuer_id is None,
         "payer": _requisites(corr.payer_details or {}),
         "trip": {"id": trip.id, "ttn_number": trip.ttn_number, "order_id": trip.allocation.order_id,
                  "order_number": trip.allocation.order.number},
         "contract_number": trip.allocation.contract_number,
-        "invoice_total": invoice.total,
+        "invoice_total": invoice_total,
         "rows": compare(corr.before_lines, corr.after_lines),
         "dispute_id": corr.dispute_id,
         "compensation": ({"id": corr.compensation_id, "number": corr.compensation.number}
@@ -351,14 +388,15 @@ def document(corr: InvoiceCorrection) -> dict:
 def finance_info(trip: Trip, as_customer: bool) -> dict | None:
     """Коригування рейсу для «Фінансів» і картки рейсу: різниця за рахунком на фрахт і (замовнику) за рахунком
     на послуги платформи. Плюс — замовник доплачує, мінус — повертається замовнику. None — коригувань немає.
-    Бере prefetch trip.invoice_corrections (з invoice), якщо є."""
-    items = list(trip.invoice_corrections.all())
+    Бере prefetch trip.invoice_corrections (з invoice), якщо є. Коригування анульованого рахунку й акта не рахуються."""
+    items = [c for c in trip.invoice_corrections.all()
+             if not (c.freight_bill_id and c.freight_bill.state == c.freight_bill.State.CANCELLED)]
     if not items:
         return None
-    freight = sum((c.difference for c in items if c.invoice.kind == Invoice.Kind.FREIGHT), ZERO)
-    commission = sum((c.difference for c in items if c.invoice.kind == Invoice.Kind.COMMISSION), ZERO)
+    freight = sum((c.difference for c in items if c.doc_kind == Invoice.Kind.FREIGHT), ZERO)
+    commission = sum((c.difference for c in items if c.doc_kind == Invoice.Kind.COMMISSION), ZERO)
     if not as_customer:  # перевізнику плата платформи ні до чого
-        items = [c for c in items if c.invoice.kind == Invoice.Kind.FREIGHT]
+        items = [c for c in items if c.doc_kind == Invoice.Kind.FREIGHT]
         if not items:
             return None
         commission = ZERO

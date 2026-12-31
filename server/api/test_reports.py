@@ -38,6 +38,14 @@ class ReportTests(TestCase):
         return (Trip.objects.filter(status="delivered", allocation__order__customer=agro, invoices__isnull=False)
                 .distinct().order_by("ttn_number").first())
 
+    def bill(self, trip):
+        """Рахунок і акт на фрахт перевізника з цієї ТТН (одержувач підписав приймання)."""
+        from billing import freight_bills
+        from django.utils import timezone
+
+        Trip.objects.filter(pk=trip.pk, signed_consignee_at__isnull=True).update(signed_consignee_at=timezone.now())
+        return freight_bills.create(trip.allocation.carrier, [trip.pk])
+
     def login_carrier(self, trip):
         m = Membership.objects.filter(company=trip.allocation.carrier, is_active=True).select_related("user").first()
         self.client.force_login(m.user)
@@ -125,7 +133,11 @@ class ReportTests(TestCase):
         delivered = self.delivered()
         numbers = set(Invoice.objects.filter(trip=delivered).values_list("number", flat=True))
         row = next(x for x in rows if x["ТТН"] == delivered.ttn_number)
-        self.assertEqual(set(row["Рахунки"].split(", ")), numbers)  # обидва рахунки: фрахт і комісія
+        self.assertEqual(set(row["Рахунки"].split(", ")), numbers)  # рахунок на послуги платформи
+        bill = self.bill(delivered)
+        _, rows = self.table("finance")
+        row = next(x for x in rows if x["ТТН"] == delivered.ttn_number)
+        self.assertEqual(set(row["Рахунки"].split(", ")), numbers | {bill.invoice_number})  # + рахунок на фрахт
 
         self.login_carrier(delivered)
         header, rows = self.table("finance")
@@ -134,8 +146,7 @@ class ReportTests(TestCase):
                             and not x["Плата платформи, ставка"]
                             for x in rows))
         row = next(x for x in rows if x["ТТН"] == delivered.ttn_number)
-        freight = Invoice.objects.get(trip=delivered, kind=Invoice.Kind.FREIGHT)
-        self.assertEqual(row["Рахунки"], freight.number)  # рахунок на комісію перевізнику не показуємо
+        self.assertEqual(row["Рахунки"], bill.invoice_number)  # рахунок на комісію перевізнику не показуємо
 
         _, rows = self.table("finance", payment="paid")
         self.assertTrue(all(x["Стан оплати"] == "Виплачено перевізнику" for x in rows))
@@ -143,16 +154,18 @@ class ReportTests(TestCase):
 
     def test_invoices_only_issuer_and_payer(self):
         delivered = self.delivered()
+        bill = self.bill(delivered)
+        freight_kind = f"Рахунок на фрахт (акт № {bill.act_number})"
         self.login(AGRO)
         _, rows = self.table("invoices")
         kinds = {x["Вид"] for x in rows if x["ТТН"] == delivered.ttn_number}
-        self.assertEqual(kinds, {"Рахунок на фрахт", "Рахунок на послуги платформи"})
-        row = next(x for x in rows if x["ТТН"] == delivered.ttn_number and x["Вид"] == "Рахунок на фрахт")
+        self.assertEqual(kinds, {freight_kind, "Рахунок на послуги платформи"})
+        row = next(x for x in rows if x["ТТН"] == delivered.ttn_number and x["Вид"] == freight_kind)
         self.assertIn(",", row["Сума, грн"])
 
         self.login_carrier(delivered)
         _, rows = self.table("invoices")
-        self.assertEqual({x["Вид"] for x in rows}, {"Рахунок на фрахт"})
+        self.assertEqual({x["Вид"] for x in rows}, {freight_kind})
         _, rows = self.table("invoices", kind="commission")
         self.assertEqual(rows, [])
 

@@ -13,6 +13,7 @@ from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
 from audit.services import log
+from billing import freight_bills
 from companies import roles as perm
 from trips.models import Trip, TtnCounter
 
@@ -110,7 +111,18 @@ def registry_queryset(user, params):
         qs = qs.filter(signed_consignee_at__isnull=False)
     if (params.get("cargo") or "").isdigit():
         qs = qs.filter(allocation__order__cargo_type_id=int(params["cargo"]))
-    return qs.select_related(
+    # рахунок і акт на фрахт: billed=yes — ТТН уже в рахунку, billed=no — доставлена, ще не в рахунку
+    # (лише рейси, де компанія замовник чи перевізник; свій транспорт — без рахунків)
+    billed = params.get("billed")
+    if billed in ("yes", "no"):
+        ids = access.company_ids(user)
+        qs = qs.filter(Q(allocation__order__customer_id__in=ids) | Q(allocation__carrier_id__in=ids),
+                       allocation__own_fleet=False)
+        if billed == "yes":
+            qs = qs.filter(freight_bill_lines__active=True)
+        else:
+            qs = qs.filter(status=Trip.Status.DELIVERED).exclude(freight_bill_lines__active=True)
+    return qs.prefetch_related(freight_bills.active_lines_prefetch()).select_related(
         "allocation__carrier", "allocation__order__customer", "allocation__order__shipper",
         "allocation__order__consignee", "allocation__order__cargo_type", "consignee_override",
         "tractor", "trailer", "driver",
@@ -121,7 +133,8 @@ def _title(c) -> dict:
     return {"id": c.id, "title": str(c), "code": c.code}
 
 
-def registry_row(t, ids) -> dict:
+def registry_row(t, ids, money: bool = False) -> dict:
+    """money — користувач бачить суми: тоді замовнику й перевізнику — № рахунку й акта на фрахт, куди увійшла ТТН."""
     o = t.allocation.order
     consignee = t.cur_consignee
     roles = [r for r, cid in (("customer", o.customer_id), ("carrier", t.allocation.carrier_id),
@@ -152,7 +165,17 @@ def registry_row(t, ids) -> dict:
         "sign_state": sign_state(t),
         "sign_state_display": SIGN_STATES[sign_state(t)],
         "my_roles": roles,
+        **(_bill(t, roles) if money else {}),
     }
+
+
+def _bill(t, roles) -> dict:
+    """Рахунок і акт на фрахт ТТН: лише сторонам документа (замовник і перевізник); свій транспорт — без рахунку."""
+    if t.allocation.own_fleet or not ({"customer", "carrier"} & set(roles)):
+        return {}
+    line = freight_bills.active_line(t)
+    return {"freight_bill": freight_bills.link(line),
+            "billable": line is None and t.status == Trip.Status.DELIVERED}
 
 
 @api_view(["GET"])
@@ -160,7 +183,8 @@ def ttn_registry(request):
     """GET /api/ttn/ — реєстр ТТН сторінками (?limit=&offset=), фільтри — див. вище."""
     ids = access.company_ids(request.user)
     qs = registry_queryset(request.user, request.query_params)
-    return paginated(request, qs, lambda rows: [registry_row(t, ids) for t in rows],
+    money = access.sees_money(request.user)
+    return paginated(request, qs, lambda rows: [registry_row(t, ids, money) for t in rows],
                      sign_states=[{"value": k, "label": v} for k, v in SIGN_STATES.items()])
 
 
@@ -183,16 +207,26 @@ def ttn_report(request):
         Col("Підписав відправник", DATETIME), Col("Підписав водій", DATETIME), Col("Підписав одержувач", DATETIME),
         Col("Моя роль", width=18),
     ]
+    money = access.sees_money(user)
+    if money:
+        cols.append(Col("Рахунок на фрахт / акт", width=20))
 
     def rows():
         for t in qs.iterator(chunk_size=500):
-            r = registry_row(t, ids)
+            r = registry_row(t, ids, money)
             yield [
                 t.ttn_number, t.date, t.platform_code, t.order_ref, r["shipper"]["title"], r["consignee"]["title"],
                 r["carrier"]["title"], r["customer"]["title"], r["tractor"], r["trailer"], r["driver"], r["cargo"],
                 t.loaded_t, t.unloaded_t, t.shortage_t, t.get_status_display(), r["sign_state_display"],
                 t.signed_shipper_at, t.signed_driver_at, t.signed_consignee_at,
                 ", ".join(ROLE_LABEL[x] for x in r["my_roles"]),
-            ]
+            ] + ([_bill_text(r)] if money else [])
 
     return Export("reiestr-ttn", [Sheet("Реєстр ТТН", cols, rows())])
+
+
+def _bill_text(r: dict) -> str:
+    bill = r.get("freight_bill")
+    if bill:
+        return f"№ {bill['invoice_number']} / {bill['act_number']}"
+    return "ще не в рахунку" if r.get("billable") else ""

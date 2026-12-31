@@ -134,6 +134,11 @@ class ApiKeyTests(Base):
             self.assertIsNotNone(t["freight"])
 
     def test_invoices_only_issuer_or_payer(self):
+        # рахунки на фрахт за рейс більше не виставляються (рахунок і акт — billing/freight_bills.py); старі лишаються
+        from billing.legacy_testing import issue_legacy_freight_invoice
+
+        for trip in Trip.objects.filter(status=Trip.Status.DELIVERED, allocation__own_fleet=False):
+            issue_legacy_freight_invoice(trip)
         self.assertTrue(Invoice.objects.filter(issuer=self.pt).exists(), "у демо-даних мають бути рахунки")
         zl = self.pull_all("invoices", self.key_for(self.zl))
         ids = {i["id"] for i in zl}

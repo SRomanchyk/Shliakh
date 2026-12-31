@@ -193,6 +193,12 @@ class Command(BaseCommand):
         company_ids = list(scope["companies"].values_list("id", flat=True))
         # журнал — першим: після видалення компаній і користувачів посилання на них обнуляться
         AuditEntry.objects.filter(Q(company_id__in=company_ids) | Q(user_id__in=user_ids)).delete()
+        # рахунки й акти на фрахт захищають рейси й компанії (PROTECT): спершу коригування до них, потім документи
+        from billing.models import FreightBill, InvoiceCorrection
+
+        bills = FreightBill.objects.filter(Q(carrier_id__in=company_ids) | Q(customer_id__in=company_ids))
+        InvoiceCorrection.objects.filter(freight_bill__in=bills).delete()
+        bills.delete()
         Trip.objects.filter(id__in=list(scope["trips"].values_list("id", flat=True))).delete()
         Order.objects.filter(id__in=list(scope["orders"].values_list("id", flat=True))).delete()
         for key in ("tractors", "trailers", "drivers", "points"):

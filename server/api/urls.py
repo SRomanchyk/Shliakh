@@ -274,3 +274,15 @@ urlpatterns = [
     path("platform-acts/<int:pk>/object/", statement_views.platform_act_object, name="platform-act-object"),
     path("reconciliation/", statement_views.reconciliation_view, name="reconciliation"),
 ] + urlpatterns
+
+# --- рахунок і акт на фрахт з вибраних ТТН (billing/freight_bills.py) --------------------------------
+from . import freight_bill_views  # noqa: E402 — окремим блоком, щоб не конфліктувати з іншими гілками
+
+urlpatterns = [
+    path("freight-bills/", freight_bill_views.freight_bills, name="freight-bills"),
+    path("freight-bills/new/", freight_bill_views.freight_bill_create, name="freight-bill-create"),
+    path("freight-bills/<int:pk>/", freight_bill_views.freight_bill, name="freight-bill"),
+    path("freight-bills/<int:pk>/sign/", freight_bill_views.freight_bill_sign, name="freight-bill-sign"),
+    path("freight-bills/<int:pk>/object/", freight_bill_views.freight_bill_object, name="freight-bill-object"),
+    path("freight-bills/<int:pk>/cancel/", freight_bill_views.freight_bill_cancel, name="freight-bill-cancel"),
+] + urlpatterns
