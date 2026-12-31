@@ -21,7 +21,7 @@ from points.models import Point
 from trips.models import Trip
 from trips.services import _idle_point, idle_time
 
-from . import invoices, services
+from . import freight_bills, invoices, services
 from .models import Invoice
 
 AGRO = "logist@agro-shid.example"        # замовник
@@ -126,14 +126,13 @@ class IdleTripTests(TestCase):
         self.assertIn("на вивантаженні", line["unloading_idle_description"])
         self.assertIn("норма 0,5 год", line["unloading_idle_description"])
 
-        # Рахунок, виставлений із двома рядками простою: сума, ПДВ і рядки документа
-        trip.invoices.all().delete()
-        inv = next(i for i in invoices.issue_invoices(trip) if i.kind == Invoice.Kind.FREIGHT)
+        # Рядок ТТН у рахунку й акті на фрахт: дві колонки простою, сума — фрахт + простій
+        values = freight_bills.line_values(trip)
         freight = services.amounts(trip)["freight"]
-        self.assertEqual(inv.total, freight + Decimal("775.00"))
-        lines = invoices.document(inv)["lines"]
-        self.assertEqual([l["total"] for l in lines], [freight, Decimal("750.00"), Decimal("25.00")])
-        self.assertEqual([l["price"] for l in lines[1:]], [Decimal(500), Decimal(100)])
+        self.assertEqual(values["freight"], freight)
+        self.assertEqual((values["idle_total"], values["unloading_idle_total"]), (Decimal("750.00"), Decimal("25.00")))
+        self.assertEqual((values["idle_price"], values["unloading_idle_price"]), (Decimal(500), Decimal(100)))
+        self.assertEqual(values["total"], freight + Decimal("775.00"))
 
     def test_unloading_paid_loading_free(self):
         """Ставка 0 на завантаженні — простій там видно, але оплачується лише вивантаження."""
@@ -168,29 +167,23 @@ class IdleTripTests(TestCase):
         self.assertIsNone(i["unloading"]["arrived_at"])
         self.assertEqual(i["amount"], Decimal(0))
 
-    # --- рахунок на фрахт ---
+    # --- рахунок і акт на фрахт (рядок ТТН) ---
 
     def test_invoice_has_idle_line(self):
-        inv = self.unloading.invoices.get(kind=Invoice.Kind.FREIGHT)
+        v = freight_bills.line_values(self.unloading)
         freight = services.amounts(self.unloading)["freight"]
-        self.assertEqual(inv.idle_total, Decimal(0))  # на завантаженні простою немає
-        self.assertEqual((inv.unloading_idle_hours, inv.unloading_idle_price, inv.unloading_idle_total),
+        self.assertEqual(v["idle_total"], Decimal(0))  # на завантаженні простою немає
+        self.assertEqual((v["unloading_idle_hours"], v["unloading_idle_price"], v["unloading_idle_total"]),
                          (Decimal("1.5"), Decimal(350), Decimal("525.00")))
-        self.assertEqual(inv.idle_sum, Decimal("525.00"))
-        self.assertEqual(inv.total, freight + Decimal("525.00"))
-        self.assertEqual(inv.vat, invoices.vat_of(inv.total, inv.vat_payer))
-        self.assertIn("на вивантаженні: 1,5 год", inv.unloading_idle_description)
-        lines = invoices.document(inv)["lines"]
-        self.assertEqual(len(lines), 2)
-        self.assertEqual(lines[0]["total"], freight)
-        self.assertEqual((lines[1]["quantity"], lines[1]["unit"], lines[1]["total"]),
-                         (Decimal("1.5"), "год", Decimal("525.00")))
+        self.assertEqual(v["total"], freight + Decimal("525.00"))
+        self.assertIn("на вивантаженні: 1,5 год", v["unloading_idle_description"])
+        self.assertFalse(self.unloading.invoices.filter(kind=Invoice.Kind.FREIGHT).exists())  # за рейс — більше ні
 
     def test_no_idle_line_without_idle(self):
-        inv = self.plain.invoices.get(kind=Invoice.Kind.FREIGHT)
-        self.assertEqual((inv.idle_total, inv.idle_description), (Decimal(0), ""))
-        self.assertEqual((inv.unloading_idle_total, inv.unloading_idle_description), (Decimal(0), ""))
-        self.assertEqual(len(invoices.document(inv)["lines"]), 1)
+        v = freight_bills.line_values(self.plain)
+        self.assertEqual((v["idle_total"], v["idle_description"]), (Decimal(0), ""))
+        self.assertEqual((v["unloading_idle_total"], v["unloading_idle_description"]), (Decimal(0), ""))
+        self.assertEqual(v["total"], v["freight"])
 
     def test_no_commission_on_idle_and_reserve_unchanged(self):
         a = services.amounts(self.unloading)

@@ -1,4 +1,4 @@
-"""Рахунки на фрахт і комісію, сума словами."""
+"""Рахунки за рейсом (послуги платформи; старі на фрахт), сума словами."""
 
 import io
 from decimal import Decimal
@@ -8,8 +8,6 @@ from django.core.management import call_command
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 
-from companies.models import Company
-from trips import services as trip_services
 from trips.models import Trip
 
 from . import invoices, services
@@ -63,6 +61,9 @@ class WordsTests(SimpleTestCase):
 
 @override_settings(PLATFORM_FEE_PER_T="10")
 class InvoiceTests(TestCase):
+    """Рахунок на послуги платформи за рейсом виставляється сам; рахунок на фрахт за рейс — більше ні
+    (рахунок і акт на фрахт формує перевізник із вибраних ТТН — billing/test_freight_bills.py)."""
+
     @classmethod
     def setUpTestData(cls):
         call_command("load_demo_trips", stdout=io.StringIO())
@@ -76,15 +77,12 @@ class InvoiceTests(TestCase):
         return self.client.get(reverse("api:trip-invoice", args=[(trip or self.trip).id, kind]))
 
     def test_issued_on_delivery_with_final_amounts(self):
-        """Рахунки з'являються, щойно рейс доставлено, і суми — за фактичною вагою."""
+        """Рахунок на послуги платформи з'являється, щойно рейс доставлено, сума — за фактичною вагою.
+        Рахунку на фрахт за рейс немає."""
         inv = {i.kind: i for i in self.trip.invoices.all()}
-        self.assertEqual(set(inv), {Invoice.Kind.FREIGHT, Invoice.Kind.COMMISSION})
+        self.assertEqual(set(inv), {Invoice.Kind.COMMISSION})
         a = services.amounts(self.trip)
         self.assertTrue(a["final"])
-        self.assertEqual(inv["freight"].total, a["freight"])
-        self.assertEqual(inv["freight"].issuer, self.trip.allocation.carrier)
-        self.assertEqual(inv["freight"].payer, self.trip.allocation.order.customer)
-        self.assertEqual(inv["freight"].quantity, self.trip.unloaded_t)
         self.assertEqual(inv["commission"].total, a["commission"])
         self.assertEqual((inv["commission"].quantity, inv["commission"].unit, inv["commission"].price),
                          (self.trip.unloaded_t, "т", Decimal("10.00")))  # тонни × 10 грн
@@ -93,13 +91,11 @@ class InvoiceTests(TestCase):
         self.assertFalse(self.moving.invoices.exists())
 
     def test_numbers_sequential_per_issuer_and_year(self):
-        pt = Company.objects.get(code="99000108")
-        seqs = list(Invoice.objects.filter(issuer=pt).order_by("seq").values_list("seq", flat=True))
-        self.assertEqual(seqs, list(range(1, len(seqs) + 1)))
         platform = list(Invoice.objects.filter(issuer__isnull=True).order_by("seq").values_list("seq", flat=True))
         self.assertEqual(platform, list(range(1, len(platform) + 1)))
-        i = Invoice.objects.filter(issuer=pt).first()
+        i = Invoice.objects.filter(issuer__isnull=True).first()
         self.assertEqual(i.number, f"{i.seq}/{i.date:%y}")
+        self.assertFalse(Invoice.objects.filter(issuer__isnull=False).exists())  # на фрахт за рейс — більше ні
 
     def test_issue_is_idempotent_and_number_frozen(self):
         before = {i.kind: (i.number, i.total) for i in self.trip.invoices.all()}
@@ -112,34 +108,31 @@ class InvoiceTests(TestCase):
 
     def test_late_issue_for_old_trip_continues_numbering(self):
         Invoice.objects.filter(trip=self.trip).delete()
-        pt = self.trip.allocation.carrier
-        last = max(Invoice.objects.filter(issuer=pt).values_list("seq", flat=True))
+        last = max(Invoice.objects.filter(issuer__isnull=True).values_list("seq", flat=True))
+        self.login(AGRO)
+        r = self.get_invoice("commission")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(Invoice.objects.get(trip=self.trip, kind="commission").seq, last + 1)
+        self.assertFalse(Invoice.objects.filter(trip=self.trip, kind="freight").exists())
+
+    def test_freight_invoice_per_trip_no_longer_issued(self):
         self.login(AGRO)
         r = self.get_invoice("freight")
-        self.assertEqual(r.status_code, 200, r.content)
-        self.assertEqual(Invoice.objects.get(trip=self.trip, kind="freight").seq, last + 1)
-
-    def test_vat_extracted_for_vat_payer(self):
-        carrier = self.moving.allocation.carrier
-        Company.objects.filter(pk=carrier.pk).update(is_vat_payer=True, vat_number="123456789012")
-        trip = Trip.objects.get(pk=self.moving.pk)
-        trip_services.load(trip, Decimal("24.8"))
-        trip_services.arrive_unloading(trip)
-        trip_services.deliver(trip, Decimal("24.6"))
-        i = trip.invoices.get(kind="freight")
-        self.assertTrue(i.vat_payer)
-        self.assertEqual(i.vat, services.money(i.total / 6))
-        self.assertEqual(trip.invoices.get(kind="commission").vat, Decimal("0.00"))
+        self.assertEqual(r.status_code, 404)
+        self.assertIn("вибраних ТТН", r.json()["detail"])
+        r = self.client.get(reverse("api:trip-invoices", args=[self.trip.id])).json()
+        self.assertIsNone(r["freight_bill"])  # ще не в рахунку й акті
 
     def test_access_issuer_and_payer_only(self):
-        self.login(AGRO)  # замовник — платник обох
+        self.login(AGRO)  # замовник — платник
         r = self.client.get(reverse("api:trip-invoices", args=[self.trip.id])).json()
-        self.assertEqual([i["kind"] for i in r["invoices"]], ["freight", "commission"])
+        self.assertEqual(r["kinds"], ["freight", "commission"])
+        self.assertEqual([i["kind"] for i in r["invoices"]], ["commission"])
         self.assertEqual(self.get_invoice("commission").status_code, 200)
-        self.login(PT)  # перевізник — лише свій рахунок на фрахт
+        self.login(PT)  # перевізник — лише фрахт (рахунок і акт), не послуги платформи
         r = self.client.get(reverse("api:trip-invoices", args=[self.trip.id])).json()
-        self.assertEqual([i["kind"] for i in r["invoices"]], ["freight"])
-        self.assertEqual(self.get_invoice("freight").status_code, 200)
+        self.assertEqual(r["kinds"], ["freight"])
+        self.assertEqual(r["invoices"], [])
         self.assertEqual(self.get_invoice("commission").status_code, 404)
         for email in (TERMINAL, DK):  # одержувач рейсу й чужий перевізник
             self.login(email)
@@ -150,7 +143,7 @@ class InvoiceTests(TestCase):
 
     def test_not_issued_before_delivery(self):
         self.login(AGRO)
-        r = self.get_invoice("freight", self.moving)
+        r = self.get_invoice("commission", self.moving)
         self.assertEqual(r.status_code, 404)
         self.assertIn("доставлено", r.json()["detail"])
         r = self.client.get(reverse("api:trip-invoices", args=[self.moving.id])).json()
@@ -159,11 +152,22 @@ class InvoiceTests(TestCase):
 
     def test_document_fields_and_words(self):
         self.login(AGRO)
-        d = self.get_invoice("freight").json()
+        d = self.get_invoice("commission").json()
         self.assertEqual(d["payer"]["code"], self.trip.allocation.order.customer.code)
-        self.assertEqual(d["issuer"]["code"], self.trip.allocation.carrier.code)
         self.assertIn(self.trip.ttn_number, d["description"])
         self.assertEqual(d["total_in_words"], amount_in_words(Decimal(str(d["total"]))))
+
+    def test_legacy_freight_invoice_still_shown(self):
+        """Старий рахунок на фрахт за рейс лишається історичним документом: видно й друкується."""
+        from .legacy_testing import issue_legacy_freight_invoice
+
+        legacy = issue_legacy_freight_invoice(self.trip)
+        self.login(PT)
+        r = self.client.get(reverse("api:trip-invoices", args=[self.trip.id])).json()
+        self.assertEqual([i["kind"] for i in r["invoices"]], ["freight"])
+        d = self.get_invoice("freight").json()
+        self.assertEqual((d["number"], Decimal(str(d["total"]))), (legacy.number, legacy.total))
+        self.assertEqual(d["issuer"]["code"], self.trip.allocation.carrier.code)
 
     def test_platform_requisites_not_configured(self):
         self.login(AGRO)

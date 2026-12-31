@@ -19,6 +19,7 @@ from orders.models import Order
 from trips.models import Trip
 
 from . import invoices
+from .legacy_testing import issue_legacy_freight_invoice
 from .models import Invoice
 
 AGRO = "logist@agro-shid.example"        # замовник (платник)
@@ -43,6 +44,7 @@ class InvoiceRequisitesSnapshotTests(TestCase):
         # Демо-рахунки виставлені без налаштувань платформи — виставляємо рахунки рейсу наново
         self.trip.invoices.all().delete()
         invoices.issue_invoices(self.trip)
+        issue_legacy_freight_invoice(self.trip)  # старий рахунок на фрахт за рейс (історичний документ)
         self.freight = self.trip.invoices.get(kind=Invoice.Kind.FREIGHT)
         self.commission = self.trip.invoices.get(kind=Invoice.Kind.COMMISSION)
         self.carrier = self.trip.allocation.carrier
@@ -77,6 +79,7 @@ class InvoiceRequisitesSnapshotTests(TestCase):
         # Новий рахунок (інший рейс) — уже з новими реквізитами
         self.trip.invoices.all().delete()
         invoices.issue_invoices(Trip.objects.get(pk=self.trip.pk))
+        issue_legacy_freight_invoice(self.trip)
         self.assertEqual(self.doc("freight")["issuer"]["iban"], NEW_IBAN)
 
     def test_platform_change_does_not_touch_issued_commission(self):

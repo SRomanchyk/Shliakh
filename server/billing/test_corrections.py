@@ -1,5 +1,8 @@
 """Коригування до рахунків (хвиля 6): суми й ПДВ, ланцюжок «було → стало», нумерація без гонок, правило
-«коригування чи компенсація», права (чуже не видно, диспетчер без сум), свій транспорт без коригувань."""
+«коригування чи компенсація», права (чуже не видно, диспетчер без сум), свій транспорт без коригувань.
+
+Тут — коригування до старих рахунків на фрахт за рейс (історичні документи, створюються legacy_testing) і до
+рахунків на послуги платформи. Коригування до рахунку й акта на фрахт з вибраних ТТН — test_freight_bills.py."""
 
 import io
 from decimal import Decimal
@@ -21,6 +24,7 @@ from trips import services as trip_services
 from trips.models import Compensation, Dispute, Trip
 
 from . import corrections, invoices, services
+from .legacy_testing import issue_legacy_freight_invoice
 from .models import CorrectionCounter, Invoice, InvoiceCorrection
 
 AGRO = "logist@agro-shid.example"        # замовник
@@ -46,6 +50,7 @@ class CorrectionTests(TestCase):
     def setUp(self):
         self.trip = self.fresh(Trip.objects.get(allocation__order__number=1042, seq=1))
         self.customer, self.carrier = self.trip.order.customer, self.trip.carrier
+        issue_legacy_freight_invoice(self.trip)  # старий рахунок на фрахт за рейс
 
     def fresh(self, trip):
         return Trip.objects.select_related("allocation__order").get(pk=trip.pk)
@@ -124,6 +129,7 @@ class CorrectionTests(TestCase):
         Company.objects.filter(pk=self.carrier.pk).update(is_vat_payer=True, vat_number="123456789012")
         Invoice.objects.filter(trip=self.trip).delete()
         invoices.issue_invoices(self.fresh(self.trip))
+        issue_legacy_freight_invoice(self.trip)
         self.assertTrue(self.inv("freight").vat_payer)
         self.fix(self.trip.unloaded_t - Decimal("0.6"))
         f = InvoiceCorrection.objects.get(invoice__trip=self.trip, invoice__kind="freight")
@@ -165,6 +171,7 @@ class CorrectionTests(TestCase):
 
     def test_numbers_sequential_across_trips(self):
         other = self.fresh(Trip.objects.get(allocation__order__number=1042, seq=2))
+        issue_legacy_freight_invoice(other)
         self.fix(self.trip.unloaded_t - Decimal("0.1"))
         self.fix(other.unloaded_t - Decimal("0.1"), trip=other)
         seqs = list(InvoiceCorrection.objects.filter(issuer=self.carrier).order_by("seq").values_list("seq", flat=True))
@@ -211,6 +218,7 @@ class CorrectionTests(TestCase):
         self.sign(c)
         self.assertFalse(InvoiceCorrection.objects.filter(trip=trip).exists())
         invoices.issue_invoices(trip)
+        issue_legacy_freight_invoice(trip)
         corr = InvoiceCorrection.objects.get(trip=trip)
         self.assertEqual(corr.difference, -c.amount)  # зменшення простою — не більше нарахованого
         invoices.issue_invoices(trip)

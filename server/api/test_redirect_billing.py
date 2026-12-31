@@ -8,7 +8,7 @@ from decimal import Decimal
 from django.urls import reverse
 from django.utils import timezone
 
-from billing import invoices, services
+from billing import freight_bills, invoices, services
 from billing.models import Invoice, TripPayment
 from notifications.models import Notification
 from trips.models import Trip, TripChangeRequest, TripRouteProposal
@@ -41,7 +41,12 @@ class RedirectBillingTests(RedirectBase):
             unloaded_t=Decimal(unloaded), signed_consignee_at=now)
         trip.refresh_from_db()
         trip.invoices.all().delete()
-        return {i.kind: i for i in invoices.issue_invoices(trip)}
+        result = {i.kind: i for i in invoices.issue_invoices(trip)}
+        # рахунок на фрахт — рахунок і акт перевізника з цієї ТТН; Invoice.Kind.FREIGHT — її рядок
+        bill = freight_bills.create(trip.allocation.carrier, [trip.pk])
+        result[Invoice.Kind.FREIGHT] = bill.lines.get()
+        result["bill"] = bill
+        return result
 
     def accountant(self):
         return self.colleague("buh@agro-shid.example", self.agro, P.ACCOUNTANT)
@@ -67,16 +72,16 @@ class RedirectBillingTests(RedirectBase):
 
         # рахунок на фрахт: окремий рядок доплати, ПДВ від усієї суми; плата платформи — лише від тонн
         inv = self.deliver(trip)
-        freight, commission = inv[Invoice.Kind.FREIGHT], inv[Invoice.Kind.COMMISSION]
+        freight, commission, bill = inv[Invoice.Kind.FREIGHT], inv[Invoice.Kind.COMMISSION], inv["bill"]
         a = services.amounts(trip)
         self.assertEqual(freight.redirect_total, Decimal("1500.00"))
         self.assertEqual(freight.total, a["freight"] + freight.idle_sum + Decimal("1500.00"))
-        self.assertEqual(freight.vat, invoices.vat_of(freight.total, freight.vat_payer))
-        lines = invoices.document(freight)["lines"]
-        self.assertEqual(lines[0]["total"], a["freight"])
-        self.assertEqual((lines[-1]["unit"], lines[-1]["quantity"], lines[-1]["total"]),
+        self.assertEqual(bill.vat, invoices.vat_of(bill.total, bill.vat_payer))
+        self.assertEqual(freight.freight, a["freight"])
+        last = freight.redirect_lines[-1]
+        self.assertEqual((last["unit"], Decimal(last["quantity"]), Decimal(last["total"])),
                          ("рейс", Decimal(1), Decimal("1500.00")))
-        self.assertIn(req.addendum_number, lines[-1]["description"])
+        self.assertIn(req.addendum_number, last["description"])
         self.assertEqual(commission.total, services.money(a["fee_per_t"] * a["weight_t"]))
         self.assertEqual(commission.redirect_total, Decimal(0))
 
