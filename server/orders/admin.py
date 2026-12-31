@@ -2,7 +2,7 @@ from django.contrib import admin, messages
 from django.core.exceptions import ValidationError
 
 from . import services
-from .models import Allocation, CargoType, Offer, Order, num
+from .models import Allocation, CargoType, ContractRevision, Offer, Order, num
 
 
 def run_action(modeladmin, request, queryset, func, done):
@@ -120,8 +120,24 @@ class OfferAdmin(admin.ModelAdmin):
         run_action(self, request, queryset, services.accept_offer, "Прийнято пропозицій")
 
 
+class ContractRevisionInline(admin.TabularInline):
+    """Узгодження договору (хвиля 5): редакції лише для перегляду — їх створюють сторони в кабінеті."""
+
+    model = ContractRevision
+    fk_name = "allocation"
+    extra = 0
+    can_delete = False
+    fields = ["number", "status", "company", "author", "created_at", "comment", "terms", "decided_by",
+              "decided_at", "decision_comment"]
+    readonly_fields = fields
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+
 @admin.register(Allocation)
 class AllocationAdmin(admin.ModelAdmin):
+    inlines = [ContractRevisionInline]  # узгодження договору (хвиля 5)
     list_display = ["order", "carrier", "trips", "rate_display", "amount_display", "contract_number", "contract_status",
                     "own_fleet"]
     list_filter = ["contract_status", "own_fleet", "carrier"]  # власний транспорт

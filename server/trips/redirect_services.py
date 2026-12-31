@@ -243,11 +243,11 @@ def _idle_at_old_point(trip: Trip, stage: str, now) -> tuple[Decimal | None, Dec
     """Машина вже стояла на старій точці: простій понад норму там (розділ 2.5) — години й сума."""
     from .services import _idle_point  # та сама формула простою, що й у рахунку (норма, округлення до 15 хв)
 
-    o = trip.order
+    a = trip.allocation  # норма й ставка простою — з договору-заявки (узгодження, хвиля 5)
     if stage == "loading":
-        data = _idle_point(trip.arrived_loading_at, now, o.loading_free_hours, o.loading_idle_rate)
+        data = _idle_point(trip.arrived_loading_at, now, a.loading_free_hours, a.loading_idle_rate)
     else:  # машина виїжджає зі старої точки зараз — простій там рахується до цієї миті
-        data = _idle_point(trip.arrived_unloading_at, now, o.unloading_free_hours, o.unloading_idle_rate)
+        data = _idle_point(trip.arrived_unloading_at, now, a.unloading_free_hours, a.unloading_idle_rate)
     hours, amount = data.get("over_hours"), data.get("amount")
     if not hours:
         return None, None

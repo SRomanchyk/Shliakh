@@ -13,6 +13,7 @@ from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.db.models import Max, Q, Sum
+from django.utils import timezone
 
 from companies.models import Company
 from fleet.models import BodyType, Trailer, body_choices, require_active
@@ -397,6 +398,42 @@ class Allocation(models.Model):
         help_text="Рейси везе сам замовник власним автопарком: без договору-заявки, рахунків і плати платформи",
     )
 
+    # --- Узгодження договору-заявки (хвиля 5, orders/contract_terms.py) ---
+    # Умови з погодженої обома сторонами редакції договору. Порожньо — як у замовленні (спільна умова для
+    # усіх перевізників); заповнено — сторони домовилися інакше саме в цьому договорі. Читати умови треба
+    # через властивості нижче (loading_free_hours, loss_norm_percent…), а не з Order напряму.
+    contract_date_from = models.DateField("завантаження з (за договором)", null=True, blank=True, editable=False)
+    contract_date_to = models.DateField("завантаження по (за договором)", null=True, blank=True, editable=False)
+    contract_loading_free_hours = models.DecimalField(
+        "безкоштовний час на завантаженні, год (за договором)", max_digits=4, decimal_places=1,
+        null=True, blank=True, editable=False,
+    )
+    contract_loading_idle_rate = models.DecimalField(
+        "ставка простою на завантаженні, грн/год (за договором)", max_digits=8, decimal_places=2,
+        null=True, blank=True, editable=False,
+    )
+    contract_unloading_free_hours = models.DecimalField(
+        "безкоштовний час на вивантаженні, год (за договором)", max_digits=4, decimal_places=1,
+        null=True, blank=True, editable=False,
+    )
+    contract_unloading_idle_rate = models.DecimalField(
+        "ставка простою на вивантаженні, грн/год (за договором)", max_digits=8, decimal_places=2,
+        null=True, blank=True, editable=False,
+    )
+    contract_loss_percent = models.DecimalField(
+        "норма природного убутку, % (за договором)", max_digits=5, decimal_places=3,
+        null=True, blank=True, editable=False,
+    )
+    contract_cargo_price_per_t = models.DecimalField(
+        "ціна вантажу за т з ПДВ, грн (за договором)", max_digits=10, decimal_places=2,
+        null=True, blank=True, editable=False,
+    )
+    payment_days = models.PositiveSmallIntegerField(
+        "строк оплати, днів", null=True, blank=True, editable=False,
+        help_text="Після підпису акта одержувачем; порожньо — за типовими умовами платформи",
+    )
+    special_terms = models.TextField("особливі умови", blank=True, editable=False)
+
     class Meta:
         verbose_name = "розподіл на перевізника"
         verbose_name_plural = "розподіл між перевізниками"
@@ -450,3 +487,107 @@ class Allocation(models.Model):
         if self.order.rate_unit == Order.RateUnit.PER_T:
             return self.rate * self.volume_t
         return self.rate * self.trips
+
+    # --- Узгодження договору-заявки: чинні умови цього договору (перевизначення або з замовлення) ---
+    def _contract_term(self, own: str, order_value):
+        value = getattr(self, own)
+        return order_value if value is None else value
+
+    @property
+    def date_from(self):
+        return self._contract_term("contract_date_from", self.order.date_from)
+
+    @property
+    def date_to(self):
+        return self._contract_term("contract_date_to", self.order.date_to)
+
+    @property
+    def loading_free_hours(self) -> Decimal:
+        return self._contract_term("contract_loading_free_hours", self.order.loading_free_hours)
+
+    @property
+    def loading_idle_rate(self) -> Decimal:
+        return self._contract_term("contract_loading_idle_rate", self.order.loading_idle_rate)
+
+    @property
+    def unloading_free_hours(self) -> Decimal:
+        return self._contract_term("contract_unloading_free_hours", self.order.unloading_free_hours)
+
+    @property
+    def unloading_idle_rate(self) -> Decimal:
+        return self._contract_term("contract_unloading_idle_rate", self.order.unloading_idle_rate)
+
+    @property
+    def loss_norm_percent(self) -> Decimal:
+        return self._contract_term("contract_loss_percent", self.order.loss_norm_percent)
+
+    @property
+    def cargo_price_per_t(self):
+        return self._contract_term("contract_cargo_price_per_t", self.order.cargo_price_per_t)
+
+    @property
+    def period_display(self) -> str:
+        """Період завантаження за договором з годинами вікна замовлення: «12.01–15.01.2027, з 08:00»."""
+        f, t = self.date_from, self.date_to
+        if not (f and t):
+            return ""
+        period = f"{f:%d.%m.%Y}" if f == t else f"{f:%d.%m}–{t:%d.%m.%Y}"
+        hours = self.order.loading_hours
+        return f"{period}, {hours}" if hours else period
+
+
+# --- Узгодження договору-заявки (хвиля 5, рішення 30.12.2026) --------------------------------------------
+
+class ContractRevision(models.Model):
+    """Редакція договору-заявки: умови, що впливають на гроші, і хто їх запропонував.
+
+    Редакція 1 — з даних угоди (погоджена одразу). Далі будь-яка сторона пропонує зміни; друга погоджує,
+    відхиляє з коментарем або пропонує свою редакцію. Погоджена редакція стає чинними умовами розподілу
+    (поля contract_* в Allocation). Підписується лише погоджена обома редакція. Логіка — orders/contract_terms.py.
+    """
+
+    class Status(models.TextChoices):
+        PROPOSED = "proposed", "Запропоновано"
+        ACCEPTED = "accepted", "Погоджено"
+        REJECTED = "rejected", "Відхилено"
+        SUPERSEDED = "superseded", "Замінено новою редакцією"
+        WITHDRAWN = "withdrawn", "Відкликано"
+
+    allocation = models.ForeignKey(
+        Allocation, on_delete=models.CASCADE, related_name="revisions", verbose_name="договір-заявка",
+    )
+    number = models.PositiveSmallIntegerField("№ редакції")
+    company = models.ForeignKey(
+        Company, on_delete=models.PROTECT, null=True, blank=True, related_name="+",
+        verbose_name="хто запропонував (компанія)", help_text="Порожньо — редакція з даних угоди",
+    )
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+",
+        verbose_name="хто запропонував",
+    )
+    created_at = models.DateTimeField("запропоновано", default=timezone.now)
+    status = models.CharField("стан", max_length=12, choices=Status.choices, default=Status.PROPOSED)
+    comment = models.CharField("коментар автора", max_length=1000, blank=True)
+    terms = models.JSONField("умови", help_text="Значення змінюваних умов (рядки), див. contract_terms.TERMS")
+    decided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+",
+        verbose_name="хто вирішив",
+    )
+    decided_at = models.DateTimeField("вирішено", null=True, blank=True)
+    decision_comment = models.CharField("коментар до рішення", max_length=1000, blank=True)
+
+    class Meta:
+        verbose_name = "редакція договору-заявки"
+        verbose_name_plural = "редакції договорів-заявок"
+        ordering = ["allocation", "number"]
+        constraints = [
+            models.UniqueConstraint(fields=["allocation", "number"], name="contract_revision_number"),
+            # непогоджена пропозиція одна: нова редакція замінює попередню
+            models.UniqueConstraint(
+                fields=["allocation"], condition=Q(status="proposed"), name="one_proposed_revision",
+                violation_error_message="До цього договору вже є непогоджена пропозиція.",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Договір-заявка {self.allocation.contract_number}, редакція {self.number} ({self.get_status_display()})"

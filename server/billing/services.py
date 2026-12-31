@@ -126,7 +126,6 @@ def redirect_lines(trip: Trip) -> list[dict]:
     if not reqs:
         return result
     tonnes = freight_weight(trip) if trip.unloaded_t is not None else surcharge_tonnes(trip)
-    order = trip.allocation.order
     for r in reqs:
         kind = r.get_kind_display().lower()
         new = r.changes[0]["new"] if r.changes else ""
@@ -143,7 +142,8 @@ def redirect_lines(trip: Trip) -> list[dict]:
                 "total": money(r.surcharge_rate * quantity), "kind": "surcharge", "request": r.pk,
             })
         if r.idle_amount:
-            rate = order.loading_idle_rate if r.stage == r.Stage.LOADING else order.unloading_idle_rate
+            terms = trip.allocation  # умови договору-заявки (узгодження, хвиля 5)
+            rate = terms.loading_idle_rate if r.stage == r.Stage.LOADING else terms.unloading_idle_rate
             result.append({
                 "description": (f"Простій понад норму на попередній точці ({old}) до зміни маршруту ({kind}): "
                                 f"{_num(r.idle_hours or Decimal(0))} год, ТТН № {trip.ttn_number}")[:300],

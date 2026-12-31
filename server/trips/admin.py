@@ -381,7 +381,7 @@ class DisputeAdmin(admin.ModelAdmin):
         norm = ""
         if shortage is not None and t.loaded_t and compensation.shortage_over_norm(t):
             # норма убутку й похибка ваг — із замовлення (компенсації, ПС-11)
-            norm = f" — понад норму {num(t.order.loss_norm_percent + t.order.scale_tolerance_percent)} %"
+            norm = f" — понад норму {num(t.allocation.loss_norm_percent + t.order.scale_tolerance_percent)} %"
         return format_html("План {} · завантажено {} (талон {}) · вивантажено {} (талон {}) · недостача {}{}",
                            f(t.planned_t), f(t.loaded_t), t.loading_ticket or "—", f(t.unloaded_t),
                            t.unloading_ticket or "—", f(shortage), norm)

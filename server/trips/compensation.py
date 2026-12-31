@@ -80,10 +80,10 @@ def shortage_calc(trip: Trip) -> dict | None:
         return None
     order = trip.order
     shortage = trip.loaded_t - trip.unloaded_t
-    norm, scale = order.loss_norm_percent, order.scale_tolerance_percent
+    norm, scale = trip.allocation.loss_norm_percent, order.scale_tolerance_percent  # норма — з договору
     tolerance = (trip.loaded_t * (norm + scale) / HUNDRED).quantize(KG, rounding=ROUND_HALF_UP)
     over = max(shortage - tolerance, Decimal("0"))
-    price = order.cargo_price_per_t
+    price = trip.allocation.cargo_price_per_t  # ціна вантажу — з договору-заявки (хвиля 5)
     return {
         "loaded_t": trip.loaded_t, "unloaded_t": trip.unloaded_t,
         "loading_ticket": trip.loading_ticket, "unloading_ticket": trip.unloading_ticket,
@@ -102,7 +102,7 @@ def shortage_over_norm(trip: Trip) -> bool:
 
 def cargo_value(trip: Trip):
     """Вартість вантажу рейсу за ціною з замовлення — межа компенсації пошкодження (4.3)."""
-    price = trip.order.cargo_price_per_t
+    price = trip.allocation.cargo_price_per_t
     weight = trip.loaded_t or trip.planned_t
     return money(weight * price) if price and weight else None
 
@@ -118,7 +118,7 @@ def _calc_snapshot(dispute: Dispute) -> tuple[dict, Decimal | None]:
     if dispute.reason == Dispute.Reason.DAMAGE:
         limit = cargo_value(trip)
         return {"loaded_t": _s(trip.loaded_t), "unloaded_t": _s(trip.unloaded_t),
-                "price_per_t": _s(trip.order.cargo_price_per_t), "cargo_value": _s(limit),
+                "price_per_t": _s(trip.allocation.cargo_price_per_t), "cargo_value": _s(limit),
                 "damage_note": trip.damage_note[:1000]}, limit
     return {}, None
 

@@ -577,4 +577,30 @@ def contract(request, pk):
         "rate_unit_display": o.get_rate_unit_display(),
         "amount": allocation.amount if money else None,
         "sees_money": money,
+        **_contract_revision_info(allocation, money),  # узгодження договору (хвиля 5)
     })
+
+
+def _contract_revision_info(allocation: Allocation, money: bool) -> dict:
+    """Узгодження договору (хвиля 5): чинна редакція й умови договору (перевизначені або з замовлення)."""
+    from orders import contract_terms
+
+    current = contract_terms.current_revision(allocation)
+    pending = contract_terms.pending(allocation)
+    return {
+        "revision": {"number": current.number if current else 1,
+                     "at": (current.decided_at or current.created_at) if current else allocation.created_at},
+        "pending_revision": pending.number if pending else None,
+        "terms": {
+            "date_from": allocation.date_from, "date_to": allocation.date_to,
+            "period_display": allocation.period_display,
+            "loading_free_hours": allocation.loading_free_hours,
+            "loading_idle_rate": allocation.loading_idle_rate if money else None,
+            "unloading_free_hours": allocation.unloading_free_hours,
+            "unloading_idle_rate": allocation.unloading_idle_rate if money else None,
+            "loss_norm_percent": allocation.loss_norm_percent,
+            "cargo_price_per_t": allocation.cargo_price_per_t,
+            "payment_days": allocation.payment_days,
+            "special_terms": allocation.special_terms,
+        },
+    }

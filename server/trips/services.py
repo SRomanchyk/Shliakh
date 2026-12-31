@@ -86,7 +86,7 @@ def deliver(trip: Trip, unloaded_t: Decimal, ticket: str = "", user=None, at=Non
         raise ValidationError("Вкажіть вагу нетто на вивантаженні.")
     unloaded_t = Decimal(unloaded_t)
     note = f"Вивантажено {unloaded_t} т, талон {ticket}".strip()
-    if trip.loaded_t and unloaded_t < trip.loaded_t * (1 - trip.order.loss_norm_percent / 100):
+    if trip.loaded_t and unloaded_t < trip.loaded_t * (1 - trip.allocation.loss_norm_percent / 100):
         # норма убутку — із замовлення або довідника вантажів (ПС-11)
         note += f"; недостача {trip.loaded_t - unloaded_t} т понад норму"
     if damage_note:
@@ -275,7 +275,7 @@ def idle_time(trip: Trip, now=None, with_alerts: bool = False) -> dict:
     «прибув на вивантаження» до «вивантажено» (приймання). final=True, коли обидва простої відомі
     (рейс доставлено) — тоді сума йде окремим рядком у рахунок на фрахт.
     """
-    order = trip.order
+    terms = trip.allocation  # норма й ставка простою — з договору-заявки (узгодження, хвиля 5)
     # Позначки тривоги — окремим запитом, лише коли їх просять (картка рейсу): «Фінанси» й звіти
     # рахують простій для тисяч рейсів і зайвого запиту на кожен не роблять.
     alerts = list(trip.events.filter(air_alert=True).values_list("at", flat=True)) \
@@ -283,9 +283,9 @@ def idle_time(trip: Trip, now=None, with_alerts: bool = False) -> dict:
     from queues.services import idle_starts  # черга (хвиля 2): простій від слоту, таблиця 1.5
     starts = idle_starts(trip)
     loading = _idle_point(trip.arrived_loading_at, trip.departed_loading_at,
-                          order.loading_free_hours, order.loading_idle_rate, now, alerts, starts.get("loading"))
+                          terms.loading_free_hours, terms.loading_idle_rate, now, alerts, starts.get("loading"))
     unloading = _idle_point(trip.arrived_unloading_at, trip.delivered_at,
-                            order.unloading_free_hours, order.unloading_idle_rate, now, alerts, starts.get("unloading"))
+                            terms.unloading_free_hours, terms.unloading_idle_rate, now, alerts, starts.get("unloading"))
     parts = [p for p in (loading, unloading) if p["over_hours"] is not None]
     return {
         "loading": loading,

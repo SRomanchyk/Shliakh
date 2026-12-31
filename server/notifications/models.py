@@ -35,6 +35,9 @@ class Notification(models.Model):
         # хвиля 4 (погоджене): зміна вікна завантаження замовником; відгук замовника про перевізника
         ORDER_WINDOW = "order_window", "Вікно завантаження змінено"
         CARRIER_REVIEW = "carrier_review", "Відгук про перевізника"
+        # хвиля 5: узгодження договору-заявки до підпису (api/contract_views.py)
+        CONTRACT_PROPOSED = "contract_proposed", "Договір-заявка: пропозиція змін"
+        CONTRACT_DECIDED = "contract_decided", "Договір-заявка: рішення щодо змін"
 
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="notifications", verbose_name="кому",

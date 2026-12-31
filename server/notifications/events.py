@@ -94,6 +94,49 @@ def contract_signed(allocation, side: str, actor=None):
                          link, exclude=actor)
 
 
+# --- Узгодження договору-заявки (хвиля 5). Тексти без сум: їх бачить і диспетчер. ---
+
+def _contract_parties(allocation, rev):
+    """(компанія автора пропозиції, інша сторона)."""
+    customer, carrier = allocation.order.customer, allocation.carrier
+    return (customer, carrier) if rev.company_id == customer.pk else (carrier, customer)
+
+
+def contract_proposed(rev, changed: list[str], actor=None, counter: bool = False):
+    """Нова редакція договору → другій стороні: що змінено і що робити."""
+    a = rev.allocation
+    author, other = _contract_parties(a, rev)
+    number = a.contract_number or f"до замовлення №{a.order.number}"
+    what = ", ".join(changed[:6]).lower() + ("…" if len(changed) > 6 else "")
+    head = "запропонував свою редакцію" if counter else "пропонує змінити умови"
+    notify(other, K.CONTRACT_PROPOSED,
+           f"{author} {head} договору-заявки {number} (редакція {rev.number}): {what}. Погодьте, відхиліть "
+           "чи запропонуйте свою редакцію — до того договір не підписують.",
+           f"/cabinet/orders/{a.order_id}/contract/{a.pk}", exclude=actor)
+
+
+def contract_decided(rev, decision: str, actor=None, signature_reset: bool = False):
+    """Рішення щодо пропозиції: погоджено чи відхилено → автору; відкликано → другій стороні."""
+    a = rev.allocation
+    author, other = _contract_parties(a, rev)
+    number = a.contract_number or f"до замовлення №{a.order.number}"
+    link = f"/cabinet/orders/{a.order_id}/contract/{a.pk}"
+    if decision == "withdrawn":
+        notify(other, K.CONTRACT_DECIDED,
+               f"{author} відкликав пропозицію змін договору-заявки {number} (редакція {rev.number}).",
+               link, exclude=actor)
+        return
+    if decision == "accepted":
+        text = (f"{other} погодив редакцію {rev.number} договору-заявки {number}: це тепер чинні умови."
+                + (" Підпис замовника скинуто — договір треба підписати знову." if signature_reset else ""))
+        notify_companies([author, other] if signature_reset else [author], K.CONTRACT_DECIDED, text, link,
+                         exclude=actor)
+    else:
+        notify(author, K.CONTRACT_DECIDED,
+               f"{other} відхилив редакцію {rev.number} договору-заявки {number}. Причина: {rev.decision_comment}",
+               link, exclude=actor)
+
+
 # --- Рейси ---------------------------------------------------------------------------------
 
 def _loaded(trip) -> bool:

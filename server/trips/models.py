@@ -234,8 +234,8 @@ class Trip(models.Model):
             if used >= a.trips:
                 errors.append(f"Своїм транспортом — {a.trips} рейсів, усі вже заплановано." if a.own_fleet
                               else f"За договором {a.trips} рейсів, усі вже заплановано.")
-        if not (order.date_from <= self.date <= order.date_to):
-            errors.append(f"Дата поза періодом замовлення ({order.date_from:%d.%m}–{order.date_to:%d.%m.%Y}).")
+        if not (a.date_from <= self.date <= a.date_to):  # період — з договору-заявки (узгодження, хвиля 5)
+            errors.append(f"Дата поза періодом завантаження ({a.date_from:%d.%m}–{a.date_to:%d.%m.%Y}).")
         if self.tractor.carrier_id != a.carrier_id:
             errors.append("Тягач не з автопарку цього перевізника: субпідрядники заборонені.")
         if not self.trailer_id:

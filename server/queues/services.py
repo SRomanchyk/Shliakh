@@ -737,8 +737,8 @@ def due_idle(now=None) -> list[Visit]:
           .select_related("point", "trip__allocation__order"))
     result = []
     for v in qs:
-        order = v.trip.order
-        free = order.loading_free_hours if v.side == SIDE.LOADING else order.unloading_free_hours
+        terms = v.trip.allocation  # норма з договору-заявки (узгодження, хвиля 5)
+        free = terms.loading_free_hours if v.side == SIDE.LOADING else terms.unloading_free_hours
         start = idle_start(v, now) or v.arrived_at
         if start + datetime.timedelta(hours=float(free)) <= now:
             result.append(v)

@@ -10,7 +10,7 @@ from django.utils import timezone
 
 from integrations import outbox as integration_outbox  # інтеграції
 
-from .models import Allocation, Offer, Order
+from .models import Allocation, ContractRevision, Offer, Order
 
 
 def publish(order: Order) -> Order:
@@ -66,6 +66,13 @@ def sign_contract(allocation: Allocation, side: str) -> Allocation:
         raise ValidationError(
             f"Замовлення №{allocation.order.number} {allocation.order.get_status_display().lower()}: "
             "договір-заявку вже не підписують."
+        )
+    # узгодження договору (хвиля 5): підписується лише погоджена обома редакція
+    proposed = allocation.revisions.filter(status=ContractRevision.Status.PROPOSED).first()
+    if proposed is not None:
+        raise ValidationError(
+            f"Є непогоджена пропозиція змін (редакція {proposed.number}): спершу погодьте, відхиліть чи "
+            "відкличте її."
         )
     S = Allocation.ContractStatus
     if side == "customer" and allocation.contract_status == S.DRAFT:
@@ -237,5 +244,8 @@ def change_window(order: Order, values: dict, reason: str) -> dict:
             f"Рейси {listed} заплановано на дати поза новим вікном: спершу перенесіть чи скасуйте їх."
         )
     order.save(update_fields=[*WINDOW_FIELDS, "updated_at"])
+    if dates_changed:
+        # узгодження договору (хвиля 5): нове вікно замовлення діє й у договорах з іншим погодженим періодом
+        order.allocations.update(contract_date_from=None, contract_date_to=None)
     return {"old": old_display, "new": order.loading_window_display, "reason": reason,
             "dates_changed": dates_changed, "hours_changed": hours_changed, "trips": waiting}

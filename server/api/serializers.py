@@ -345,6 +345,13 @@ class AllocationSerializer(serializers.ModelSerializer):
 
     # власний транспорт (рішення 30.12.2026): позначка й скільки рейсів уже заплановано
     used_trips = serializers.IntegerField(read_only=True)
+    # узгодження договору (хвиля 5): є непогоджена пропозиція змін; період завантаження за договором
+    negotiating = serializers.SerializerMethodField()
+    date_from = serializers.DateField(read_only=True)
+    date_to = serializers.DateField(read_only=True)
+
+    def get_negotiating(self, obj) -> bool:
+        return any(r.status == "proposed" for r in obj.revisions.all())
 
     class Meta:
         model = Allocation
@@ -352,6 +359,7 @@ class AllocationSerializer(serializers.ModelSerializer):
             "id", "carrier", "carrier_rating", "trips", "volume_t", "rate", "amount",
             "contract_number", "contract_status", "contract_status_display", "signed_at",
             "own_fleet", "used_trips",  # власний транспорт
+            "negotiating", "date_from", "date_to",  # узгодження договору (хвиля 5)
         ]
 
 
@@ -440,7 +448,8 @@ class OrderDetailSerializer(OrderListSerializer):
 
     def get_allocations(self, obj):
         return AllocationSerializer(
-            access.visible_allocations(_user(self.context), obj), many=True, context=self.context
+            access.visible_allocations(_user(self.context), obj).prefetch_related("revisions"),  # узгодження
+            many=True, context=self.context,
         ).data
 
     def get_offers(self, obj):

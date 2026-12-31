@@ -229,3 +229,14 @@ urlpatterns = [
     path("share/<str:token>/", order_share_views.share_page, name="order-share-page"),
     path("share/<str:token>/accept/", order_share_views.share_accept, name="order-share-accept"),
 ] + urlpatterns
+
+# --- узгодження договору-заявки до підпису (хвиля 5) ------------------------------------------------
+from . import contract_views  # noqa: E402 — окремим блоком, щоб не конфліктувати з іншими гілками
+
+urlpatterns += [
+    path("allocations/<int:pk>/negotiation/", contract_views.negotiation, name="allocation-negotiation"),
+    path("allocations/<int:pk>/revisions/", contract_views.propose, name="allocation-revision-propose"),
+    path("contract-revisions/<int:pk>/accept/", contract_views.accept_revision, name="contract-revision-accept"),
+    path("contract-revisions/<int:pk>/reject/", contract_views.reject_revision, name="contract-revision-reject"),
+    path("contract-revisions/<int:pk>/withdraw/", contract_views.withdraw_revision, name="contract-revision-withdraw"),
+]
