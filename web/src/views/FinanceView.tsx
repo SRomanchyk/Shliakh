@@ -10,6 +10,9 @@ import { fmtDate, fmtDateTime, fmtNum, fmtUah } from "@/lib/format";
 import { CanDo, ROLE_HINTS, useAccess, useSession } from "@/lib/session";
 import type { CompensationFinance } from "@/lib/types"; // компенсації (задача 2.7)
 import { useAction } from "@/lib/useAction";
+// місячний акт платформи й акт звірки
+import PlatformActs from "@/components/PlatformActs";
+import ReconciliationForm from "@/components/ReconciliationForm";
 
 type Row = {
   id: number;
@@ -331,6 +334,9 @@ export default function FinanceView() {
           )}
           <LoadMore shown={rows.length} total={list.count} hasMore={list.hasMore} loading={list.loading} onMore={list.more} />
         </div>
+        {/* місячний акт платформи (замовнику) й акт звірки з контрагентом чи платформою */}
+        {asCustomer && <PlatformActs />}
+        <ReconciliationForm />
       </div>
     </>
   );
