@@ -8,8 +8,9 @@
 тож розбіжностей між ними не буває; колонку другої сторони показуємо, бо так виглядає акт звірки.
 
 Звідки записи (з контрагентом):
-1. Рахунки на фрахт між нами (Invoice kind=freight) — за датою рахунку, повною сумою (фрахт, простій,
-   доплати за зміну маршруту).
+1. Рахунки на фрахт між нами — за датою рахунку, повною сумою (фрахт, простій, доплати за зміну маршруту):
+   рахунки й акти на фрахт з вибраних ТТН (FreightBill, з 31.12.2026; анульовані — ні) і старі рахунки на фрахт
+   за рейс (Invoice kind=freight).
 2. Оплати: фрахт, виплачений перевізнику з резерву після приймання (дата виплати — як у «Фінансах»),
    разом із зарезервованою доплатою за зміну маршруту, мінус утримане за актами компенсацій. Простій понад
    норму сплачується поза резервом — платформа цієї оплати не бачить, тому він лишається в сальдо, доки
@@ -35,7 +36,7 @@ from trips.models import Trip
 
 from . import services
 from .invoices import platform_requisites
-from .models import Invoice, PlatformAct
+from .models import FreightBill, Invoice, PlatformAct
 
 ZERO = Decimal("0.00")
 
@@ -88,6 +89,13 @@ def counterparty_entries(company, other) -> tuple[list[Entry], list[dict]]:
         mine = inv.issuer_id == company.pk
         entries.append(Entry(inv.date, doc, inv.total if mine else ZERO, ZERO if mine else inv.total,
                              "invoice", inv.trip_id))
+    bills = (FreightBill.objects.exclude(state=FreightBill.State.CANCELLED)
+             .filter(Q(carrier=company, customer=other) | Q(carrier=other, customer=company)))
+    for bill in bills:
+        count = bill.lines.count()
+        doc = f"Рахунок на фрахт № {bill.invoice_number}, акт № {bill.act_number} ({count} ТТН)"
+        mine = bill.carrier_id == company.pk
+        entries.append(Entry(bill.date, doc, bill.total if mine else ZERO, ZERO if mine else bill.total, "invoice"))
     reserved = []
     for trip in _pair_trips(company.pk, other.pk):
         code, paid_at = services.status(trip)
@@ -186,7 +194,7 @@ def _closing_text(closing: Decimal, company, other_party: dict) -> str:
 # для платника). Оплати з резерву вже рахуються за поточними вагами, тож сальдо після коригування сходиться.
 
 def _correction_entry(cor, mine: bool) -> Entry:
-    doc = f"Коригування № {cor.number} до рахунку № {cor.invoice.number} (ТТН {cor.trip.ttn_number})"
+    doc = f"Коригування № {cor.number} до рахунку № {cor.doc_number} (ТТН {cor.trip.ttn_number})"
     diff = cor.difference
     up = (diff >= 0) == mine  # дебет з боку company
     amount = abs(diff)
@@ -196,9 +204,11 @@ def _correction_entry(cor, mine: bool) -> Entry:
 def _freight_corrections(company, other):
     from .models import InvoiceCorrection
 
-    qs = (InvoiceCorrection.objects.filter(invoice__kind=Invoice.Kind.FREIGHT)
+    qs = (InvoiceCorrection.objects
+          .filter(Q(invoice__kind=Invoice.Kind.FREIGHT) | Q(freight_bill__isnull=False))
+          .exclude(freight_bill__state=FreightBill.State.CANCELLED)  # анульований документ — без коригувань
           .filter(Q(issuer=company, payer=other) | Q(issuer=other, payer=company))
-          .select_related("invoice", "trip"))
+          .select_related("invoice", "freight_bill", "trip"))
     return [_correction_entry(c, c.issuer_id == company.pk) for c in qs]
 
 

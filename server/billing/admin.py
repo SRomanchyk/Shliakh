@@ -120,9 +120,11 @@ class TripWeightCorrectionAdmin(admin.ModelAdmin):
 class InvoiceCorrectionAdmin(admin.ModelAdmin):
     """Коригування до рахунків формуються автоматично: виправлення ваги, підписаний акт коригування простою,
     доплата за зміну маршруту після рахунку. Змінити чи видалити не можна."""
-    list_display = ("number", "date", "invoice", "reason", "before_total", "after_total", "difference", "vat")
+    list_display = ("number", "date", "invoice", "freight_bill", "reason", "before_total", "after_total", "difference",
+                    "vat")
     list_filter = ("reason", "year")
-    search_fields = ("number", "invoice__number", "trip__ttn_number", "payer__name", "issuer__name")
+    search_fields = ("number", "invoice__number", "freight_bill__invoice_number", "trip__ttn_number", "payer__name",
+                     "issuer__name")
     readonly_fields = [f.name for f in InvoiceCorrection._meta.fields]
 
     def has_add_permission(self, request):
@@ -203,6 +205,42 @@ class PlatformActAdmin(admin.ModelAdmin):
         self.message_user(request, f"Позначено оплаченими: {done}.")
 
     def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+# --- рахунок і акт на фрахт з вибраних ТТН (billing/freight_bills.py) ---------------------------------------
+# Формує перевізник у кабінеті; оператор лише переглядає (номери, суми й реквізити зафіксовані при формуванні).
+
+from .models import FreightBill, FreightBillLine  # noqa: E402
+
+
+class FreightBillLineInline(admin.TabularInline):
+    model = FreightBillLine
+    extra = 0
+    can_delete = False
+    fields = ("position", "ttn_number", "trip_date", "route", "weight_t", "price", "unit", "freight", "idle_total",
+              "unloading_idle_total", "redirect_total", "adjust_total", "total", "active")
+    readonly_fields = fields
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(FreightBill)
+class FreightBillAdmin(admin.ModelAdmin):
+    list_display = ("invoice_number", "act_number", "date", "carrier", "customer", "total", "vat", "state")
+    list_filter = ("state", "year")
+    search_fields = ("invoice_number", "act_number", "carrier__name", "customer__name", "lines__ttn_number")
+    readonly_fields = [f.name for f in FreightBill._meta.fields]
+    inlines = [FreightBillLineInline]
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
         return False
 
     def has_delete_permission(self, request, obj=None):

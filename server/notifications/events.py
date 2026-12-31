@@ -856,9 +856,9 @@ def compensation_signed(comp, actor=None):
 def invoice_correction(corr, actor=None):
     """Сформовано коригування до рахунку → платнику (замовнику) і виставнику-перевізнику (для рахунку на фрахт).
     Суму й напрям бачать посади з доступом до сум; диспетчер — лише сам факт коригування."""
-    trip, invoice = corr.trip, corr.invoice
-    head = (f"Коригування № {corr.number} до рахунку № {invoice.number} "
-            f"({invoice.get_kind_display().lower()}) за рейсом ТТН {trip.ttn_number}: "
+    trip = corr.trip
+    head = (f"Коригування № {corr.number} до рахунку № {corr.doc_number} "
+            f"({corr.doc_kind_display.lower()}) за рейсом ТТН {trip.ttn_number}: "
             f"{corr.get_reason_display().lower()}")
     word = "до доплати" if corr.difference > 0 else "до повернення замовнику"
     money_text = f"{head}; {word} {_uah(abs(corr.difference))}."
@@ -935,3 +935,41 @@ def platform_act_objected(act, actor=None):
     """Замовник заявив зауваження до акта → оператору платформи."""
     operator_alert("platform_act", f"Зауваження до акта послуг платформи № {act.number} ({act.customer}): "
                    f"{act.objection}", act)
+
+
+# --- Рахунок і акт на фрахт з вибраних ТТН (billing/freight_bills.py) -------------------------------------
+# Суми бачать посади з правом «суми» (керівник, логіст, бухгалтер); диспетчеру ці сповіщення ні до чого.
+
+def _bill_link(bill) -> str:
+    return f"/cabinet/finance/freight-bills/{bill.pk}"
+
+
+def _bill_title(bill) -> str:
+    return f"рахунок на фрахт № {bill.invoice_number} і акт № {bill.act_number}"
+
+
+def freight_bill_issued(bill, actor=None):
+    """Перевізник сформував рахунок і акт → замовнику (підписує керівник чи бухгалтер)."""
+    count = bill.lines.count()
+    notify(bill.customer, K.FREIGHT_BILL,
+           f"{bill.carrier} виставив {_bill_title(bill)} від {bill.date:%d.%m.%Y}: {count} ТТН, "
+           f"{_uah(bill.total)}. Перевірте й підпишіть акт або напишіть зауваження.",
+           _bill_link(bill), users=roles.users_with(bill.customer, roles.MONEY), exclude=actor)
+
+
+def freight_bill_signed(bill, actor=None):
+    notify(bill.carrier, K.FREIGHT_BILL, f"{bill.customer} підписав акт № {bill.act_number} "
+           f"(рахунок № {bill.invoice_number}, {_uah(bill.total)}).",
+           _bill_link(bill), users=roles.users_with(bill.carrier, roles.MONEY), exclude=actor)
+
+
+def freight_bill_objected(bill, actor=None):
+    """Зауваження замовника → перевізнику: виправити (анулювати й сформувати заново) або пояснити."""
+    notify(bill.carrier, K.FREIGHT_BILL, f"Зауваження {bill.customer} до акта № {bill.act_number}: "
+           f"{bill.objection}"[:300], _bill_link(bill), users=roles.users_with(bill.carrier, roles.MONEY), exclude=actor)
+
+
+def freight_bill_cancelled(bill, actor=None):
+    reason = f": {bill.cancel_reason}" if bill.cancel_reason else ""
+    notify(bill.customer, K.FREIGHT_BILL, f"{bill.carrier} анулював {_bill_title(bill)}{reason}"[:300],
+           _bill_link(bill), users=roles.users_with(bill.customer, roles.MONEY), exclude=actor)

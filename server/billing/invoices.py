@@ -1,4 +1,9 @@
-"""Рахунки за рейсом: на фрахт (перевізник → замовник) і на комісію платформи (платформа → замовник).
+"""Рахунки за рейсом: на послуги платформи (платформа → замовник); на фрахт — лише історичні.
+
+З 31.12.2026 рахунок на фрахт за кожен рейс більше не виставляється: перевізник формує рахунок і акт на фрахт
+з вибраних ТТН (billing/freight_bills.py). Старі рахунки на фрахт за рейс (Invoice kind=freight) лишаються
+історичними документами: їх видно, друкуються й коригуються як раніше. Описи нижче про рахунок на фрахт
+стосуються цих старих рахунків; функції idle_lines і _redirect_snapshot використовує й рахунок і акт на фрахт.
 
 Рахунок виставляється один раз, коли рейс доставлено: тоді відома фактична вага, і сума
 більше не зміниться. Номер послідовний у межах виставника й року (для платформи — свій ряд).
@@ -27,7 +32,7 @@ from django.db.models import Max
 from django.utils import timezone
 
 from integrations import outbox as integration_outbox  # інтеграції
-from orders.models import Order, num
+from orders.models import num
 from trips.models import Trip
 from trips.services import idle_time
 
@@ -185,38 +190,20 @@ def idle_lines(trip: Trip) -> dict:
 
 
 def issue_invoices(trip: Trip) -> list[Invoice]:
-    """Виставляє обидва рахунки рейсу, якщо їх ще немає. Повторний виклик нічого не дублює."""
+    """Виставляє рахунок рейсу на послуги платформи, якщо його ще немає (повторний виклик нічого не дублює).
+    Повертає всі рахунки рейсу, включно зі старим рахунком на фрахт, якщо він є (історичний).
+    Рахунок на фрахт формує перевізник із вибраних ТТН — billing/freight_bills.py."""
     if not can_issue(trip):
         return list(trip.invoices.all())
     existing = {i.kind: i for i in Invoice.objects.filter(trip=trip)}
-    if len(existing) == 2:
+    if Invoice.Kind.COMMISSION in existing:
         return list(existing.values())
     trip = Trip.objects.select_related("allocation__order__customer", "allocation__carrier").get(pk=trip.pk)
-    order, carrier = trip.allocation.order, trip.allocation.carrier
+    order = trip.allocation.order
     a = services.amounts(trip)
     route = f"{order.loading_point.name} — {order.unloading_point.name}"
     ttn = f"ТТН № {trip.ttn_number} від {trip.date:%d.%m.%Y}"
 
-    if Invoice.Kind.FREIGHT not in existing:
-        idle = idle_lines(trip)
-        idle_sum = idle["idle_total"] + idle["unloading_idle_total"]
-        if order.rate_unit == Order.RateUnit.PER_T:
-            # компенсації (ПС-14): кількість — вага, за якою рахується фрахт
-            quantity, unit, price = a["freight_weight_t"], "т", trip.allocation.rate
-        else:
-            quantity, unit, price = Decimal(1), "рейс", trip.allocation.rate
-        # переадресація: доплата — окремі рядки, з ПДВ так само, як фрахт
-        redirect = _redirect_snapshot(trip)
-        extra = idle_sum + redirect["redirect_total"]
-        existing[Invoice.Kind.FREIGHT] = _create(
-            trip, Invoice.Kind.FREIGHT, carrier, order.customer,
-            description=(f"Послуги з перевезення вантажу «{order.cargo_name}» автомобільним транспортом "
-                         f"за маршрутом {route}, {ttn}"
-                         + (f", договір-заявка № {trip.allocation.contract_number}"
-                            if trip.allocation.contract_number else ""))[:500],
-            quantity=quantity, unit=unit, price=price, **idle, **redirect, total=a["freight"] + extra,
-            vat=vat_of(a["freight"] + extra, carrier.is_vat_payer), vat_payer=carrier.is_vat_payer,
-        )
     if Invoice.Kind.COMMISSION not in existing:
         vat_payer = platform_is_vat_payer()
         existing[Invoice.Kind.COMMISSION] = _create(

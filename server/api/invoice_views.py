@@ -1,7 +1,9 @@
 """Рахунки за рейсом (З-5): на фрахт — перевізник і замовник; на комісію платформи — замовник.
 
-Рахунки виставляються автоматично, коли рейс доставлено (billing/signals.py). Для рейсів,
-доставлених раніше, рахунок довиставляється при першому перегляді.
+Рахунок на послуги платформи виставляється автоматично, коли рейс доставлено (billing/signals.py); для рейсів,
+доставлених раніше, — при першому перегляді. Рахунок на фрахт з 31.12.2026 формує перевізник із вибраних ТТН
+(рахунок і акт, billing/freight_bills.py) — у відповіді поле freight_bill; старі рахунки на фрахт за рейс
+лишаються й показуються як були.
 """
 
 from django.http import Http404
@@ -9,7 +11,7 @@ from django.shortcuts import get_object_or_404
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
-from billing import invoices
+from billing import freight_bills, invoices
 from billing.models import Invoice
 from companies import roles as perm
 from trips.models import Trip
@@ -38,10 +40,17 @@ def trip_invoices(request, pk):
     """Рахунки рейсу, які бачить користувач, і чи можна їх уже виставити."""
     trip = _trip(request.user, pk)
     kinds = invoices.visible_kinds(trip, access.company_ids(request.user))
+    line = freight_bills.active_line(trip) if "freight" in kinds else None
     return Response({
         "available": invoices.can_issue(trip),
         "kinds": kinds,
         "invoices": [invoices.brief(i) for i in _visible(request.user, trip)],
+        # рахунок і акт на фрахт, куди увійшла ТТН; None — ще не в рахунку
+        "freight_bill": freight_bills.link(line),
+        # перевізнику: чи можна вже включити ТТН у рахунок і акт (порожньо — можна)
+        "freight_blocked": (freight_bills.blocked_reason(trip)
+                            if "freight" in kinds and line is None and trip.allocation.carrier_id
+                            in access.company_ids(request.user) else None),
     })
 
 
@@ -51,6 +60,9 @@ def trip_invoice(request, pk, kind):
     trip = _trip(request.user, pk)
     found = next((i for i in _visible(request.user, trip) if i.kind == kind), None)
     if found is None:
+        if kind == "freight" and kind in invoices.visible_kinds(trip, access.company_ids(request.user)):
+            return Response({"detail": "Рахунок на фрахт за окремий рейс більше не виставляється: перевізник формує "
+                                       "рахунок і акт із вибраних ТТН у «Фінансах»."}, status=404)
         if kind in invoices.visible_kinds(trip, access.company_ids(request.user)) and not invoices.can_issue(trip):
             return Response({"detail": "Рахунок виставляється, коли рейс доставлено й відома вага на вивантаженні."},
                             status=404)

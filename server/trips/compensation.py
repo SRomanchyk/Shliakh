@@ -130,11 +130,15 @@ def _freight(trip: Trip) -> Decimal:
 
 
 def _invoiced_idle(trip: Trip) -> Decimal:
-    """Простій у рахунку на фрахт; рахунку ще немає — простій за кроками рейсу."""
-    from billing.models import Invoice
+    """Простій у рахунку на фрахт (рядок ТТН у рахунку й акті або старий рахунок за рейсом); рахунку ще немає —
+    простій за кроками рейсу."""
+    from billing.models import FreightBillLine, Invoice
 
     from .services import idle_time
 
+    line = FreightBillLine.objects.filter(trip=trip, active=True).first()
+    if line:
+        return money(line.idle_sum)
     invoice = Invoice.objects.filter(trip=trip, kind=Invoice.Kind.FREIGHT).first()
     return money(invoice.idle_sum) if invoice else money(idle_time(trip)["amount"])
 
@@ -408,11 +412,16 @@ def _party(company) -> dict:
 
 def document(comp: Compensation) -> dict:
     """Дані для друкованих форм: претензії, акта врегулювання чи коригування простою."""
-    from billing.models import Invoice
+    from billing.models import FreightBillLine, Invoice
 
     trip, dispute = comp.trip, comp.dispute
     order, a = trip.order, trip.allocation
-    invoice = Invoice.objects.filter(trip=trip, kind=Invoice.Kind.FREIGHT).first()
+    line = FreightBillLine.objects.filter(trip=trip, active=True).select_related("bill").first()
+    if line:  # рахунок і акт на фрахт з вибраних ТТН
+        freight_invoice = {"number": line.bill.invoice_number, "date": line.bill.date}
+    else:  # старий рахунок на фрахт за рейсом
+        invoice = Invoice.objects.filter(trip=trip, kind=Invoice.Kind.FREIGHT).first()
+        freight_invoice = {"number": invoice.number, "date": invoice.date} if invoice else None
     return {
         "id": comp.id, "number": comp.number, "kind": comp.kind, "kind_display": comp.get_kind_display(),
         "state": comp.state, "state_display": comp.get_state_display(),
@@ -425,7 +434,7 @@ def document(comp: Compensation) -> dict:
                  "driver": trip.driver.full_name if trip.driver_id else "",
                  "delivered_at": trip.delivered_at, "damage_note": trip.damage_note},
         "contract_number": a.contract_number,
-        "freight_invoice": {"number": invoice.number, "date": invoice.date} if invoice else None,
+        "freight_invoice": freight_invoice,
         "dispute": {
             "id": dispute.id, "reason_display": dispute.get_reason_display(), "description": dispute.description,
             "opened_company": str(dispute.opened_company), "opened_role_display": dispute.get_opened_role_display(),

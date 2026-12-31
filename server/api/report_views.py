@@ -27,9 +27,10 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.renderers import JSONRenderer
 from rest_framework.views import APIView
 
+from billing import freight_bills
 from billing import services as billing
 from billing.invoices import visible_kinds
-from billing.models import Invoice
+from billing.models import FreightBill, Invoice
 from companies import roles as perm
 from fleet.models import DriverAssignment, TrailerCoupling, active_on
 from orders.models import Order
@@ -171,7 +172,8 @@ def finance_report(request) -> Export:
     qs = Trip.objects.filter(Q(allocation__order__customer_id__in=ids) | Q(allocation__carrier_id__in=ids))
     qs = filter_trips(qs, request.query_params, request.user).select_related(*TRIP_RELATED)
     # переадресація: доплата — погоджені зміни маршруту для billing.amounts пачкою
-    qs = qs.prefetch_related("invoices", "change_requests").order_by("-date", "ttn_number")
+    qs = qs.prefetch_related("invoices", "change_requests", freight_bills.active_lines_prefetch()).order_by(
+        "-date", "ttn_number")
     payments = [s for s in (request.query_params.get("payment") or "").split(",") if s]
     if set(payments) - set(billing.STATUS_DISPLAY):
         raise ValidationError({"detail": "Невідомий стан оплати."})
@@ -211,6 +213,9 @@ def finance_report(request) -> Export:
             kinds = visible_kinds(t, ids)
             numbers = ", ".join(i.number for i in sorted(t.invoices.all(), key=lambda i: i.kind != Invoice.Kind.FREIGHT)
                                 if i.kind in kinds)
+            bill_line = freight_bills.active_line(t)  # рахунок на фрахт з вибраних ТТН
+            if bill_line is not None:
+                numbers = ", ".join(x for x in (bill_line.bill.invoice_number, numbers) if x)
             yield [
                 t.ttn_number, t.date, o.number, "замовник" if as_customer else "перевізник",
                 t.allocation.carrier if as_customer else o.customer, t.get_status_display(),
@@ -279,6 +284,34 @@ def invoices_report(request) -> Export:
                 payer.get("name") or i.payer, payer.get("code") or i.payer.code, i.trip.ttn_number,
                 i.trip.allocation.order.number, i.total, i.vat, i.total - i.vat, i.vat_payer,
                 i.redirect_total,  # переадресація: доплата
+            ]
+        # рахунки на фрахт з вибраних ТТН (billing/freight_bills.py): один рядок на документ, ТТН — переліком
+        if kinds and Invoice.Kind.FREIGHT not in kinds:
+            return
+        bills = FreightBill.objects.filter(Q(carrier_id__in=ids) | Q(customer_id__in=ids)).exclude(
+            state=FreightBill.State.CANCELLED)
+        if date_from:
+            bills = bills.filter(date__gte=date_from)
+        if date_to:
+            bills = bills.filter(date__lte=date_to)
+        if statuses:
+            bills = bills.filter(lines__trip__status__in=statuses)
+        if q:
+            cond = Q(invoice_number__icontains=q) | Q(act_number__icontains=q) | Q(lines__ttn_number__icontains=q) \
+                | Q(customer__name__icontains=q) | Q(carrier__name__icontains=q)
+            if q.isdigit():
+                cond |= Q(lines__order_number=int(q))
+            bills = bills.filter(cond)
+        for b in bills.distinct().select_related("carrier", "customer").prefetch_related("lines").order_by("-date", "-id"):
+            issuer, payer = b.issuer_details or {}, b.payer_details or {}
+            lns = list(b.lines.all())
+            orders = sorted({ln.order_number for ln in lns})
+            yield [
+                b.invoice_number, b.date, f"Рахунок на фрахт (акт № {b.act_number})",
+                issuer.get("name") or b.carrier, issuer.get("code") or b.carrier.code,
+                payer.get("name") or b.customer, payer.get("code") or b.customer.code,
+                ", ".join(ln.ttn_number for ln in lns), orders[0] if len(orders) == 1 else None,
+                b.total, b.vat, b.total - b.vat, b.vat_payer, b.redirect_total,
             ]
 
     return Export("rakhunky", [Sheet("Рахунки", cols, rows())])
@@ -547,3 +580,8 @@ from .statement_views import platform_acts_report, reconciliation_report  # noqa
 
 REPORTS["platform_acts"] = platform_acts_report
 REPORTS["reconciliation"] = reconciliation_report
+
+# рахунок і акт на фрахт з вибраних ТТН — api/freight_bill_views.py
+from .freight_bill_views import freight_bills_report  # noqa: E402
+
+REPORTS["freight_bills"] = freight_bills_report

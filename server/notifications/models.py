@@ -42,6 +42,8 @@ class Notification(models.Model):
         INVOICE_CORRECTION = "invoice_correction", "Коригування рахунку"
         # місячний акт платформи (billing/statements.py): акт за місяць виставлено
         PLATFORM_ACT = "platform_act", "Акт послуг платформи"
+        # рахунок і акт на фрахт з вибраних ТТН (billing/freight_bills.py): сформовано, підписано, зауваження, анульовано
+        FREIGHT_BILL = "freight_bill", "Рахунок і акт на фрахт"
 
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="notifications", verbose_name="кому",

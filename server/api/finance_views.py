@@ -20,6 +20,7 @@ from companies import roles as perm
 from billing import services as billing
 from billing import tariffs
 from billing import corrections  # коригування рахунків (хвиля 6)
+from billing import freight_bills  # рахунок і акт на фрахт з вибраних ТТН
 from notifications import events as notify
 from trips import compensation  # компенсації (задача 2.7)
 from trips.models import Trip
@@ -34,6 +35,9 @@ TRIPS = Trip.objects.select_related(
     "compensations",  # компенсації — одним запитом
     "change_requests",  # переадресація: доплата — погоджені зміни маршруту одним запитом
     "invoice_corrections__invoice",  # коригування рахунків (хвиля 6) — одним запитом
+    "invoice_corrections__freight_bill",
+    "invoices",  # старі рахунки на фрахт за рейс — посилання в колонці «Рахунки»
+    freight_bills.active_lines_prefetch(),  # у якому рахунку й акті на фрахт ТТН
 ).order_by("-date", "-id")
 
 
@@ -73,7 +77,12 @@ def _row(trip: Trip, as_customer: bool, fees: dict | None = None) -> dict:
         "redirect_reserved": payment.redirect_reserved if payment else Decimal("0.00"),
         # коригування рахунків (хвиля 6): різниця до виставлених рахунків — до повернення / до доплати
         "correction": corrections.finance_info(trip, as_customer),
+        # рахунок і акт на фрахт, куди увійшла ТТН (None — ще не в рахунку); старий рахунок на фрахт за рейс
+        "freight_bill": freight_bills.link(freight_bills.active_line(trip)),
+        "legacy_freight_invoice": any(i.kind == "freight" for i in trip.invoices.all()),
     }
+    if not as_customer and not trip.allocation.own_fleet and row["freight_bill"] is None:
+        row["bill_blocked"] = freight_bills.blocked_reason(trip)  # порожньо — можна включити в рахунок
     if as_customer:
         row |= {"redirect_to_reserve": billing.redirect_to_reserve(trip, a["redirect"]),
                 "can_reserve_redirect": billing.can_reserve_redirect(trip)}
