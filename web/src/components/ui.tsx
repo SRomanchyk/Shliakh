@@ -36,6 +36,8 @@ const TONE: Record<string, string> = {
   settled: "bg-emerald-100 text-emerald-900",
   resolved: "bg-emerald-100 text-emerald-900",
   objected: "bg-neutral-200 text-neutral-700",
+  // фінансові документи: акт чекає підпису (акти платформи, рахунки й акти на фрахт)
+  issued: "bg-amber-100 text-amber-900",
   // документи компанії
   approved: "bg-emerald-100 text-emerald-900",
   expired: "bg-red-100 text-red-800",

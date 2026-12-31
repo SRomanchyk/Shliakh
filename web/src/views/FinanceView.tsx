@@ -10,6 +10,8 @@ import { fmtDate, fmtDateTime, fmtNum, fmtUah } from "@/lib/format";
 import { CanDo, ROLE_HINTS, useAccess, useSession } from "@/lib/session";
 import type { CompensationFinance } from "@/lib/types"; // компенсації (задача 2.7)
 import type { CorrectionFinance } from "@/lib/types"; // коригування рахунків (хвиля 6)
+import type { FreightBillLink } from "@/lib/types"; // рахунок і акт на фрахт з вибраних ТТН
+import FreightBills from "@/components/FreightBills";
 import { useAction } from "@/lib/useAction";
 // місячний акт платформи й акт звірки
 import PlatformActs from "@/components/PlatformActs";
@@ -58,6 +60,12 @@ type Row = {
   can_reserve_redirect?: boolean;
   /** коригування рахунків (хвиля 6): різниця до виставлених рахунків — до повернення / до доплати */
   correction?: CorrectionFinance | null;
+  /** рахунок і акт на фрахт, куди увійшла ТТН (null — ще не в рахунку) */
+  freight_bill?: FreightBillLink | null;
+  /** старий рахунок на фрахт за рейс (до 31.12.2026) */
+  legacy_freight_invoice?: boolean;
+  /** перевізнику: чому ТТН ще не можна включити в рахунок ("" — можна) */
+  bill_blocked?: string;
 };
 /** Розділ однієї сторони. totals і counts — по всіх рейсах фільтра (дати, пошук), а не лише по сторінці. */
 type Section = { rows: Row[]; totals: Record<string, number>; counts: Record<string, number>; count: number };
@@ -203,7 +211,8 @@ export default function FinanceView() {
             : "Замовник резервує оплату кожного рейсу заздалегідь; гроші надходять вам, щойно одержувач підпише акт приймання. "}
           Банк поки імітується: резерв — кнопкою, без реального переказу. Сума за тонну перераховується за вагою на вивантаженні.
           {" "}Простій понад норму в резерв не входить (резерв робиться до рейсу): {asCustomer ? "ви доплачуєте" : "замовник доплачує"} його
-          окремим рядком у рахунку на фрахт, плата платформи на простій не нараховується.
+          окремою колонкою в рахунку й акті на фрахт, плата платформи на простій не нараховується.
+          {" "}Рахунок і акт на фрахт перевізник формує сам з кількох доставлених ТТН одного замовника (одна ТТН — один рядок).
           {" "}Доплата за переадресацію чи переїзд і простій на попередній точці — окремими рядками в рахунку на фрахт; вони
           резервуються окремою сумою (разом із фрахтом або кнопкою «Зарезервувати доплату»), плата платформи на них не нараховується.
         </p>
@@ -311,12 +320,22 @@ export default function FinanceView() {
                       )}
                     </td>
                     <td className="whitespace-nowrap">
-                      {/* Рахунки виставляються, щойно рейс доставлено (сума — за вагою на вивантаженні) */}
+                      {/* На фрахт — рахунок і акт перевізника з вибраних ТТН; на послуги платформи — сам, після доставки */}
                       {r.own_fleet ? (
                         <span className="text-[12px] text-quiet">не виставляються</span>
                       ) : r.trip_status === "delivered" ? (
                         <span className="flex flex-col text-[12px]">
-                          <Link href={`/cabinet/trips/${r.id}/invoice/freight`}>{asCustomer ? "на фрахт" : "рахунок"}</Link>
+                          {r.freight_bill ? (
+                            <Link href={`/cabinet/finance/freight-bills/${r.freight_bill.id}`} title={r.freight_bill.state_display}>
+                              фрахт: № {r.freight_bill.invoice_number} / {r.freight_bill.act_number}
+                            </Link>
+                          ) : r.legacy_freight_invoice ? (
+                            <Link href={`/cabinet/trips/${r.id}/invoice/freight`}>на фрахт (за рейс)</Link>
+                          ) : (
+                            <span className="text-quiet" title={r.bill_blocked || undefined}>
+                              фрахт: ще не в рахунку{r.bill_blocked ? " ⓘ" : ""}
+                            </span>
+                          )}
                           {asCustomer && <Link href={`/cabinet/trips/${r.id}/invoice/commission`}>на послуги платформи</Link>}
                         </span>
                       ) : (
@@ -363,6 +382,8 @@ export default function FinanceView() {
           )}
           <LoadMore shown={rows.length} total={list.count} hasMore={list.hasMore} loading={list.loading} onMore={list.more} />
         </div>
+        {/* рахунки й акти на фрахт з вибраних ТТН — обом сторонам */}
+        {section && <FreightBills asCarrier={!asCustomer} />}
         {/* місячний акт платформи (замовнику) й акт звірки з контрагентом чи платформою */}
         {asCustomer && <PlatformActs />}
         <ReconciliationForm />

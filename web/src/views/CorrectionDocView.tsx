@@ -46,6 +46,10 @@ export default function CorrectionDocView() {
       <p className="mb-1 text-center">від {fmtDate(c.date)}</p>
       <p className="mb-4 text-center text-[11px] text-neutral-700">
         до рахунку на оплату № {c.invoice_number} від {fmtDate(c.invoice_date)} ({c.kind_display.toLowerCase()})
+        {c.act_number && <>, акт № {c.act_number}, рядок ТТН № {c.ttn_number}</>}
+        {c.freight_bill_id && (
+          <span className="print:hidden"> · <Link href={`/cabinet/finance/freight-bills/${c.freight_bill_id}`}>відкрити рахунок і акт</Link></span>
+        )}
       </p>
 
       <DocTable rows={[
