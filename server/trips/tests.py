@@ -38,9 +38,13 @@ class TripTests(TestCase):
         self.assertEqual(t.trailer.plate, "BH4417XO")      # з 01.12 — зерновоз
         self.assertEqual(t.driver.last_name, "Мартинюк")
         self.assertEqual(t.planned_t, Decimal("25"))
-        self.assertEqual(t.ttn_number, "1042/01")
+        # хвиля 5: № ТТН у серії відправника на рік (Нива Полтавщини → префікс з назви «НП»), код платформи
+        self.assertEqual(t.ttn_number, "НП-2026-000001")
+        self.assertEqual(t.order_ref, "1042/01")
+        self.assertRegex(t.platform_code, r"^SHL-[A-Z2-7]{4}-[A-Z2-7]{4}$")
         t2 = self.trip(self.pt, self.t_pt1, D(2026, 12, 21))
-        self.assertEqual(t2.ttn_number, "1042/02")
+        self.assertEqual(t2.ttn_number, "НП-2026-000002")
+        self.assertNotEqual(t.platform_code, t2.platform_code)
 
     def test_wrong_body_on_that_date(self):
         # 16.12 — до тягача зчеплено зерновоз; у листопаді був тент, але це поза періодом замовлення
@@ -129,7 +133,7 @@ class DemoTripsTests(TestCase):
 
         admin = get_user_model().objects.create_superuser("admin@test.example", "s3cret-pass")
         self.client.force_login(admin)
-        t = Trip.objects.get(ttn_number="1042/01")
+        t = Trip.objects.get(allocation__order__number=1042, seq=1)
         for url in ["/admin/trips/trip/", f"/admin/trips/trip/{t.pk}/change/", "/admin/trips/trip/add/",
                     "/admin/trips/tripevent/", "/admin/orders/order/"]:
             self.assertEqual(self.client.get(url).status_code, 200, url)

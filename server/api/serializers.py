@@ -686,6 +686,7 @@ class TripListSerializer(serializers.ModelSerializer):
             "arrived_loading_at", "departed_loading_at", "arrived_unloading_at", "delivered_at",
             "position", "eta", "disputes_open", "incident", "pending_changes",
             "own_fleet",  # власний транспорт: без договору, рахунків і плати платформи
+            "platform_code",  # хвиля 5: внутрішній код платформи для пошуку й QR
         ]
 
 

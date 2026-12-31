@@ -261,6 +261,8 @@ export type Trip = {
   pending_changes?: number;
   /** власний транспорт замовника: без договору, рахунків і плати платформи */
   own_fleet?: boolean;
+  /** Хвиля 5: внутрішній код платформи (SHL-XXXX-XXXX) — для пошуку й майбутнього QR у ТТН. */
+  platform_code?: string;
 };
 
 export type TripEvent = {
@@ -1270,3 +1272,19 @@ export type CarrierCriteria = Record<CarrierCriterion, number | null>;
 export type CarrierCriterionLabel = { key: CarrierCriterion; label: string };
 /** Рейтинг перевізника із середніми за критеріями (null — критерій ще ніхто не оцінив). */
 export type CarrierRatingFull = CarrierRating & { criteria?: CarrierCriteria };
+
+// --- ТТН: серія номерів відправника (хвиля 5) ---
+
+/** Серія ТТН вантажовідправника: «<префікс>-<рік>-<6 цифр>». prefix порожній — підбирається з назви (suggested_prefix). */
+export type TtnSeries = {
+  company: number;
+  is_shipper: boolean;
+  prefix: string;
+  suggested_prefix: string;
+  start_number: number;
+  year: number;
+  last_issued: number;
+  next_number: string;
+  can_edit: boolean;
+};
+

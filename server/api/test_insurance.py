@@ -21,7 +21,7 @@ class InsuranceTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         call_command("load_demo_trips", stdout=io.StringIO())
-        cls.trip = Trip.objects.select_related("allocation__order").get(ttn_number="1042/01")
+        cls.trip = Trip.objects.select_related("allocation__order").get(allocation__order__number=1042, seq=1)
         cls.order = cls.trip.allocation.order
 
     def login(self, email):

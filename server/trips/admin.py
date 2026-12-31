@@ -72,16 +72,17 @@ class TripAdmin(admin.ModelAdmin):
     list_display = ["ttn_number", "date", "order_link", "carrier_name", "tractor_plate", "trailer_plate",
                     "driver", "weights", "status", "open_disputes", "incident_since"]
     list_filter = ["status", "allocation__carrier", "allocation__order__number"]
-    search_fields = ["ttn_number", "tractor__plate", "trailer__plate", "driver__last_name"]
+    search_fields = ["ttn_number", "platform_code", "tractor__plate", "trailer__plate", "driver__last_name"]
     date_hierarchy = "date"
     autocomplete_fields = ["allocation", "tractor", "trailer", "driver"]
-    readonly_fields = ["ttn_number", "status", "ttn_view", "tracking_view", "arrived_loading_at", "departed_loading_at",
+    readonly_fields = ["ttn_number", "platform_code", "status", "ttn_view", "tracking_view", "arrived_loading_at",
+                       "departed_loading_at",
                        "arrived_unloading_at", "delivered_at", "open_disputes", "disputed_amount", "incident_since",
                        "incident_note"]
     inlines = [TripEventInline, DisputeInline]
     actions = ["act_arrive_loading", "act_load", "act_arrive_unloading", "act_deliver", "act_share"]
     fieldsets = [
-        (None, {"fields": [("ttn_number", "status"), "allocation", "date"]}),
+        (None, {"fields": [("ttn_number", "platform_code", "status"), "allocation", "date"]}),
         ("Позначки", {"fields": [("open_disputes", "disputed_amount"), ("incident_since", "incident_note")]}),
         ("Зчіпка й водій", {"fields": ["tractor", "trailer", "driver"]}),
         ("Вага", {"fields": [("planned_t", "loaded_t", "loading_ticket"), ("unloaded_t", "unloading_ticket")]}),

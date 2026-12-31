@@ -28,7 +28,7 @@ class CompensationApiTests(TestCase):
     def setUpTestData(cls):
         call_command("load_demo_trips", stdout=io.StringIO())
         call_command("load_demo_payments", stdout=io.StringIO())
-        cls.trip = Trip.objects.get(ttn_number="1042/03")  # у демо: 25,30 → 25,02 т
+        cls.trip = Trip.objects.get(allocation__order__number=1042, seq=3)  # у демо: 25,30 → 25,02 т
 
     def login(self, email):
         self.client.force_login(get_user_model().objects.get(email=email))
@@ -54,7 +54,7 @@ class CompensationApiTests(TestCase):
         self.assertEqual(Decimal(str(item["claimed_amount"])), Decimal("1285.20"))
         doc = self.get("api:compensation", item["id"]).json()
         self.assertEqual(doc["calc"]["over_t"], "0.153")
-        self.assertEqual(doc["trip"]["ttn_number"], "1042/03")
+        self.assertEqual(doc["trip"]["ttn_number"], Trip.objects.get(allocation__order__number=1042, seq=3).ttn_number)
         # перевізник отримав сповіщення про претензію з сумою
         self.assertTrue(Notification.objects.filter(company=self.trip.carrier, text__contains="Претензія").exists())
 
@@ -79,7 +79,7 @@ class CompensationApiTests(TestCase):
         for email, side in [(AGRO, "customer"), (PT, "carrier")]:
             self.login(email)
             rows = self.client.get(reverse("api:finance"), {"side": side, "q": "1042/03"}).json()[side]["rows"]
-            row = next(r for r in rows if r["ttn_number"] == "1042/03")
+            row = next(r for r in rows if r["ttn_number"] == Trip.objects.get(allocation__order__number=1042, seq=3).ttn_number)
             self.assertEqual(Decimal(str(row["compensation"]["withheld"])), Decimal("1285.20"))
             self.assertEqual(Decimal(str(row["compensation"]["payout"])),
                              Decimal(str(row["freight"])) - Decimal("1285.20"))
@@ -125,7 +125,7 @@ class CompensationApiTests(TestCase):
             ws = load_workbook(io.BytesIO(b"".join(r.streaming_content) if r.streaming else r.content)).active
             rows = list(ws.iter_rows(values_only=True))
             self.assertEqual(rows[0][0], "№ документа")
-            self.assertEqual(rows[1][1], "1042/03")
+            self.assertEqual(rows[1][1], Trip.objects.get(allocation__order__number=1042, seq=3).ttn_number)
             self.assertEqual(Decimal(str(rows[1][10])), Decimal("1285.20"))
         self.login(TERMINAL)  # одержувач — не сторона договору: файл без рядків
         r = self.client.get(reverse("api:report", args=["compensations"]))

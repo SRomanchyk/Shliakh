@@ -21,8 +21,8 @@ class ShortageDeadlineTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         call_command("load_demo_trips", stdout=io.StringIO())
-        cls.trip = Trip.objects.get(ttn_number="1042/01")  # доставлено
-        cls.moving = Trip.objects.get(ttn_number="1042/07")  # у дорозі — приймання ще не було
+        cls.trip = Trip.objects.get(allocation__order__number=1042, seq=1)  # доставлено
+        cls.moving = Trip.objects.get(allocation__order__number=1042, seq=7)  # у дорозі — приймання ще не було
 
     def setUp(self):
         self.client.force_login(get_user_model().objects.get(email=AGRO))

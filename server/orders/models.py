@@ -11,7 +11,7 @@ from decimal import Decimal
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
-from django.db import models
+from django.db import models, transaction
 from django.db.models import Max, Q, Sum
 
 from companies.models import Company
@@ -22,6 +22,31 @@ from points.models import Point
 def num(value) -> str:
     """Число без зайвих нулів: 300.00 → 300, 25.50 → 25.5."""
     return f"{Decimal(value).normalize():f}" if value is not None else ""
+
+
+class Counter(models.Model):
+    """Лічильник номерів без гонок (хвиля 5): рядок блокується (select_for_update) до кінця транзакції,
+    тож паралельні запити чекають один на одного; відкат транзакції відкочує й лічильник — номери без пропусків."""
+
+    key = models.CharField("лічильник", max_length=40, unique=True)
+    value = models.PositiveBigIntegerField("останній номер", default=0)
+
+    class Meta:
+        verbose_name = "лічильник номерів"
+        verbose_name_plural = "лічильники номерів"
+
+    def __str__(self):
+        return f"{self.key}: {self.value}"
+
+    @classmethod
+    def next(cls, key: str, floor: int = 1) -> int:
+        """Наступний номер, не менший за floor. Викликати в транзакції, що зберігає документ із цим номером."""
+        with transaction.atomic():
+            cls.objects.get_or_create(key=key)
+            counter = cls.objects.select_for_update().get(key=key)
+            counter.value = max(counter.value + 1, floor)
+            counter.save(update_fields=["value"])
+            return counter.value
 
 
 class VatRate(models.TextChoices):
@@ -244,12 +269,18 @@ class Order(models.Model):
         return f"№{self.number} {self.cargo_name}, {num(self.total_t)} т"
 
     def save(self, *args, **kwargs):
-        if not self.number:
-            last = Order.objects.aggregate(m=Max("number"))["m"] or 1000
-            self.number = last + 1
         if not self.vat_rate and self.cargo_type_id:
             self.vat_rate = self.cargo_type.vat_rate  # ставка ПДВ з довідника вантажів (хвиля 5)
-        super().save(*args, **kwargs)
+        if self.number:
+            super().save(*args, **kwargs)
+            return
+        # Номер — з лічильника під блокуванням (хвиля 5): два замовлення одночасно не отримають один номер,
+        # а відкат збереження відкочує й лічильник (без пропусків). Не менше за наявний максимум — демо-замовлення
+        # мають задані номери.
+        with transaction.atomic():
+            floor = (Order.objects.aggregate(m=Max("number"))["m"] or 1000) + 1
+            self.number = Counter.next("order", floor)
+            super().save(*args, **kwargs)
 
     @property
     def ttn_vat_rate(self) -> str:

@@ -66,8 +66,8 @@ class InvoiceTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         call_command("load_demo_trips", stdout=io.StringIO())
-        cls.trip = Trip.objects.select_related("allocation__order").get(ttn_number="1042/01")
-        cls.moving = Trip.objects.get(ttn_number="1042/09")
+        cls.trip = Trip.objects.select_related("allocation__order").get(allocation__order__number=1042, seq=1)
+        cls.moving = Trip.objects.get(allocation__order__number=1042, seq=9)
 
     def login(self, email):
         self.client.force_login(get_user_model().objects.get(email=email))

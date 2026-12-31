@@ -129,7 +129,7 @@ class ResetDemoTests(TestCase):
                                                 legal_address="м. Київ", is_carrier=True)
         rehearsal_user = User.objects.create_user(email="new.carrier@demo-agro.example", password="x")
         Membership.objects.create(user=rehearsal_user, company=self.rehearsal, position="director", is_admin=True)
-        Trip.objects.filter(ttn_number="1042/09").update(status=S.CANCELLED)
+        Trip.objects.filter(allocation__order__number=1042, seq=9).update(status=S.CANCELLED)
 
     def test_reset_keeps_operator_and_real_company(self):
         quiet("reset_demo", day=SHOW.isoformat(), yes=True)
@@ -147,7 +147,7 @@ class ResetDemoTests(TestCase):
         self.assertTrue(Trip.objects.filter(allocation__own_fleet=True, allocation__order__customer__code="99000112")
                         .exists())
         self.assertEqual(Order.objects.get(number=1042).date_from, D(2027, 1, 11))
-        self.assertEqual(Trip.objects.get(ttn_number="1042/09").status, S.LOADING)
+        self.assertEqual(Trip.objects.get(allocation__order__number=1042, seq=9).status, S.LOADING)
         self.assertTrue(TripPayment.objects.exists())
         self.assertTrue(CompanyDocument.objects.filter(company__code="99000108").exists())
         self.assertTrue(Position.objects.exists())
@@ -156,7 +156,7 @@ class ResetDemoTests(TestCase):
         with mock.patch("builtins.input", return_value="ні"):
             quiet("reset_demo")
         self.assertTrue(Company.objects.filter(code="99000202").exists())
-        self.assertEqual(Trip.objects.get(ttn_number="1042/09").status, S.CANCELLED)
+        self.assertEqual(Trip.objects.get(allocation__order__number=1042, seq=9).status, S.CANCELLED)
 
     def test_refuses_mixed_order(self):
         """Справжня компанія замовила перевезення з демо-точки — нічого не видаляємо."""

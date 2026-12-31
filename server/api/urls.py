@@ -229,3 +229,10 @@ urlpatterns = [
     path("share/<str:token>/", order_share_views.share_page, name="order-share-page"),
     path("share/<str:token>/accept/", order_share_views.share_accept, name="order-share-accept"),
 ] + urlpatterns
+
+# --- ТТН: серія номерів відправника (хвиля 5) ---------------------------------------
+from . import ttn_views  # noqa: E402 — окремим блоком, щоб не конфліктувати з іншими гілками
+
+urlpatterns = [
+    path("companies/<int:pk>/ttn-series/", ttn_views.ttn_series, name="company-ttn-series"),
+] + urlpatterns

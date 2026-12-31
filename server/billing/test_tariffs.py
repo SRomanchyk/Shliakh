@@ -27,7 +27,7 @@ class TariffTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         call_command("load_demo_trips", stdout=io.StringIO())
-        cls.trip = Trip.objects.select_related("allocation__order").get(ttn_number="1042/09")  # ще в дорозі
+        cls.trip = Trip.objects.select_related("allocation__order").get(allocation__order__number=1042, seq=9)  # ще в дорозі
         cls.agro = cls.trip.allocation.order.customer
 
     def setUp(self):

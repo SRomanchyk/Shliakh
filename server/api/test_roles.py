@@ -28,7 +28,7 @@ class RolesBase(TestCase):
     @classmethod
     def setUpTestData(cls):
         call_command("load_demo_trips", stdout=io.StringIO())
-        cls.trip = Trip.objects.select_related("allocation__order").get(ttn_number="1042/09")
+        cls.trip = Trip.objects.select_related("allocation__order").get(allocation__order__number=1042, seq=9)
         cls.agro = Membership.objects.get(user__email=AGRO).company
         cls.zl = Membership.objects.get(user__email=ZL).company
         # Колеги: тепер ні Агро-Схід, ні Зерно-Логістик — не «компанія з однієї людини»
@@ -165,7 +165,7 @@ class DispatcherMoneyTests(RolesBase):
         r = self.get("report", "trips", format="csv")  # вміст як текст — у запасному CSV
         self.assertEqual(r.status_code, 200)
         text = b"".join(r.streaming_content).decode("utf-8")
-        self.assertIn("1042/09", text)
+        self.assertIn(Trip.objects.get(allocation__order__number=1042, seq=9).ttn_number, text)
         self.assertNotIn("Фрахт", text)
         self.assertNotIn("Ставка", text)
         # бухгалтер — бачить

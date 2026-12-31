@@ -19,7 +19,7 @@ class ReviewCriteriaTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         call_command("load_demo_trips", stdout=io.StringIO())
-        cls.trip = Trip.objects.select_related("allocation__order").get(ttn_number="1042/01")
+        cls.trip = Trip.objects.select_related("allocation__order").get(allocation__order__number=1042, seq=1)
         cls.pt = Company.objects.get(code="99000108")
 
     def login(self, email):
@@ -38,7 +38,7 @@ class ReviewCriteriaTests(TestCase):
         review = Review.objects.get(trip=self.trip)
         self.assertEqual((review.punctuality, review.cargo_condition, review.documents), (3, 5, None))
         # другий відгук без критеріїв (як старі) — середні критеріїв рахуються лише з оцінених
-        other = Trip.objects.get(ttn_number="1042/02")
+        other = Trip.objects.get(allocation__order__number=1042, seq=2)
         Review.objects.create(trip=other, carrier=self.pt, customer=other.order.customer, rating=2)
         rating = carrier_rating(self.pt.id)
         self.assertEqual(rating["count"], 2)

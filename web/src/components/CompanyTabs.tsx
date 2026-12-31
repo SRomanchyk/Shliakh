@@ -1,17 +1,19 @@
 "use client";
 
 import Link from "next/link";
-import { useAccess } from "@/lib/session";
+import { useAccess, useSession } from "@/lib/session";
 
-/** Вкладки розділу «Компанія»: профіль і «Інтеграції» (лише адміністратор компанії). Звичайному
- * працівнику вкладка одна — рядок не показуємо. */
-export default function CompanyTabs({ active }: { active: "profile" | "integrations" }) {
+/** Вкладки розділу «Компанія»: профіль, «Серія ТТН» (вантажовідправнику, хвиля 5) і «Інтеграції» (лише
+ * адміністратор компанії). Якщо вкладка одна — рядок не показуємо. */
+export default function CompanyTabs({ active }: { active: "profile" | "ttn" | "integrations" }) {
   const { can } = useAccess();
-  if (!can("team")) return null;
+  const { company } = useSession();
   const tabs = [
-    { key: "profile", label: "Профіль і документи", href: "/cabinet/company" },
-    { key: "integrations", label: "Інтеграції", href: "/cabinet/company/integrations" },
-  ] as const;
+    { key: "profile", label: "Профіль і документи", href: "/cabinet/company", show: true },
+    { key: "ttn", label: "Серія ТТН", href: "/cabinet/company/ttn", show: company.is_shipper },
+    { key: "integrations", label: "Інтеграції", href: "/cabinet/company/integrations", show: can("team") },
+  ].filter((t) => t.show);
+  if (tabs.length < 2) return null;
   return (
     <div className="flex gap-1 overflow-x-auto border-b border-line bg-white px-2 sm:px-4" role="tablist">
       {tabs.map((t) => (

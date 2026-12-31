@@ -31,7 +31,7 @@ class FormulaTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         call_command("load_demo_trips", stdout=io.StringIO())
-        cls.trip = Trip.objects.get(ttn_number="1042/01")
+        cls.trip = Trip.objects.get(allocation__order__number=1042, seq=1)
         cls.order = cls.trip.order
 
     def setUp(self):
@@ -99,7 +99,7 @@ class FlowTests(TestCase):
         cls.operator = get_user_model().objects.create_superuser(email="op@shliakh.example", password="x")
 
     def setUp(self):
-        self.trip = set_weights(Trip.objects.get(ttn_number="1042/01"), "25.40", "25.08")
+        self.trip = set_weights(Trip.objects.get(allocation__order__number=1042, seq=1), "25.40", "25.08")
         Order.objects.filter(pk=self.trip.order.pk).update(cargo_price_per_t=Decimal("8000"))
         self.trip = Trip.objects.select_related("allocation__order").get(pk=self.trip.pk)
         self.customer, self.carrier = self.trip.order.customer, self.trip.carrier
@@ -202,7 +202,7 @@ class FlowTests(TestCase):
         self.assertEqual(c.withheld_amount, Decimal("0.00"))
         self.assertEqual(comp.finance_info(Trip.objects.get(pk=self.trip.pk))["idle_correction"], Decimal("700.00"))
 
-        trip2 = Trip.objects.select_related("allocation__order").get(ttn_number="1042/04")  # 4 год 35 хв на вивантаженні
+        trip2 = Trip.objects.select_related("allocation__order").get(allocation__order__number=1042, seq=4)  # 4 год 35 хв на вивантаженні
         invoiced = comp._invoiced_idle(trip2)
         self.assertGreater(invoiced, 0)
         d2 = services.open_dispute(trip2, trip2.order.customer, Dispute.Role.CUSTOMER, Dispute.Reason.IDLE,
@@ -228,12 +228,12 @@ class FlowTests(TestCase):
 
     def test_demo_command(self):
         call_command("load_demo_payments", stdout=io.StringIO())
-        Trip.objects.filter(ttn_number="1042/03").update(unloaded_t=Decimal("25.02"))
+        Trip.objects.filter(allocation__order__number=1042, seq=3).update(unloaded_t=Decimal("25.02"))
         call_command("load_demo_compensations", stdout=io.StringIO())
-        c = Compensation.objects.get(trip__ttn_number="1042/03")
+        c = Compensation.objects.get(trip__allocation__order__number=1042, trip__seq=3)
         self.assertEqual(c.state, C.State.SETTLEMENT)
         self.assertIsNotNone(c.customer_signed_at)
         self.assertIsNone(c.carrier_signed_at)
         self.assertEqual(c.amount, Decimal("1224.00"))  # (0,28 − 0,127) т × 8 000 (ціна з setUp)
         call_command("load_demo_compensations", stdout=io.StringIO())  # повторно — без дубліката
-        self.assertEqual(Compensation.objects.filter(trip__ttn_number="1042/03").count(), 1)
+        self.assertEqual(Compensation.objects.filter(trip__allocation__order__number=1042, trip__seq=3).count(), 1)

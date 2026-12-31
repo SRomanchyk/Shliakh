@@ -37,8 +37,8 @@ class RedirectBase(TestCase):
     @classmethod
     def setUpTestData(cls):
         call_command("load_demo_trips", stdout=io.StringIO())
-        cls.planned = Trip.objects.get(ttn_number="1042/10")      # ZL, завтра
-        cls.in_transit = Trip.objects.get(ttn_number="1042/07")   # PT, у дорозі, ТТН зафіксована
+        cls.planned = Trip.objects.get(allocation__order__number=1042, seq=10)      # ZL, завтра
+        cls.in_transit = Trip.objects.get(allocation__order__number=1042, seq=7)   # PT, у дорозі, ТТН зафіксована
         cls.agro = Membership.objects.get(user__email=AGRO).company
         cls.zl = Membership.objects.get(user__email=ZL).company
         cls.terminal = Membership.objects.get(user__email=TERMINAL).company

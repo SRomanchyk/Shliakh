@@ -169,7 +169,7 @@ class ConnectionPointTests(TestCase):
         patcher = clean_env()
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.trip = Trip.objects.select_related("allocation__order").get(ttn_number="1042/09")
+        self.trip = Trip.objects.select_related("allocation__order").get(allocation__order__number=1042, seq=9)
 
     def in_transit(self):
         Trip.objects.filter(pk=self.trip.pk).update(
@@ -202,7 +202,7 @@ class ConnectionPointTests(TestCase):
     def test_reserve_passes_amount_to_bank(self):
         RecordingGateway.calls = []
         payment = billing.reserve(self.trip)
-        self.assertEqual(RecordingGateway.calls, [("1042/09", payment.reserved_amount)])
+        self.assertEqual(RecordingGateway.calls, [(Trip.objects.get(allocation__order__number=1042, seq=9).ttn_number, payment.reserved_amount)])
         self.assertEqual(payment.reserved_amount, billing.amounts(self.trip)["total"])
 
     @override_settings(INTEGRATION_BANK_BACKEND="integrations.tests.FailingGateway")

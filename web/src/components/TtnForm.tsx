@@ -76,6 +76,7 @@ export default function TtnForm({ t }: { t: TripDetail }) {
         <div className="flex justify-between gap-4">
           <div className="text-[8px] text-neutral-500">
             Сформовано на платформі «Шлях» · {t.ttn_fixed ? "дані зафіксовано при виїзді" : "чернетка з поточних даних"}
+            {t.platform_code && <> · код платформи {t.platform_code}</>}
           </div>
           <div className="w-[38%] text-[9px]">
             Додаток 7<br />до Правил перевезень вантажів автомобільним транспортом в Україні<br />(пункт 11.1 глави 11)

@@ -42,3 +42,9 @@ def validate_scan(file) -> None:
         raise ValidationError("Завантажте файл PDF, JPG або PNG.")
     if getattr(file, "size", 0) > MAX_SCAN_MB * 1024 * 1024:
         raise ValidationError(f"Файл більший за {MAX_SCAN_MB} МБ.")
+
+
+def validate_ttn_prefix(value: str) -> None:
+    """Префікс серії ТТН (хвиля 5): 1–10 великих літер (українських чи латинських) і цифр, без дефісів."""
+    if value and not re.fullmatch(r"[A-ZА-ЯІЇЄҐ0-9]{1,10}", value):
+        raise ValidationError("Префікс — від 1 до 10 великих літер і цифр, без пробілів і дефісів, напр. «ПКХП».")

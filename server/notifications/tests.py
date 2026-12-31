@@ -128,7 +128,7 @@ class DealEventsTests(NotificationTestBase):
 
 class TripEventsTests(NotificationTestBase):
     def test_cabinet_step_notifies_customer_and_consignee(self):
-        trip = Trip.objects.get(ttn_number="1042/10")  # заплановано, перевізник ПТ
+        trip = Trip.objects.get(allocation__order__number=1042, seq=10)  # заплановано, перевізник ПТ
         self.login(NYVA)
         r = self.post("trip-step", None, trip.id, "arrive_loading")
         self.assertEqual(r.status_code, 200, r.content)
@@ -192,7 +192,7 @@ class TripEventsTests(NotificationTestBase):
         self.assertEqual(Notification.objects.filter(user=self.zl_colleague, kind=K.TRIP_PROGRESS).count(), 1)
 
     def test_dispute_open_and_decision_notify_all_participants(self):
-        trip = Trip.objects.get(ttn_number="1042/07")  # у дорозі, перевізник ПТ
+        trip = Trip.objects.get(allocation__order__number=1042, seq=7)  # у дорозі, перевізник ПТ
         self.login(NYVA)
         r = self.client.post(reverse("api:trip-dispute", args=[trip.id]),
                              {"reason": "shortage", "description": "Недостача 0,4 т"}, content_type="application/json")
@@ -211,7 +211,7 @@ class TripEventsTests(NotificationTestBase):
         self.assertIn("вирішено", Notification.objects.get(user__email=AGRO).text)
 
     def test_reserve_notifies_carrier_without_commission(self):
-        trip = Trip.objects.get(ttn_number="1042/09")
+        trip = Trip.objects.get(allocation__order__number=1042, seq=9)
         self.login(AGRO)
         r = self.client.post(reverse("api:trip-reserve", args=[trip.id]))
         self.assertEqual(r.status_code, 200, r.content)
@@ -248,7 +248,7 @@ class CompanyEventsTests(NotificationTestBase):
 
 class MailTests(NotificationTestBase):
     def test_mail_failure_does_not_break_action(self):
-        trip = Trip.objects.get(ttn_number="1042/10")
+        trip = Trip.objects.get(allocation__order__number=1042, seq=10)
         self.login(NYVA)
         with mock.patch("notifications.services.send_mail", side_effect=SMTPException("down")), \
                 self.assertLogs("notifications.services", level="ERROR"), \

@@ -89,6 +89,7 @@ class CompanyAdmin(RegistryCheckAdminMixin, admin.ModelAdmin):
                                   "registry_check"]}),
         ("Контакти й банк", {"fields": [("phone", "email"), "iban", "bank_name"]}),
         ("Ролі на платформі", {"fields": [("is_customer", "is_carrier", "is_shipper", "is_consignee")]}),
+        ("Серія ТТН (відправник)", {"fields": [("ttn_prefix", "ttn_start_number")]}),  # хвиля 5
         ("Акредитація", {
             "fields": ["accreditation"],
             "description": "Рівень 1 — реквізити звірено з ЄДР; рівень 2 — документи перевірено "
