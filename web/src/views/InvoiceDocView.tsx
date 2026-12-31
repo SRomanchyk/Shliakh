@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useParams } from "next/navigation";
 import DocSheet, { DocTable } from "@/components/DocSheet";
 import { Loading } from "@/components/ui";
@@ -103,6 +104,21 @@ export default function InvoiceDocView() {
           {" "}Договір перевезення укладено напряму між
           замовником і перевізником; платформа «Шлях» не є експедитором.
         </p>
+      )}
+
+      {/* коригування рахунків (хвиля 6): рахунок не змінюється, різниця — коригувальними документами */}
+      {inv.corrections && inv.corrections.length > 0 && (
+        <div className="mt-3 border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] print:border-neutral-400 print:bg-white">
+          <div className="font-semibold">До рахунку сформовано коригування (сума рахунку не змінюється):</div>
+          <ul>
+            {inv.corrections.map((c) => (
+              <li key={c.id}>
+                <Link href={`/cabinet/trips/${inv.trip.id}/correction/${c.id}`}>№ {c.number} від {fmtDate(c.date)}</Link>
+                {" "}— {c.reason_display.toLowerCase()}: {Number(c.difference) > 0 ? "до доплати" : "до повернення"} {money(Math.abs(Number(c.difference)))} грн
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
 
       <div className="mt-10 grid grid-cols-2 gap-x-10">

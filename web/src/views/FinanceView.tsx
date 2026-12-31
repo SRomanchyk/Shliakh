@@ -9,6 +9,7 @@ import { useDebounced, usePagedList, withParams } from "@/lib/api";
 import { fmtDate, fmtDateTime, fmtNum, fmtUah } from "@/lib/format";
 import { CanDo, ROLE_HINTS, useAccess, useSession } from "@/lib/session";
 import type { CompensationFinance } from "@/lib/types"; // компенсації (задача 2.7)
+import type { CorrectionFinance } from "@/lib/types"; // коригування рахунків (хвиля 6)
 import { useAction } from "@/lib/useAction";
 
 type Row = {
@@ -52,6 +53,8 @@ type Row = {
   redirect_reserved: number;
   redirect_to_reserve?: number;
   can_reserve_redirect?: boolean;
+  /** коригування рахунків (хвиля 6): різниця до виставлених рахунків — до повернення / до доплати */
+  correction?: CorrectionFinance | null;
 };
 /** Розділ однієї сторони. totals і counts — по всіх рейсах фільтра (дати, пошук), а не лише по сторінці. */
 type Section = { rows: Row[]; totals: Record<string, number>; counts: Record<string, number>; count: number };
@@ -70,6 +73,18 @@ function Tile({ label, value, hint }: { label: string; value: string; hint?: str
       <div className="text-[18px] font-semibold">{value}</div>
       {hint && <div className="text-[11px] text-quiet">{hint}</div>}
     </div>
+  );
+}
+
+/** коригування рахунків (хвиля 6): разом за коригуваннями до виставлених рахунків — лише якщо вони є. */
+function CorrectionTiles({ t }: { t: Record<string, number> }) {
+  const refund = Number(t.correction_refund ?? 0);
+  const topup = Number(t.correction_topup ?? 0);
+  return (
+    <>
+      {refund > 0 && <Tile label="Коригування: до повернення" value={fmtUah(refund)} hint="замовнику за коригуваннями рахунків" />}
+      {topup > 0 && <Tile label="Коригування: до доплати" value={fmtUah(topup)} hint="замовником за коригуваннями рахунків" />}
+    </>
   );
 }
 
@@ -144,6 +159,8 @@ export default function FinanceView() {
         <ExcelLink report="invoices" label="Рахунки в Excel" params={{ q, date_from: range.from, date_to: range.to }} />
         {/* компенсації (задача 2.7): реєстр претензій і актів */}
         <ExcelLink report="compensations" label="Компенсації в Excel" params={{ q, date_from: range.from, date_to: range.to }} />
+        {/* коригування рахунків (хвиля 6): реєстр коригувань до рахунків (дата коригування) */}
+        <ExcelLink report="corrections" label="Коригування в Excel" params={{ q, date_from: range.from, date_to: range.to }} />
       </ControlPanel>
       {action.error && <p role="alert" className="border-b border-red-200 bg-red-50 px-4 py-2 text-red-800">{action.error}</p>}
 
@@ -160,6 +177,8 @@ export default function FinanceView() {
               <Tile label="Доплати за зміну маршруту" value={fmtUah(t.redirect ?? 0)}
                 hint={Number(t.redirect_awaiting ?? 0) > 0 ? `ще зарезервувати ${fmtUah(t.redirect_awaiting)}` : "усе в резерві; без плати платформи"} />
             )}
+            {/* коригування рахунків (хвиля 6) */}
+            <CorrectionTiles t={t} />
           </div>
         ) : (
           <div className="flex flex-wrap gap-3">
@@ -170,6 +189,8 @@ export default function FinanceView() {
             {Number(t.redirect ?? 0) > 0 && (
               <Tile label="Доплати за зміну маршруту" value={fmtUah(t.redirect ?? 0)} hint={`у резерві ${fmtUah(t.redirect_reserved ?? 0)}`} />
             )}
+            {/* коригування рахунків (хвиля 6) */}
+            <CorrectionTiles t={t} />
           </div>
         )}
 
@@ -275,6 +296,14 @@ export default function FinanceView() {
                           {Number(r.compensation.idle_correction) !== 0 && (
                             <div>коригування простою {Number(r.compensation.idle_correction) > 0 ? "+" : "−"}{fmtUah(Math.abs(Number(r.compensation.idle_correction)))}</div>
                           )}
+                        </div>
+                      )}
+                      {/* коригування рахунків (хвиля 6): лише показ, реального руху грошей до банку немає */}
+                      {r.correction && Number(r.correction.total) !== 0 && (
+                        <div className="text-[11px]" title={`Коригування до рахунків: ${r.correction.numbers.join(", ")}`}>
+                          {Number(r.correction.total) < 0
+                            ? <span className="text-emerald-800">коригування: до повернення {fmtUah(r.correction.refund)}</span>
+                            : <span className="text-red-800">коригування: до доплати {fmtUah(r.correction.topup)}</span>}
                         </div>
                       )}
                     </td>

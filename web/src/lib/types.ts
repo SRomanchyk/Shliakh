@@ -491,6 +491,8 @@ export type InvoiceDoc = {
   total_in_words: string;
   vat_in_words: string;
   created_at: string;
+  /** коригування рахунків (хвиля 6): коригування до цього рахунку */
+  corrections?: InvoiceCorrectionBrief[];
 };
 
 export type Review = {
@@ -1373,4 +1375,56 @@ export type TtnRow = {
   sign_state: "unsigned" | "partial" | "signed";
   sign_state_display: string;
   my_roles: Role[];
+};
+
+// --- Коригування рахунків (хвиля 6): коригування до рахунку на фрахт чи на послуги платформи ---------------
+
+export type InvoiceCorrectionBrief = {
+  id: number;
+  number: string;
+  date: string;
+  kind: InvoiceKind;
+  invoice_id: number;
+  invoice_number: string;
+  invoice_date: string;
+  reason: "weight" | "idle" | "redirect" | "other";
+  reason_display: string;
+  basis: string;
+  before_total: number;
+  after_total: number;
+  /** Плюс — замовник доплачує, мінус — повертається замовнику. */
+  difference: number;
+  vat: number;
+  vat_payer: boolean;
+};
+
+/** Різниця за коригуваннями рейсу: commission — лише замовнику (перевізнику null). */
+export type CorrectionFinance = {
+  freight: number;
+  commission: number | null;
+  total: number;
+  refund: number;
+  topup: number;
+  count: number;
+  numbers: string[];
+};
+
+export type TripCorrections = { items: InvoiceCorrectionBrief[]; finance: CorrectionFinance | null };
+
+type CorrectionCells = { quantity: number; price: number; total: number };
+
+export type InvoiceCorrectionDoc = InvoiceCorrectionBrief & {
+  kind_display: string;
+  issuer: InvoiceParty;
+  issuer_is_platform: boolean;
+  payer: InvoiceParty;
+  trip: { id: number; ttn_number: string; order_id: number; order_number: number };
+  contract_number: string;
+  invoice_total: number;
+  rows: { description: string; unit: string; before: CorrectionCells | null; after: CorrectionCells | null; difference: number }[];
+  dispute_id: number | null;
+  compensation: { id: number; number: string } | null;
+  difference_in_words: string;
+  vat_in_words: string;
+  created_at: string;
 };
