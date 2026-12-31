@@ -12,7 +12,10 @@ type PointSlots = { point: { id: number; name: string; mode: string; required: b
 /** Р-2. Призначити зчіпку на рейс: дата й тягач; причіп і водій — з прив'язок на цю дату. */
 export default function AssignTrip({ order, allocation, onDone }: { order: OrderDetail; allocation: Allocation; onDone: () => void }) {
   const today = new Date().toISOString().slice(0, 10);
-  const start = today > order.date_from && today <= order.date_to ? today : order.date_from;
+  // період завантаження — за договором-заявкою (узгодження, хвиля 5), інакше — із замовлення
+  const from = allocation.date_from ?? order.date_from;
+  const to = allocation.date_to ?? order.date_to;
+  const start = today > from && today <= to ? today : from;
   const [date, setDate] = useState(start);
   const [tractor, setTractor] = useState("");
   const tractors = useApi<Tractor[]>(date ? `tractors?on=${date}` : null);
@@ -44,7 +47,7 @@ export default function AssignTrip({ order, allocation, onDone }: { order: Order
     >
       <label className="flex flex-col gap-0.5">
         <span className="label">Дата завантаження</span>
-        <input className="field w-40" type="date" min={order.date_from} max={order.date_to} value={date} onChange={(e) => setDate(e.target.value)} />
+        <input className="field w-40" type="date" min={from} max={to} value={date} onChange={(e) => setDate(e.target.value)} />
       </label>
       <label className="flex min-w-0 flex-1 basis-full flex-col gap-0.5 sm:min-w-80 sm:basis-auto">
         <span className="label">Тягач (водій і причіп — з прив’язок на цю дату)</span>

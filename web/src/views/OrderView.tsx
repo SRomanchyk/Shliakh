@@ -289,9 +289,26 @@ export default function OrderView() {
                           <Badge code={a.contract_status}>{a.contract_status_display}</Badge>
                         )}
                         {a.signed_at && !own && <span className="ml-2 text-[12px] text-quiet">{fmtDateTime(a.signed_at)}</span>}
+                        {/* узгодження договору (хвиля 5): непогоджена пропозиція змін */}
+                        {a.negotiating && !own && (isCustomer || mine) && (
+                          <Link href={`/cabinet/orders/${o.id}/contract/${a.id}`} className="ml-2 text-[12px] font-semibold text-amber-700">
+                            є пропозиція змін
+                          </Link>
+                        )}
                       </td>
                       <td className="text-right whitespace-nowrap">
-                        {canSign && (
+                        {!own && (isCustomer || mine) && a.contract_status !== "signed" && !["completed", "cancelled"].includes(o.status) && (
+                          <Link href={`/cabinet/orders/${o.id}/contract/${a.id}`} className="btn-secondary mr-2"
+                            title="Переглянути договір, запропонувати зміни чи погодити пропозицію">
+                            Узгодити умови
+                          </Link>
+                        )}
+                        {canSign && a.negotiating && (
+                          <span className="text-[12px] text-quiet" title="Підписується лише погоджена обома редакція">
+                            підпис — після узгодження
+                          </span>
+                        )}
+                        {canSign && !a.negotiating && (
                           <CanDo trade action="sign">
                             <button className="btn" disabled={action.busy} onClick={() => action.run(`allocations/${a.id}/sign`)}
                               title="Імітація підпису КЕП; справжній підпис — після договору з Вчасно">

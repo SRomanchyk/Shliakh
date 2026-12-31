@@ -198,6 +198,12 @@ export type Allocation = {
   own_fleet?: boolean;
   /** скільки рейсів уже заплановано (крім скасованих) */
   used_trips?: number;
+  // --- узгодження договору-заявки (хвиля 5) ---
+  /** є непогоджена пропозиція змін: договір не підписують */
+  negotiating?: boolean;
+  /** період завантаження за договором (погоджений або із замовлення) */
+  date_from?: string;
+  date_to?: string;
 };
 
 export type Offer = {
